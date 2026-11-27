@@ -114,12 +114,17 @@ object SigningKeys {
         fun shq(s: String) = "'" + s.replace("'", "'\\''") + "'"
         val dname = "CN=${spec.algorithmSafeName()}, OU=${spec.organization}, O=${spec.organization}, C=${spec.country}"
         val validity = (spec.validityYears.coerceIn(1, 100) * 365).toString()
+        // keytool 必须在真实 JDK 里找绝对路径；$prefix/bin 下的软链在手动解压时常常缺失。
+        val keytool = keytoolPath(context)
+        if (!File(keytool).canExecute()) {
+            throw IllegalStateException("找不到 keytool，请先在设置中安装工具链（JDK 21）")
+        }
         val logFile = File(context.cacheDir, "keytool-gen.log").apply { writeText("") }
         val mgr = TermuxSessionManager(context)
         val prefix = TermuxBootstrap.prefixDir(context).absolutePath
         val script = buildString {
             append("export PATH='$prefix/bin':\$PATH\n")
-            append("keytool -genkeypair -keystore ").append(shq(dest.absolutePath))
+            append(shq(keytool)).append(" -genkeypair -keystore ").append(shq(dest.absolutePath))
             append(" -alias ").append(shq(spec.alias.ifBlank { "android" }))
             append(" -keyalg RSA -keysize 2048")
             append(" -keypass ").append(shq(spec.keyPassword))
@@ -134,6 +139,37 @@ object SigningKeys {
             throw IllegalStateException("keytool 生成失败（退出码 $code）：$tail")
         }
         return dest.absolutePath
+    }
+
+    /**
+     * 动态解析 keytool 绝对路径。
+     * 不能依赖 $prefix/bin/keytool 软链——手动解压 Termux 引导包时不会执行 postinst，
+     * bin/ 下往往没有这些软链（表现为 "keytool: command not found"）。
+     * 打包流程同样用真实 JDK 的 bin/keytool，这里保持一致。
+     */
+    private fun keytoolPath(context: Context): String {
+        val prefix = TermuxBootstrap.prefixDir(context)
+        // 1) 通过 bin/java 反解真实 JAVA_HOME（目录名因版本而异）
+        val javaBin = File(prefix, "bin/java")
+        if (javaBin.exists()) {
+            runCatching { javaBin.toPath().toRealPath().toFile() }.getOrNull()?.let { real ->
+                val home = real.parentFile?.parentFile
+                if (home != null) {
+                    val kt = File(home, "bin/keytool")
+                    if (kt.canExecute()) return kt.absolutePath
+                }
+            }
+        }
+        // 2) 遍历 lib/jvm/*/bin/keytool
+        File(prefix, "lib/jvm").listFiles()?.sortedBy { it.name }?.forEach { home ->
+            val kt = File(home, "bin/keytool")
+            if (kt.canExecute()) return kt.absolutePath
+        }
+        // 3) 标准路径兜底
+        val std = File(prefix, "lib/jvm/java-21-openjdk/bin/keytool")
+        if (std.canExecute()) return std.absolutePath
+        // 4) 最后才退回 bin/keytool（供诊断，通常已失败）
+        return File(prefix, "bin/keytool").absolutePath
     }
 
     private fun GenerateSpec.algorithmSafeName(): String =
