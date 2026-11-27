@@ -38,10 +38,11 @@ object ApkCache {
         val config: String,
         val icon: String,
         val splash: String,
+        val keystore: String,
         val game: String,
         val sdk: String,
     ) {
-        fun key(): String = listOf(config, icon, splash, game, sdk).joinToString("|")
+        fun key(): String = listOf(config, icon, splash, keystore, game, sdk).joinToString("|")
     }
 
     /** 计算当前打包输入的指纹。 */
@@ -53,9 +54,13 @@ object ApkCache {
         config = listOf(
             config.packageName, config.appName, config.version,
             config.orientation, config.iconName,
+            config.signingMode, config.keyAlias,
+            config.storePassword, config.keyPassword,
         ).joinToString("\u001f"),
         icon = fileHash(config.iconPath),
         splash = fileHash(config.splashPath),
+        // 自定义 keystore 内容变化即失效，避免换签名后仍复用旧 APK。
+        keystore = if (config.signingMode == "custom") fileHash(config.keystorePath) else "",
         game = gameHash(project.path),
         sdk = sdkPath,
     )

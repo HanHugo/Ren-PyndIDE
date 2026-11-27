@@ -41,6 +41,16 @@ object ApkBuilder {
         val iconPath: String = "",
         /** 自定义启动图绝对路径（项目 .apk-assets/splash.png），空表示用默认启动图。 */
         val splashPath: String = "",
+        /** 签名模式：auto=自动生成 android.keystore（默认）；custom=使用用户导入的 keystore。 */
+        val signingMode: String = "auto",
+        /** 自定义 keystore 绝对路径（复制进项目 .apk-assets/signing.keystore），custom 模式必填。 */
+        val keystorePath: String = "",
+        /** 自定义签名别名。 */
+        val keyAlias: String = "android",
+        /** keystore 存储口令。 */
+        val storePassword: String = "android",
+        /** 别名口令。 */
+        val keyPassword: String = "android",
     )
 
     data class BuildResult(
@@ -105,6 +115,21 @@ object ApkBuilder {
             onLog(t("未命中打包缓存（配置或游戏内容有变化），开始完整打包"))
             // 进入完整打包即视为缓存已过期；失败时不写新缓存，下次仍会重打。
             ApkCache.invalidate(project)
+
+            // ── 签名密钥校验：必须在公共目录，不可写/缺失时明确报错，绝不静默回退私有目录 ──
+            try {
+                SigningKeys.ensureWritable()
+            } catch (e: Exception) {
+                return@withContext BuildResult(false, e.message ?: t("签名密钥目录不可写"))
+            }
+            if (config.signingMode == "custom") {
+                if (config.keystorePath.isBlank() || !File(config.keystorePath).isFile) {
+                    return@withContext BuildResult(false, t("自定义签名密钥文件不存在，请重新导入"))
+                }
+                onLog(t("使用自定义签名密钥：{0}", File(config.keystorePath).name))
+            } else {
+                onLog(t("使用公共目录默认签名密钥：{0}", SigningKeys.defaultKeystorePath()))
+            }
 
             val work = workDir(context)
             val dist = File(work, "dist")
@@ -319,8 +344,16 @@ object ApkBuilder {
         val androidSdk = BuildToolchainInstaller.androidSdkDir().absolutePath
         // RAPT 官方用 <rapt>/project/gradlew（由 copy_project 从 prototype 复制生成）
         val gradlew = File(raptBase, "project/gradlew").absolutePath
-        val base = project.path // android.keystore 等放项目根
+        val base = project.path // 临时构建目录仍用项目根，签名密钥另走公共目录
         val version = config.version
+
+        // ── 签名配置 ──
+        // auto：用公共目录的 android.keystore（不存在则生成）；custom：用用户导入的 keystore。
+        val customSign = config.signingMode == "custom" && config.keystorePath.isNotBlank()
+        val keystorePath = if (customSign) config.keystorePath else SigningKeys.defaultKeystorePath()
+        val keyAlias = if (customSign) config.keyAlias else "android"
+        val storePass = if (customSign) config.storePassword else "android"
+        val keyPass = if (customSign) config.keyPassword else "android"
 
         // 用 Python 单引号字符串注入路径（Android 路径无单引号，转义反斜杠即可）。
         fun pyq(s: String) = "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
@@ -347,6 +380,11 @@ CACERTS_ASSET = __CACERTS_ASSET__
 PLATFORM_META = __PLATFORM_META__
 BUILDTOOLS   = __BUILDTOOLS__
 LOGFILE     = __LOGFILE__
+KEYSTORE     = __KEYSTORE__
+KEY_ALIAS    = __KEY_ALIAS__
+STORE_PASS   = __STORE_PASS__
+KEY_PASS     = __KEY_PASS__
+CUSTOM_SIGN  = __CUSTOM_SIGN__
 
 os.environ["JAVA_HOME"] = JAVA_HOME
 os.environ["ANDROID_HOME"] = ANDROID_SDK
@@ -590,10 +628,10 @@ class BuilderInterface(riface.Interface):
             f.write("android.builder.sdkDownload=false\n")
         with open(lp, "w") as f:
             f.write("sdk.dir=" + ANDROID_SDK.replace("\\", "/") + "\n")
-            f.write("key.alias=android\n")
-            f.write("key.store.password=android\n")
-            f.write("key.alias.password=android\n")
-            f.write("key.store=" + os.path.join(BASE, "android.keystore").replace("\\", "/") + "\n")
+            f.write("key.alias=" + KEY_ALIAS + "\n")
+            f.write("key.store.password=" + STORE_PASS + "\n")
+            f.write("key.alias.password=" + KEY_PASS + "\n")
+            f.write("key.store=" + KEYSTORE.replace("\\", "/") + "\n")
         self._prepare_sdk()
 
     def _prepare_sdk(self):
@@ -716,16 +754,29 @@ class BuilderInterface(riface.Interface):
 
 iface = BuilderInterface()
 log("STAGE=CONFIGURE")
-if not os.path.exists(os.path.join(BASE, "android.keystore")):
-    log("gen keystore")
-    subprocess.check_call([
-        plat.keytool, "-genkeypair", "-keystore", os.path.join(BASE, "android.keystore"),
-        "-alias", "android", "-keyalg", "RSA", "-keysize", "2048",
-        "-keypass", "android", "-storepass", "android",
-        "-dname", "CN=RenPyndIDE", "-validity", "20000",
-    ])
+# 签名密钥一律在公共文档目录（卸载 App 不丢失）；CUSTOM_SIGN=1 时用用户导入的密钥。
+if not os.path.isdir(os.path.dirname(KEYSTORE)):
+    os.makedirs(os.path.dirname(KEYSTORE), exist_ok=True)
+if CUSTOM_SIGN:
+    if not os.path.isfile(KEYSTORE):
+        raise RuntimeError("自定义签名密钥不存在: " + KEYSTORE)
+    log("use custom keystore: " + KEYSTORE)
+else:
+    if not os.path.exists(KEYSTORE):
+        log("gen keystore in public dir: " + KEYSTORE)
+        subprocess.check_call([
+            plat.keytool, "-genkeypair", "-keystore", KEYSTORE,
+            "-alias", KEY_ALIAS, "-keyalg", "RSA", "-keysize", "2048",
+            "-keypass", KEY_PASS, "-storepass", STORE_PASS,
+            "-dname", "CN=RenPyndIDE", "-validity", "20000",
+        ])
+    else:
+        log("reuse existing public keystore: " + KEYSTORE)
+# RAPT 的 update_project_keys(BASE) 期望 BASE/android.keystore 存在，因此打包时把
+# 公共目录的权威密钥复制一份到项目根作为工作副本（权威副本始终在公共目录，卸载不丢）。
+shutil.copy(KEYSTORE, os.path.join(BASE, "android.keystore"))
 if not os.path.exists(os.path.join(BASE, "bundle.keystore")):
-    shutil.copy(os.path.join(BASE, "android.keystore"), os.path.join(BASE, "bundle.keystore"))
+    shutil.copy(KEYSTORE, os.path.join(BASE, "bundle.keystore"))
 # 不要在这里调 rkeys.update_project_keys(BASE)：它要写 rapt/project/local.properties，
 # 而 project/ 目录是 rbuild.build() 内部 copy_project() 才创建的。build() 自身在
 # copy_project() 之后、update_keystores=true 时会自动调用它，我们提前调用只会 FileNotFoundError。
@@ -756,6 +807,11 @@ log("DONE")
             .replace("__PLATFORM_META__", pyq(platformMetaFile.absolutePath))
             .replace("__BUILDTOOLS__", pyq(buildToolsFile.absolutePath))
             .replace("__LOGFILE__", pyq(logFile.absolutePath))
+            .replace("__KEYSTORE__", pyq(keystorePath))
+            .replace("__KEY_ALIAS__", pyq(keyAlias))
+            .replace("__STORE_PASS__", pyq(storePass))
+            .replace("__KEY_PASS__", pyq(keyPass))
+            .replace("__CUSTOM_SIGN__", if (customSign) "True" else "False")
     }
 
     /** 定位 RAPT 目录：filesDir/sdk/8.6.1/rapt/。 */

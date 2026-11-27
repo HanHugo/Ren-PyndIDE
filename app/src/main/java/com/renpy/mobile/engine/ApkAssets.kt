@@ -35,6 +35,16 @@ object ApkAssets {
         val orientation: String = "sensorLandscape",
         val iconPath: String = "",
         val splashPath: String = "",
+        /** 签名模式：auto / custom。 */
+        val signingMode: String = "auto",
+        /** 自定义 keystore 绝对路径。 */
+        val keystorePath: String = "",
+        /** 自定义签名别名。 */
+        val keyAlias: String = "android",
+        /** keystore 存储口令。 */
+        val storePassword: String = "android",
+        /** 别名口令。 */
+        val keyPassword: String = "android",
     )
 
     /** 配置文件固定放项目根，避免与 RAPT 的 android.json 混淆。 */
@@ -60,6 +70,11 @@ object ApkAssets {
                 orientation = str("orientation").ifEmpty { "sensorLandscape" },
                 iconPath = str("iconPath"),
                 splashPath = str("splashPath"),
+                signingMode = str("signingMode").ifEmpty { "auto" },
+                keystorePath = str("keystorePath"),
+                keyAlias = str("keyAlias").ifEmpty { "android" },
+                storePassword = str("storePassword").ifEmpty { "android" },
+                keyPassword = str("keyPassword").ifEmpty { "android" },
             )
         } catch (e: Exception) {
             Config()
@@ -75,7 +90,12 @@ object ApkAssets {
             append("  \"version\": \"${q(config.version)}\",\n")
             append("  \"orientation\": \"${q(config.orientation)}\",\n")
             append("  \"iconPath\": \"${q(config.iconPath)}\",\n")
-            append("  \"splashPath\": \"${q(config.splashPath)}\"\n")
+            append("  \"splashPath\": \"${q(config.splashPath)}\",\n")
+            append("  \"signingMode\": \"${q(config.signingMode)}\",\n")
+            append("  \"keystorePath\": \"${q(config.keystorePath)}\",\n")
+            append("  \"keyAlias\": \"${q(config.keyAlias)}\",\n")
+            append("  \"storePassword\": \"${q(config.storePassword)}\",\n")
+            append("  \"keyPassword\": \"${q(config.keyPassword)}\"\n")
             append("}\n")
         }
         configFile(projectPath).writeText(json)

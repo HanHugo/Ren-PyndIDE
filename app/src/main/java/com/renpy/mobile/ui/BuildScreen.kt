@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.VpnKey
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -60,10 +61,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.renpy.mobile.engine.ApkAssets
 import com.renpy.mobile.engine.ApkBuilder
+import com.renpy.mobile.engine.SigningKeys
 import com.renpy.mobile.installer.BuildToolchainInstaller
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.termux.TermuxBootstrap
@@ -74,6 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.renpy.mobile.i18n.t
+import java.io.File
 
 /**
  * 独立打包界面（全屏，经导航栈跳转进入）。
@@ -113,6 +117,13 @@ fun BuildScreen(
     var iconPath by remember { mutableStateOf(saved.iconPath) }
     var splashPath by remember { mutableStateOf(saved.splashPath) }
 
+    // 签名配置（回显，密钥存公共文档目录，卸载不丢）
+    var signingMode by remember { mutableStateOf(if (saved.signingMode == "custom") "custom" else "auto") }
+    var keystorePath by remember { mutableStateOf(saved.keystorePath) }
+    var keyAlias by remember { mutableStateOf(saved.keyAlias.ifEmpty { "android" }) }
+    var storePassword by remember { mutableStateOf(saved.storePassword.ifEmpty { "android" }) }
+    var keyPassword by remember { mutableStateOf(saved.keyPassword.ifEmpty { "android" }) }
+
     var bootstrapInstalled by remember { mutableStateOf(TermuxBootstrap.isInstalled(context)) }
     val toolReady = BuildToolchainInstaller.isInstalled()
 
@@ -133,9 +144,38 @@ fun BuildScreen(
             val path = ApkAssets.importImage(context, project.path, uri, target)
             if (target == "icon") iconPath = path else splashPath = path
             // 立即持久化，避免选了图还没保存就退出
-            ApkAssets.save(project.path, ApkAssets.Config(appName, packageName, version, orientation, iconPath, splashPath))
+            ApkAssets.save(project.path, ApkAssets.Config(
+                appName, packageName, version, orientation, iconPath, splashPath,
+                signingMode, keystorePath, keyAlias, storePassword, keyPassword,
+            ))
             withContext(Dispatchers.Main) {
                 messenger.show(if (target == "icon") t("图标已设置") else t("启动图已设置"), MessageTone.SUCCESS)
+            }
+        }
+    }
+
+    // keystore 导入器：复制到公共文档目录 signing/（卸载 App 不丢失）
+    val pickKeystore = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val path = withContext(Dispatchers.IO) {
+                    SigningKeys.import(context, uri)
+                }
+                keystorePath = path
+                signingMode = "custom"
+                // 尝试从文件名猜别名提示，默认 android
+                ApkAssets.save(project.path, ApkAssets.Config(
+                    appName, packageName, version, orientation, iconPath, splashPath,
+                    signingMode, keystorePath, keyAlias, storePassword, keyPassword,
+                ))
+                withContext(Dispatchers.Main) {
+                    messenger.show(t("签名密钥已导入：{0}", File(path).name), MessageTone.SUCCESS)
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    messenger.show(t("导入签名密钥失败：{0}", e.message ?: ""), MessageTone.ERROR)
+                }
             }
         }
     }
@@ -250,6 +290,74 @@ fun BuildScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                     }
+                }
+            }
+
+            // ── 签名：默认密钥在公共目录；可导入自定义 keystore ──
+            SectionLabel(t("签名"), Modifier.padding(start = 20.dp, top = 8.dp))
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Text(
+                    t("密钥保存在公共文档目录，卸载应用也不会丢失，可用于更新已发布的应用。"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row {
+                    FilterChip(
+                        selected = signingMode == "auto",
+                        onClick = { signingMode = "auto" },
+                        label = { Text(t("自动签名")) },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    FilterChip(
+                        selected = signingMode == "custom",
+                        onClick = { signingMode = "custom" },
+                        label = { Text(t("自定义密钥")) },
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                if (signingMode == "auto") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            t("默认密钥：{0}", SigningKeys.defaultKeystorePath()),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp),
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = { pickKeystore.launch("*/*") },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Filled.VpnKey, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (keystorePath.isNotBlank()) t("更换密钥：{0}", File(keystorePath).name) else t("导入密钥文件（.jks / .keystore）"))
+                    }
+                    if (keystorePath.isBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(t("尚未导入密钥，打包时会失败"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = keyAlias, onValueChange = { keyAlias = it },
+                        label = { Text(t("密钥别名")) }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = storePassword, onValueChange = { storePassword = it },
+                        label = { Text(t("密钥库密码")) }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = keyPassword, onValueChange = { keyPassword = it },
+                        label = { Text(t("别名密码")) }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                    )
                 }
             }
 
@@ -372,8 +480,17 @@ fun BuildScreen(
                                     messenger.show(t("包名格式不正确"), MessageTone.ERROR)
                                     return@Button
                                 }
+                                // 自定义签名必须有密钥文件
+                                if (signingMode == "custom" && keystorePath.isBlank()) {
+                                    messenger.show(t("请先导入签名密钥文件"), MessageTone.ERROR)
+                                    return@Button
+                                }
                                 // 保存配置
-                                ApkAssets.save(project.path, ApkAssets.Config(appName.trim(), packageName.trim(), version.trim().ifEmpty { "1.0" }, orientation, iconPath, splashPath))
+                                ApkAssets.save(project.path, ApkAssets.Config(
+                                    appName.trim(), packageName.trim(), version.trim().ifEmpty { "1.0" },
+                                    orientation, iconPath, splashPath,
+                                    signingMode, keystorePath, keyAlias, storePassword, keyPassword,
+                                ))
                                 building = true
                                 logs.clear(); apkPath = null
                                 stage = t("准备中…"); progress = 0f
@@ -402,6 +519,11 @@ fun BuildScreen(
                                         iconName = appName.trim(),
                                         iconPath = iconPath,
                                         splashPath = splashPath,
+                                        signingMode = signingMode,
+                                        keystorePath = keystorePath,
+                                        keyAlias = keyAlias,
+                                        storePassword = storePassword,
+                                        keyPassword = keyPassword,
                                     )
                                     val result = ApkBuilder.build(
                                         context = context, project = project, config = cfg,

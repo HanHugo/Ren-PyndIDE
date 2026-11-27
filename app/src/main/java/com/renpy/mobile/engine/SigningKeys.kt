@@ -1,0 +1,98 @@
+package com.renpy.mobile.engine
+
+import android.content.Context
+import android.net.Uri
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * 签名密钥公共存储。
+ *
+ * 密钥一律存放在**公共文档目录** `Documents/RenPyndIDE/signing/`（与项目根同级的公有空间），
+ * 绝不放应用私有目录——否则卸载 App 会连同密钥一起丢失，导致以后无法用同一签名更新
+ * 已发布的应用（Android 以签名判定是否为同一应用的升级）。
+ *
+ * - 默认密钥：signing/android.keystore（自动生成，alias=android / 密码=android）
+ * - 自定义密钥：用户从文件选择器导入，复制成 signing/<名字>.jks
+ *
+ * 需要 MANAGE_EXTERNAL_STORAGE 或分区存储下的 Documents 写权限；目录不可写时通过
+ * [ensureWritable] 抛出明确异常，由 UI 提示用户授权，绝不静默回退到 filesDir。
+ */
+object SigningKeys {
+
+    private const val DIR_NAME = "signing"
+    private const val DEFAULT_KEYSTORE = "android.keystore"
+
+    /** 公共签名目录：Documents/RenPyndIDE/signing/。 */
+    fun dir(): File {
+        val docs = android.os.Environment.getExternalStoragePublicDirectory(
+            android.os.Environment.DIRECTORY_DOCUMENTS
+        )
+        return File(File(docs, "RenPyndIDE"), DIR_NAME)
+    }
+
+    /** 默认自动生成密钥的绝对路径。 */
+    fun defaultKeystorePath(): String = File(dir(), DEFAULT_KEYSTORE).absolutePath
+
+    /**
+     * 确保公共签名目录存在且可写。不可写时抛异常（由调用方转成用户提示）。
+     * 这里绝不回退到私有目录：密钥必须能在卸载后存活。
+     */
+    fun ensureWritable() {
+        val d = dir()
+        if (!d.exists() && !d.mkdirs()) {
+            throw IllegalStateException("无法创建签名密钥目录：${d.absolutePath}（请授予文件访问权限）")
+        }
+        if (!d.canWrite()) {
+            throw IllegalStateException("签名密钥目录不可写：${d.absolutePath}（请授予文件访问权限）")
+        }
+    }
+
+    /** 列出公共目录里的所有 keystore（.jks / .keystore），按名称排序。 */
+    fun list(): List<File> = dir().listFiles { f ->
+        f.isFile && (f.name.endsWith(".jks", true) || f.name.endsWith(".keystore", true))
+    }?.sortedBy { it.name } ?: emptyList()
+
+    /**
+     * 从 Uri 导入一个 keystore 到公共签名目录。
+     * 同名文件追加序号避免覆盖；返回落地后的绝对路径。
+     */
+    fun import(context: Context, uri: Uri, displayName: String? = null): String {
+        ensureWritable()
+        val baseName = sanitize(displayName ?: guessName(context, uri) ?: "imported.jks")
+        var dest = File(dir(), baseName)
+        var n = 1
+        while (dest.exists()) {
+            val dot = baseName.lastIndexOf('.')
+            val name = if (dot > 0) "${baseName.substring(0, dot)}_$n${baseName.substring(dot)}" else "${baseName}_$n"
+            dest = File(dir(), name)
+            n++
+        }
+        context.contentResolver.openInputStream(uri).use { input ->
+            FileOutputStream(dest).use { out -> input?.copyTo(out) ?: throw IllegalArgumentException("无法读取所选文件") }
+        }
+        return dest.absolutePath
+    }
+
+    /** 删除自定义 keystore（默认密钥不允许删除）。 */
+    fun delete(path: String): Boolean {
+        val f = File(path)
+        if (!f.isFile) return false
+        if (f.absolutePath == defaultKeystorePath()) return false
+        return f.delete()
+    }
+
+    private fun sanitize(name: String): String {
+        val cleaned = name.replace(Regex("[^A-Za-z0-9._\\-]"), "_").take(80)
+        return if (cleaned.endsWith(".jks", true) || cleaned.endsWith(".keystore", true)) cleaned else "$cleaned.jks"
+    }
+
+    private fun guessName(context: Context, uri: Uri): String? {
+        return try {
+            context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) c.getString(idx) else null
+            }
+        } catch (e: Exception) { null }
+    }
+}
