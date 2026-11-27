@@ -327,7 +327,7 @@ echo "[0/6] apt update"
 # 清理上一轮遗留的 apt 索引（可能含未签名/半下载的 InRelease），用带 [trusted=yes] 的新源重拉。
 rm -rf "$prefix/var/lib/apt/lists" 2>/dev/null || true
 mkdir -p "$prefix/var/lib/apt/lists/partial" "${'$'}ARCHIVES/partial"
-apt-get update 2>&1 || echo t("  WARN apt-get update 非零（继续尝试下载）")
+apt-get update 2>&1 || echo "  WARN apt-get update 非零（继续尝试下载）"
 
 echo "[1/6] JDK 21"
 mark jdk RUN
@@ -413,9 +413,9 @@ VFAIL=0
 if [ -x "$prefix/bin/java" ]; then echo "  OK  java"; else echo "  MISS java ($prefix/bin/java)"; VFAIL=1; fi
 if [ -x "$prefix/bin/aapt2" ]; then echo "  OK  aapt2"; else echo "  MISS aapt2 ($prefix/bin/aapt2)"; VFAIL=1; fi
 if [ -s "$sdkDir/platforms/android-36/android.jar" ]; then echo "  OK  android.jar"; else echo "  MISS android.jar"; VFAIL=1; fi
-if [ -s "$sdkDir/platforms/android-36/framework-res.apk" ]; then echo "  OK  framework-res.apk"; else echo t("  WARN framework-res.apk (可能非必需)"); fi
+if [ -s "$sdkDir/platforms/android-36/framework-res.apk" ]; then echo "  OK  framework-res.apk"; else echo "  WARN framework-res.apk (可能非必需)"; fi
 if [ ${'$'}VFAIL -ne 0 ]; then
-  echo t("=== VERIFY FAILED: 缺失项见上（MISS），请复制日志 ===")
+  echo "=== VERIFY FAILED: 缺失项见上（MISS），请复制日志 ==="
   exit 4
 fi
 touch "$toolDir/.installed"

@@ -27,11 +27,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VpnKey
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -39,10 +41,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -63,6 +67,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.renpy.mobile.engine.ApkAssets
 import com.renpy.mobile.engine.ApkBuilder
@@ -123,6 +128,8 @@ fun BuildScreen(
     var keyAlias by remember { mutableStateOf(saved.keyAlias.ifEmpty { "android" }) }
     var storePassword by remember { mutableStateOf(saved.storePassword.ifEmpty { "android" }) }
     var keyPassword by remember { mutableStateOf(saved.keyPassword.ifEmpty { "android" }) }
+    var showGenKeyDialog by remember { mutableStateOf(false) }
+    var showPickPublicKeyDialog by remember { mutableStateOf(false) }
 
     var bootstrapInstalled by remember { mutableStateOf(TermuxBootstrap.isInstalled(context)) }
     val toolReady = BuildToolchainInstaller.isInstalled()
@@ -293,7 +300,7 @@ fun BuildScreen(
                 }
             }
 
-            // ── 签名：默认密钥在公共目录；可导入自定义 keystore ──
+            // ── 签名：默认密钥在公共目录；可自制 / 导入 / 选择已有密钥 ──
             SectionLabel(t("签名"), Modifier.padding(start = 20.dp, top = 8.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
                 Text(
@@ -301,8 +308,9 @@ fun BuildScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(Modifier.height(10.dp))
-                Row {
+                Spacer(Modifier.height(12.dp))
+                // 模式切换
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(
                         selected = signingMode == "auto",
                         onClick = { signingMode = "auto" },
@@ -315,33 +323,93 @@ fun BuildScreen(
                         label = { Text(t("自定义密钥")) },
                     )
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
+
                 if (signingMode == "auto") {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text(
-                            t("默认密钥：{0}", SigningKeys.defaultKeystorePath()),
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(12.dp),
-                        )
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.VpnKey, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(t("自动签名"), style = MaterialTheme.typography.titleSmallEmphasized)
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    t("默认密钥：{0}", File(SigningKeys.defaultKeystorePath()).name),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            IconButton(onClick = {
+                                exportKeystore(context, SigningKeys.defaultKeystorePath()) { msg ->
+                                    messenger.show(msg, MessageTone.ERROR)
+                                }
+                            }) {
+                                Icon(Icons.Filled.Share, contentDescription = t("导出签名密钥"))
+                            }
+                        }
                     }
                 } else {
-                    Button(
-                        onClick = { pickKeystore.launch("*/*") },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(Icons.Filled.VpnKey, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (keystorePath.isNotBlank()) t("更换密钥：{0}", File(keystorePath).name) else t("导入密钥文件（.jks / .keystore）"))
+                    // 密钥来源：自制 / 导入 / 从公共目录选择
+                    Text(t("密钥来源"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { showGenKeyDialog = true },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(t("自制")) }
+                        Button(
+                            onClick = { pickKeystore.launch("*/*") },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(t("导入")) }
+                        OutlinedButton(
+                            onClick = { showPickPublicKeyDialog = true },
+                            modifier = Modifier.weight(1f),
+                        ) { Text(t("已有")) }
                     }
-                    if (keystorePath.isBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(t("尚未导入密钥，打包时会失败"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(12.dp))
+
+                    if (keystorePath.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Filled.VpnKey, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(File(keystorePath).name, style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(t("已就绪"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                IconButton(onClick = {
+                                    exportKeystore(context, keystorePath) { msg -> messenger.show(msg, MessageTone.ERROR) }
+                                }) { Icon(Icons.Filled.Share, contentDescription = t("导出签名密钥")) }
+                                IconButton(onClick = {
+                                    if (SigningKeys.delete(keystorePath)) {
+                                        keystorePath = ""
+                                        messenger.show(t("密钥已删除"), MessageTone.SUCCESS)
+                                    }
+                                }) { Icon(Icons.Filled.Delete, contentDescription = t("删除密钥")) }
+                            }
+                        }
+                    } else {
+                        Text(t("尚未选择密钥，打包时会失败"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(14.dp))
+
+                    Text(t("签名凭据"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = keyAlias, onValueChange = { keyAlias = it },
                         label = { Text(t("密钥别名")) }, modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -569,6 +637,46 @@ fun BuildScreen(
             onDismiss = { showCompleteDialog = false },
         )
     }
+
+    // ── 自制密钥弹窗 ──
+    if (showGenKeyDialog) {
+        GenerateKeyDialog(
+            onDismiss = { showGenKeyDialog = false },
+            onGenerate = { spec ->
+                scope.launch {
+                    try {
+                        val path = withContext(Dispatchers.IO) { SigningKeys.generate(context, spec) }
+                        keystorePath = path
+                        signingMode = "custom"
+                        keyAlias = spec.alias
+                        storePassword = spec.storePassword
+                        keyPassword = spec.keyPassword
+                        ApkAssets.save(project.path, ApkAssets.Config(
+                            appName, packageName, version, orientation, iconPath, splashPath,
+                            signingMode, keystorePath, keyAlias, storePassword, keyPassword,
+                        ))
+                        showGenKeyDialog = false
+                        messenger.show(t("密钥已生成：{0}", File(path).name), MessageTone.SUCCESS)
+                    } catch (e: Exception) {
+                        messenger.show(t("生成密钥失败：{0}", e.message ?: ""), MessageTone.ERROR, SnackbarDuration.Long)
+                    }
+                }
+            },
+        )
+    }
+
+    // ── 从公共目录选择已有密钥 ──
+    if (showPickPublicKeyDialog) {
+        PickPublicKeyDialog(
+            onDismiss = { showPickPublicKeyDialog = false },
+            onPick = { path ->
+                keystorePath = path
+                signingMode = "custom"
+                showPickPublicKeyDialog = false
+                messenger.show(t("已选择密钥：{0}", File(path).name), MessageTone.SUCCESS)
+            },
+        )
+    }
 }
 
 @Composable
@@ -610,4 +718,102 @@ private fun shareApk(context: Context, path: String, onError: (String) -> Unit) 
     } catch (e: Exception) {
         onError("分享失败：${e.message}")
     }
+}
+
+/** 导出签名密钥（二进制），供用户备份。密钥是敏感文件，务必提醒妥善保管。 */
+private fun exportKeystore(context: Context, path: String, onError: (String) -> Unit) {
+    try {
+        val uri = apkUri(context, path)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/octet-stream"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, File(path).name)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, t("导出签名密钥")))
+    } catch (e: Exception) {
+        onError("导出失败：${e.message}")
+    }
+}
+
+/** 自制密钥：填写参数，用 keytool 在公共目录生成。 */
+@Composable
+private fun GenerateKeyDialog(
+    onDismiss: () -> Unit,
+    onGenerate: (SigningKeys.GenerateSpec) -> Unit,
+) {
+    var fileName by remember { mutableStateOf("my-release.jks") }
+    var alias by remember { mutableStateOf("android") }
+    var storePass by remember { mutableStateOf("") }
+    var keyPass by remember { mutableStateOf("") }
+    var org by remember { mutableStateOf("RenPyndIDE") }
+    var years by remember { mutableStateOf("20") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("自制签名密钥")) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(t("生成的密钥存于公共文档目录，请务必备份并牢记密码。"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(value = fileName, onValueChange = { fileName = it }, label = { Text(t("文件名")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = alias, onValueChange = { alias = it }, label = { Text(t("密钥别名")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = storePass, onValueChange = { storePass = it }, label = { Text(t("密钥库密码")) }, modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = keyPass, onValueChange = { keyPass = it }, label = { Text(t("别名密码")) }, modifier = Modifier.fillMaxWidth(), singleLine = true, visualTransformation = PasswordVisualTransformation())
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = org, onValueChange = { org = it }, label = { Text(t("组织名称")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(value = years, onValueChange = { years = it }, label = { Text(t("有效期（年）")) }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                onGenerate(SigningKeys.GenerateSpec(
+                    fileName = fileName.trim().ifEmpty { "my-release.jks" },
+                    alias = alias.trim().ifEmpty { "android" },
+                    storePassword = storePass,
+                    keyPassword = keyPass.ifEmpty { storePass },
+                    organization = org.trim().ifEmpty { "RenPyndIDE" },
+                    validityYears = years.toIntOrNull() ?: 20,
+                ))
+            }) { Text(t("生成")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("取消")) } },
+    )
+}
+
+/** 从公共目录选择已有密钥。 */
+@Composable
+private fun PickPublicKeyDialog(
+    onDismiss: () -> Unit,
+    onPick: (String) -> Unit,
+) {
+    val keys = remember { SigningKeys.list() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("公共目录中的密钥")) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(SigningKeys.dir().absolutePath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(10.dp))
+                if (keys.isEmpty()) {
+                    Text(t("公共目录中没有密钥文件"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    keys.forEach { f ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onPick(f.absolutePath) }.padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.VpnKey, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Text(f.name, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(t("关闭")) } },
+    )
 }

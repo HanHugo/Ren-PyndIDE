@@ -2,6 +2,8 @@ package com.renpy.mobile.engine
 
 import android.content.Context
 import android.net.Uri
+import com.renpy.mobile.termux.TermuxBootstrap
+import com.renpy.mobile.termux.TermuxSessionManager
 import java.io.File
 import java.io.FileOutputStream
 
@@ -81,6 +83,61 @@ object SigningKeys {
         if (f.absolutePath == defaultKeystorePath()) return false
         return f.delete()
     }
+
+    /** 自制密钥参数。 */
+    data class GenerateSpec(
+        val fileName: String,
+        val alias: String,
+        val storePassword: String,
+        val keyPassword: String,
+        val organization: String = "RenPyndIDE",
+        val country: String = "CN",
+        val validityYears: Int = 20,
+    )
+
+    /**
+     * 在公共目录用 Termux 的 keytool 生成一枚 keystore。
+     * 返回绝对路径；失败抛异常（含 keytool 日志尾部）。
+     * 所有参数用单引号包裹并转义单引号，避免 shell 注入。
+     */
+    fun generate(context: Context, spec: GenerateSpec): String {
+        ensureWritable()
+        val name = sanitize(spec.fileName)
+        var dest = File(dir(), name)
+        var n = 1
+        while (dest.exists()) {
+            val dot = name.lastIndexOf('.')
+            val renamed = if (dot > 0) "${name.substring(0, dot)}_$n${name.substring(dot)}" else "${name}_$n"
+            dest = File(dir(), renamed)
+            n++
+        }
+        fun shq(s: String) = "'" + s.replace("'", "'\\''") + "'"
+        val dname = "CN=${spec.algorithmSafeName()}, OU=${spec.organization}, O=${spec.organization}, C=${spec.country}"
+        val validity = (spec.validityYears.coerceIn(1, 100) * 365).toString()
+        val logFile = File(context.cacheDir, "keytool-gen.log").apply { writeText("") }
+        val mgr = TermuxSessionManager(context)
+        val prefix = TermuxBootstrap.prefixDir(context).absolutePath
+        val script = buildString {
+            append("export PATH='$prefix/bin':\$PATH\n")
+            append("keytool -genkeypair -keystore ").append(shq(dest.absolutePath))
+            append(" -alias ").append(shq(spec.alias.ifBlank { "android" }))
+            append(" -keyalg RSA -keysize 2048")
+            append(" -keypass ").append(shq(spec.keyPassword))
+            append(" -storepass ").append(shq(spec.storePassword))
+            append(" -dname ").append(shq(dname))
+            append(" -validity ").append(validity)
+            append("\n")
+        }
+        val code = mgr.execBackground(script, logFile)
+        if (code != 0 || !dest.isFile) {
+            val tail = runCatching { logFile.readText().takeLast(400) }.getOrDefault("")
+            throw IllegalStateException("keytool 生成失败（退出码 $code）：$tail")
+        }
+        return dest.absolutePath
+    }
+
+    private fun GenerateSpec.algorithmSafeName(): String =
+        alias.replace(Regex("[,=]"), "_").ifBlank { "RenPyndIDE" }
 
     private fun sanitize(name: String): String {
         val cleaned = name.replace(Regex("[^A-Za-z0-9._\\-]"), "_").take(80)
