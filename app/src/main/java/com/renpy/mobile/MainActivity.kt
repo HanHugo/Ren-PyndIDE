@@ -37,6 +37,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +65,7 @@ import com.renpy.mobile.ui.SetupWizard
 import com.renpy.mobile.ui.SettingsScreen
 import com.renpy.mobile.ui.TerminalScreen
 import com.renpy.mobile.ui.ThemeMode
+import com.renpy.mobile.ui.TranslationPacksScreen
 import com.renpy.mobile.ui.WelcomeScreen
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.project.ProjectManager
@@ -74,7 +79,7 @@ import com.renpy.mobile.ui.theme.rememberSnackbarMessenger
 import com.renpy.mobile.ui.theme.reduceMotion
 import com.renpy.mobile.i18n.t
 
-private enum class Stage { SETUP, WELCOME, EDITOR, SETTINGS, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, BUILD }
+private enum class Stage { SETUP, WELCOME, EDITOR, SETTINGS, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, BUILD, TRANSLATION_PACKS }
 
 private const val PREFS = "renpyndide_prefs"
 private const val KEY_THEME = "theme_mode"
@@ -111,6 +116,19 @@ class MainActivity : ComponentActivity() {
         com.renpy.mobile.i18n.Strings.init(this)
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         setContent {
+            // i18n：AUTO 模式下，从后台切回前台时若系统语言已变，自动刷新字典。
+            // （真机在系统设置里改语言后，本 App 进程可能未被销毁，需主动检测。）
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        com.renpy.mobile.i18n.Strings.refreshIfSystemLanguageChanged()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
             // 个性化设置状态（从 SharedPreferences 恢复，重启后保留）
             var themeMode by remember {
                 mutableStateOf(
@@ -361,7 +379,9 @@ private fun AppNav(
                 onBack = { goBack() },
                 onOpenAiProviders = { navigate(Stage.AI_PROVIDERS) },
                 onOpenAiPreferences = { navigate(Stage.AI_PREFERENCES) },
+                onOpenTranslationPacks = { navigate(Stage.TRANSLATION_PACKS) },
             )
+            Stage.TRANSLATION_PACKS -> TranslationPacksScreen(onBack = { goBack() })
             Stage.AI_PROVIDERS -> AiProvidersScreen(onBack = { goBack() })
             Stage.AI_PREFERENCES -> AiPreferencesScreen(onBack = { goBack() })
             Stage.TERMINAL -> TerminalScreen(

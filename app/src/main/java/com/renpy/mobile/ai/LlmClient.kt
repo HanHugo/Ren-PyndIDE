@@ -442,7 +442,7 @@ object LlmClient {
             // 接口错误对象（部分中转站用 200 + error 体）
             if (chunk.has("error")) {
                 val msg = chunk.optJSONObject("error")?.optString("message", chunk.toString()) ?: chunk.toString()
-                onEvent(StreamEvent.Error("接口错误：$msg"))
+                onEvent(StreamEvent.Error(t("接口错误：{0}", msg)))
                 return
             }
             when (format) {

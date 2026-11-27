@@ -378,9 +378,9 @@ fun EditorScreen(
                             tab == null ->
                                 messenger.show(t("没有打开的文件"), MessageTone.WARNING)
                             !tab.dirty ->
-                                messenger.show("「${tab.fileName}」没有未保存的更改", MessageTone.INFO)
+                                messenger.show(t("「{0}」没有未保存的更改", tab.fileName), MessageTone.INFO)
                             saveTab(tab) ->
-                                messenger.show("已保存 ${tab.fileName}", MessageTone.SUCCESS)
+                                messenger.show(t("已保存 {0}", tab.fileName), MessageTone.SUCCESS)
                             else ->
                                 messenger.show(t("保存失败，请查看日志"), MessageTone.ERROR)
                         }

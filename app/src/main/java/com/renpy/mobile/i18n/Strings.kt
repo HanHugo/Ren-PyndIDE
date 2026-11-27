@@ -16,14 +16,23 @@ import java.io.File
 object Strings {
     private const val PREFS = "renpyndide_prefs"
     private const val KEY_LANGUAGE = "language_code"
+    private const val KEY_CUSTOM_CODE = "custom_language_code"
 
     /** 当前语言偏好（AUTO 也存这里，运行时再解析为具体语言）。 */
     private val _language = mutableStateOf(AppLanguage.AUTO)
     val language: AppLanguage get() = _language.value
 
-    /** 当前生效的具体语言（AUTO 已解析）。 */
+    /** 当前选中的自定义包 code（language == CUSTOM 时有效）。 */
+    private val _customCode = mutableStateOf<String?>(null)
+    val customCode: String? get() = _customCode.value
+
+    /** 当前生效的具体语言（AUTO 已解析；CUSTOM 返回 CUSTOM）。 */
     private val _effective = mutableStateOf(AppLanguage.SIMPLIFIED)
     val effective: AppLanguage get() = _effective.value
+
+    /** 当前生效的 code：内置语言为语言 code，CUSTOM 为用户包 code。 */
+    private val _effectiveCode = mutableStateOf(AppLanguage.SIMPLIFIED.code)
+    val effectiveCode: String get() = _effectiveCode.value
 
     /** 合并后的最终字典；读取即订阅。 */
     private val _dict = mutableStateOf<Map<String, String>>(emptyMap())
@@ -38,39 +47,80 @@ object Strings {
     /** App 启动时调用一次：绑定 context、恢复语言偏好、加载字典。 */
     fun init(context: Context) {
         appContext = context.applicationContext
-        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_LANGUAGE, AppLanguage.AUTO.code)
-        _language.value = AppLanguage.fromCode(saved)
+        val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val savedCode = sp.getString(KEY_LANGUAGE, AppLanguage.AUTO.code)
+        val saved = AppLanguage.fromCode(savedCode)
+        if (saved == AppLanguage.CUSTOM) {
+            // 自定义包：code 单独存，且必须是内置之外的 code
+            val cc = sp.getString(KEY_CUSTOM_CODE, null)
+            if (cc != null && !AppLanguage.isBuiltIn(cc)) {
+                _customCode.value = cc
+                _language.value = AppLanguage.CUSTOM
+            } else {
+                _language.value = AppLanguage.AUTO
+            }
+        } else {
+            _language.value = saved
+        }
         reload()
     }
 
-    /** 切换语言并持久化。 */
+    /** 切换内置语言并持久化。 */
     fun setLanguage(context: Context, lang: AppLanguage) {
         _language.value = lang
+        if (lang != AppLanguage.CUSTOM) _customCode.value = null
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .edit().putString(KEY_LANGUAGE, lang.code).apply()
+            .edit()
+            .putString(KEY_LANGUAGE, lang.code)
+            .apply()
+        reload()
+    }
+
+    /** 切换到某个自定义翻译包作为界面语言。 */
+    fun setCustomLanguage(context: Context, code: String) {
+        require(!AppLanguage.isBuiltIn(code)) { "自定义语言 code 不能与内置语言相同" }
+        _language.value = AppLanguage.CUSTOM
+        _customCode.value = code
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_LANGUAGE, AppLanguage.CUSTOM.code)
+            .putString(KEY_CUSTOM_CODE, code)
+            .apply()
         reload()
     }
 
     /** 重新解析语言并重建字典（导入/删除用户包后也调用）。 */
     fun reload() {
         val ctx = appContext ?: return
-        val resolved = if (_language.value == AppLanguage.AUTO) {
-            resolveSystemLanguage()
-        } else {
-            _language.value
+        val resolved: AppLanguage
+        val resolvedCode: String
+        when {
+            _language.value == AppLanguage.AUTO -> {
+                resolved = resolveSystemLanguage()
+                resolvedCode = resolved.code
+            }
+            _language.value == AppLanguage.CUSTOM -> {
+                val cc = _customCode.value ?: AppLanguage.SIMPLIFIED.code
+                resolved = AppLanguage.CUSTOM
+                resolvedCode = cc
+            }
+            else -> {
+                resolved = _language.value
+                resolvedCode = resolved.code
+            }
         }
         _effective.value = resolved
+        _effectiveCode.value = resolvedCode
 
         // 1) 内置包（简中无包，原文即中文）
-        val builtIn = if (resolved == AppLanguage.SIMPLIFIED) {
+        val builtIn = if (resolvedCode == AppLanguage.SIMPLIFIED.code) {
             null
         } else {
-            readAssetPack(ctx, resolved.code)
+            readAssetPack(ctx, resolvedCode)
         }
 
         // 2) 用户包：文件名 translations/{code}.json，覆盖内置包
-        val userPack = readUserPack(ctx, resolved.code)
+        val userPack = readUserPack(ctx, resolvedCode)
 
         val packs = mutableListOf<TranslationPack>()
         if (builtIn != null) packs += builtIn
@@ -82,6 +132,36 @@ object Strings {
         builtIn?.entries?.let { merged.putAll(it) }
         userPack?.entries?.let { merged.putAll(it) }
         _dict.value = merged
+    }
+
+    /** 列出全部用户翻译包（供管理界面展示）。 */
+    fun listUserPacks(context: Context): List<TranslationPack> {
+        val dir = userDir(context)
+        if (!dir.exists()) return emptyList()
+        return dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }
+            .orEmpty()
+            .mapNotNull { file ->
+                runCatching { TranslationPack.fromJson(file.readText()) }.getOrNull()
+            }
+            .sortedBy { it.name }
+    }
+
+    /** 源语言（简中）条目数，用于计算覆盖率。用 tools/i18n_align.py 统计源码 t() 去重 key 得到。 */
+    fun sourceEntryCount(): Int = 698
+
+    /** 某个包相对源语言的覆盖率（0f..1f）。 */
+    fun coverageOf(pack: TranslationPack): Float =
+        (pack.entries.size.toFloat() / sourceEntryCount().coerceAtLeast(1)).coerceIn(0f, 1f)
+
+    /** 系统语言是否已变化；变化时调用 reload 即可刷新（AUTO 模式）。 */
+    fun refreshIfSystemLanguageChanged(): Boolean {
+        if (_language.value != AppLanguage.AUTO) return false
+        val now = resolveSystemLanguage()
+        if (now.code != _effectiveCode.value) {
+            reload()
+            return true
+        }
+        return false
     }
 
     private fun readAssetPack(ctx: Context, code: String): TranslationPack? = try {

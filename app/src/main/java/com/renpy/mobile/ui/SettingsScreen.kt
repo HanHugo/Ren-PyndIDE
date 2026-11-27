@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Memory
@@ -122,6 +123,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAiProviders: () -> Unit = {},
     onOpenAiPreferences: () -> Unit = {},
+    onOpenTranslationPacks: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
@@ -232,7 +234,7 @@ fun SettingsScreen(
                 rootKindState = ProjectManager.rootKind(context)
                 messenger.show(if (doMigrate) t("位置已切换，项目已迁移") else t("项目默认位置已切换"), MessageTone.SUCCESS)
             }.onFailure { e ->
-                messenger.show("切换失败，已回滚：${e.message}", MessageTone.ERROR, duration = androidx.compose.material3.SnackbarDuration.Long)
+                messenger.show(t("切换失败，已回滚：{0}", e.message ?: ""), MessageTone.ERROR, duration = androidx.compose.material3.SnackbarDuration.Long)
             }
             migrating = false
             migrateProgress = 0f
@@ -278,8 +280,8 @@ fun SettingsScreen(
         ) {
             Spacer(Modifier.height(8.dp))
 
-            // ── 语言与翻译：界面语言切换 + 自定义翻译包导入/导出 ──
-            LanguageSection(delayBase = 0)
+            // ── 语言与翻译：就地切换语言 + 独立自定义翻译包管理 ──
+            LanguageSection(delayBase = 0, onOpenTranslationPacks = onOpenTranslationPacks)
 
             Spacer(Modifier.height(24.dp))
 
@@ -301,7 +303,7 @@ fun SettingsScreen(
                             }
                             ThemePill(
                                 icon = icon,
-                                label = mode.label,
+                                label = mode.label(),
                                 selected = themeMode == mode,
                                 onClick = { onThemeModeChange(mode) },
                                 modifier = Modifier.weight(1f),
@@ -327,7 +329,7 @@ fun SettingsScreen(
                     Row(modifier = Modifier.fillMaxWidth()) {
                         FontSize.entries.forEachIndexed { index, size ->
                             ChoicePill(
-                                label = size.label,
+                                label = size.label(),
                                 selected = fontSize == size,
                                 onClick = { onFontSizeChange(size) },
                                 modifier = Modifier.weight(1f),
@@ -441,7 +443,7 @@ fun SettingsScreen(
                     Row(modifier = Modifier.fillMaxWidth()) {
                         EditorLayout.entries.forEachIndexed { index, item ->
                             ChoicePill(
-                                label = item.label,
+                                label = item.label(),
                                 selected = editorLayout == item,
                                 onClick = { onEditorLayoutChange(item) },
                                 modifier = Modifier.weight(1f),
@@ -452,7 +454,7 @@ fun SettingsScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        editorLayout.desc,
+                        editorLayout.desc(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1016,7 +1018,7 @@ private fun PaletteChoice(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                palette.label,
+                palette.label(),
                 style = MaterialTheme.typography.labelSmall,
                 color = if (selected) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1115,102 +1117,41 @@ private fun StorageOptionItem(
 // ─────────────────────────────────────────────────────────────
 
 /**
- * 界面语言切换 + 自定义翻译包管理。
- * 语言切换即时生效（字典变更触发订阅 t() 的 Composable 重组）；
- * 导入的翻译包按 code 覆盖内置译文，可删除恢复。
+ * 界面语言入口：就地切换内置语言；自定义翻译包管理跳转到独立界面。
  */
 @Composable
-private fun LanguageSection(delayBase: Int = 0) {
+private fun LanguageSection(
+    delayBase: Int = 0,
+    onOpenTranslationPacks: () -> Unit = {},
+) {
     val context = LocalContext.current
-    val messenger = LocalMessenger.current
-    val scope = rememberCoroutineScope()
-
     var showPicker by remember { mutableStateOf(false) }
     val currentLang = Strings.language
     val effectiveLang = Strings.effective
-    val loadedPacks = Strings.loadedPacks
-    val hasUserPack = Strings.hasUserPack(context, effectiveLang.code)
-
-    val importLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            val result = runCatching {
-                context.contentResolver.openInputStream(uri).use { stream ->
-                    requireNotNull(stream) { t("无法读取所选文件") }
-                    val json = stream.bufferedReader().use { it.readText() }
-                    TranslationPack.fromJson(json)
-                }
-            }
-            result.onSuccess { pack ->
-                Strings.saveUserPack(context, pack).onSuccess {
-                    messenger.show(t("翻译包已导入：{0}（{1} 条）", pack.name, pack.entries.size), MessageTone.SUCCESS)
-                }.onFailure { e ->
-                    messenger.show(t("导入失败：{0}", e.message ?: ""), MessageTone.ERROR)
-                }
-            }.onFailure { e ->
-                messenger.show(t("翻译包格式错误：{0}", e.message ?: t("无效的 JSON")), MessageTone.ERROR)
-            }
-        }
-    }
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/json")
-    ) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch {
-            runCatching {
-                val pack = TranslationPack(
-                    code = effectiveLang.code,
-                    name = effectiveLang.nativeName,
-                    entries = Strings.dict.ifEmpty { mapOf("设置" to "Settings") },
-                )
-                context.contentResolver.openOutputStream(uri).use { out ->
-                    requireNotNull(out) { t("无法写入文件") }
-                    out.write(TranslationPack.toJson(pack).toByteArray(Charsets.UTF_8))
-                }
-            }.onSuccess {
-                messenger.show(t("翻译包模板已导出"), MessageTone.SUCCESS)
-            }.onFailure { e ->
-                messenger.show(t("导出失败：{0}", e.message ?: ""), MessageTone.ERROR)
-            }
-        }
-    }
+    val customCode = Strings.customCode
 
     SettingSection(title = t("语言与翻译"), delayBase = delayBase) {
         Column(modifier = Modifier.padding(16.dp)) {
             SettingRow(
                 icon = Icons.Filled.Translate,
                 title = t("界面语言"),
-                subtitle = if (currentLang == AppLanguage.AUTO) {
-                    t("跟随系统") + " · " + effectiveLang.nativeName
-                } else currentLang.nativeName,
+                subtitle = when {
+                    currentLang == AppLanguage.CUSTOM -> t("自定义") + " · " + (customCode ?: "")
+                    currentLang == AppLanguage.AUTO -> t("跟随系统") + " · " + effectiveLang.nativeName
+                    else -> currentLang.nativeName
+                },
                 delayMs = 0,
                 chevron = true,
                 onClick = { showPicker = true },
             )
             Spacer(Modifier.height(4.dp))
-            Row(modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = { importLauncher.launch("*/*") }, modifier = Modifier.weight(1f)) {
-                    Text(t("导入翻译包"))
-                }
-                TextButton(onClick = { exportLauncher.launch("renpyide-${effectiveLang.code}.json") }, modifier = Modifier.weight(1f)) {
-                    Text(t("导出模板"))
-                }
-                if (hasUserPack) {
-                    TextButton(onClick = {
-                        Strings.deleteUserPack(context, effectiveLang.code)
-                        messenger.show(t("已恢复内置翻译包"), MessageTone.SUCCESS)
-                    }) { Text(t("删除用户包")) }
-                }
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = t("已加载 {0} 套译文", loadedPacks.size) + if (hasUserPack) " · " + t("用户包已生效") else "",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 18.dp, top = 2.dp),
+            SettingRow(
+                icon = Icons.Filled.Language,
+                title = t("自定义翻译包"),
+                subtitle = t("导入 / 导出译文、管理自定义语言"),
+                delayMs = 40,
+                chevron = true,
+                onClick = onOpenTranslationPacks,
             )
         }
     }
@@ -1238,6 +1179,17 @@ private fun LanguageSection(delayBase: Int = 0) {
                                 } else lang.nativeName,
                                 style = MaterialTheme.typography.bodyLarge,
                             )
+                        }
+                    }
+                    // 自定义语言：若当前选中自定义包，显示其项
+                    if (currentLang == AppLanguage.CUSTOM) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = true, onClick = { showPicker = false })
+                            Spacer(Modifier.width(10.dp))
+                            Text(t("自定义") + " · " + (customCode ?: ""), style = MaterialTheme.typography.bodyLarge)
                         }
                     }
                 }

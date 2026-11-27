@@ -260,7 +260,7 @@ fun WelcomeScreen(
                             onDelete = {
                                 ProjectManager.deleteProject(context, p.name)
                                 refreshTick++
-                                messenger.show("已删除 ${p.name}", MessageTone.SUCCESS)
+                                messenger.show(t("已删除 {0}", p.name), MessageTone.SUCCESS)
                             },
                         )
                     }

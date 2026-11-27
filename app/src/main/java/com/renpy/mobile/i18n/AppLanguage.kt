@@ -21,17 +21,34 @@ enum class AppLanguage(
     TRADITIONAL("zh-TW", "繁體中文"),
     ENGLISH("en", "English"),
     JAPANESE("ja", "日本語"),
-    RUSSIAN("ru", "Русский");
+    RUSSIAN("ru", "Русский"),
+    /** 自定义翻译包：code 由用户包决定，不对应上面任何内置 code。 */
+    CUSTOM("custom", "自定义");
 
     companion object {
         fun fromCode(code: String?): AppLanguage =
             entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: AUTO
 
-        /** 除 AUTO 外、内置了翻译包的语言。 */
+        /** 除 AUTO / CUSTOM 外、内置了翻译包的语言。 */
         val translatable: List<AppLanguage> =
             listOf(SIMPLIFIED, TRADITIONAL, ENGLISH, JAPANESE, RUSSIAN)
+
+        /** 是否为内置可切换语言（含 AUTO，不含 CUSTOM）。 */
+        fun isBuiltIn(code: String?): Boolean =
+            code != null && entries.any {
+                it != CUSTOM && it.code.equals(code, ignoreCase = true)
+            }
     }
 }
+
+/** 一个可选的语言项：内置语言，或一个自定义翻译包。 */
+data class LanguageOption(
+    val code: String,
+    val name: String,
+    val isCustom: Boolean = false,
+    /** 覆盖率：已翻译条目 / 源语言条目；内置简中为 1f。 */
+    val coverage: Float = 1f,
+)
 
 /**
  * 根据系统 locale 推断界面语言。

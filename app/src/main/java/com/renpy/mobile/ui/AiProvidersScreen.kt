@@ -211,7 +211,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
     fun activate(id: String) {
         AiConfig.setActive(context, id)
         activeId = id
-        messenger.show("已切换到「${profiles.firstOrNull { it.id == id }?.name}」", MessageTone.INFO)
+        messenger.show(t("已切换到「{0}」", profiles.firstOrNull { it.id == id }?.name ?: ""), MessageTone.INFO)
     }
 
     fun addProvider() {

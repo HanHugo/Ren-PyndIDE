@@ -207,7 +207,7 @@ object AiToolBridge {
             val crash = File(d, F_CRASH)
             if (crash.exists() && crash.length() > 0) {
                 val stack = runCatching { crash.readText().take(500) }.getOrDefault("")
-                return ToolResult(false, null, null, null, "native 崩溃：$stack", null)
+                return ToolResult(false, null, null, null, t("native 崩溃：{0}", stack), null)
             }
             // 完成
             if (status.isNotEmpty() && status != STATUS_RUNNING) break
@@ -233,7 +233,7 @@ object AiToolBridge {
             return ToolResult(false, null, null, null, t("工具执行超时（60s）"), null)
         }
         if (!status.startsWith("SCRIPT_DONE") && !status.startsWith("PROC_EXIT")) {
-            return ToolResult(false, null, null, null, "工具执行失败：$status", null)
+            return ToolResult(false, null, null, null, t("工具执行失败：{0}", status), null)
         }
 
         // 解析 result.json 里的 AIMCP_RESULT 行

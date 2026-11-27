@@ -99,8 +99,8 @@ object ApkBuilder {
                 onProgress(Stage.PREPARE, 50)
                 onLog(t("打包配置与游戏内容均未变化，使用缓存 APK，跳过 Gradle 构建"))
                 onProgress(Stage.FINISH, 100)
-                onLog("打包完成（缓存）：${cached.name}（${cached.length() / 1024 / 1024} MB）")
-                return@withContext BuildResult(true, "打包完成（缓存）：${cached.name}", cached.absolutePath)
+                onLog(t("打包完成（缓存）：{0}（{1} MB）", cached.name, cached.length() / 1024 / 1024))
+                return@withContext BuildResult(true, t("打包完成（缓存）：{0}", cached.name), cached.absolutePath)
             }
             onLog(t("未命中打包缓存（配置或游戏内容有变化），开始完整打包"))
             // 进入完整打包即视为缓存已过期；失败时不写新缓存，下次仍会重打。
@@ -113,7 +113,7 @@ object ApkBuilder {
             val apkOut = File(project.path, "apk-out").apply { mkdirs() }
 
             onProgress(Stage.PREPARE, 5)
-            onLog("打包目录：${work.absolutePath}")
+            onLog(t("打包目录：{0}", work.absolutePath))
 
             // ── 1) 组装 distribution ──
             onProgress(Stage.DISTRIBUTION, 15)
@@ -142,9 +142,9 @@ object ApkBuilder {
                 context.assets.open("java-cacerts.jks").use { input ->
                     cacertsFile.outputStream().use { out -> input.copyTo(out) }
                 }
-                onLog("已就绪 Java 信任库（${cacertsFile.length() / 1024} KB）")
+                onLog(t("已就绪 Java 信任库（{0} KB）", cacertsFile.length() / 1024))
             } catch (e: Exception) {
-                onLog("警告：内置信任库读取失败（${e.message}）")
+                onLog(t("警告：内置信任库读取失败（{0}）", e.message ?: ""))
             }
 
             // ── 2c) 把 APK 内置的真实 Android platform 元数据解到工作目录 ──
@@ -157,9 +157,9 @@ object ApkBuilder {
                 context.assets.open("android-platform-meta.tar").use { input ->
                     platformMeta.outputStream().use { out -> input.copyTo(out) }
                 }
-                onLog("已就绪 Android platform 元数据（${platformMeta.length() / 1024} KB）")
+                onLog(t("已就绪 Android platform 元数据（{0} KB）", platformMeta.length() / 1024))
             } catch (e: Exception) {
-                onLog("警告：platform 元数据读取失败（${e.message}）")
+                onLog(t("警告：platform 元数据读取失败（{0}）", e.message ?: ""))
             }
 
             // ── 2d) 把 APK 内置的 build-tools 骨架解到工作目录 ──
@@ -172,9 +172,9 @@ object ApkBuilder {
                 context.assets.open("android-buildtools-35.tar").use { input ->
                     buildToolsSkeleton.outputStream().use { out -> input.copyTo(out) }
                 }
-                onLog("已就绪 build-tools 骨架（${buildToolsSkeleton.length() / 1024} KB）")
+                onLog(t("已就绪 build-tools 骨架（{0} KB）", buildToolsSkeleton.length() / 1024))
             } catch (e: Exception) {
-                onLog("警告：build-tools 骨架读取失败（${e.message}）")
+                onLog(t("警告：build-tools 骨架读取失败（{0}）", e.message ?: ""))
             }
 
             // ── 3) 生成驱动脚本 ──
@@ -217,8 +217,8 @@ object ApkBuilder {
                 // 打包成功：写入缓存，下次配置/内容不变即可秒级复用
                 val cacheApk = ApkCache.save(project, fp, apk)
                 if (cacheApk != null) onLog(t("已写入打包缓存，下次无变化可直接复用"))
-                onLog("打包成功：${apk.name}（${apk.length() / 1024 / 1024} MB）")
-                BuildResult(true, "打包成功：${apk.name}", apk.absolutePath)
+                onLog(t("打包成功：{0}（{1} MB）", apk.name, apk.length() / 1024 / 1024))
+                BuildResult(true, t("打包成功：{0}", apk.name), apk.absolutePath)
             } else {
                 val msg = if (exitCode != 0) "打包失败（退出码 $exitCode），请查看 build.log" else t("打包结束但未找到 APK，请查看 build.log")
                 onLog(msg)
@@ -226,8 +226,8 @@ object ApkBuilder {
                 BuildResult(false, msg)
             }
         } catch (e: Exception) {
-            onLog("打包异常：${e.message}")
-            BuildResult(false, "打包异常：${e.message ?: "未知错误"}")
+            onLog(t("打包异常：{0}", e.message ?: ""))
+            BuildResult(false, t("打包异常：{0}", e.message ?: t("未知错误")))
         }
     }
 
@@ -779,7 +779,7 @@ log("DONE")
         var exitCode = -1
         val buildJob = launch(Dispatchers.IO) {
             exitCode = try { mgr.execBackground(command, logFile, append = true) } catch (e: Exception) {
-                onLog("命令执行异常：${e.message}"); -1
+                onLog(t("命令执行异常：{0}", e.message ?: "")); -1
             }
         }
         var lastLen = if (logFile.exists()) logFile.length().toInt() else 0
