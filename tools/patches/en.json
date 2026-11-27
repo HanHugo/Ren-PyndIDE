@@ -251,5 +251,9 @@
   "自制": "Create",
   "自制签名密钥": "Create signing key",
   "已就绪 Android API 36 桩（{0} KB）": "Android API 36 stubs ready ({0} KB)",
-  "警告：内置 android.jar 读取失败（{0}）": "Warning: failed to read built-in android.jar ({0})"
+  "警告：内置 android.jar 读取失败（{0}）": "Warning: failed to read built-in android.jar ({0})",
+  "密钥库密码和别名密码都至少需要 6 个字符": "Both keystore and key passwords must be at least 6 characters",
+  "密钥别名不能为空": "Key alias cannot be empty",
+  "密码至少 6 个字符": "At least 6 characters",
+  "别名密码（留空同库密码）": "Key password (leave blank to use keystore password)"
 }

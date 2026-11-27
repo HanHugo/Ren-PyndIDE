@@ -2,6 +2,7 @@ package com.renpy.mobile.engine
 
 import android.content.Context
 import android.net.Uri
+import com.renpy.mobile.i18n.t
 import com.renpy.mobile.termux.TermuxBootstrap
 import com.renpy.mobile.termux.TermuxSessionManager
 import java.io.File
@@ -101,6 +102,14 @@ object SigningKeys {
      * 所有参数用单引号包裹并转义单引号，避免 shell 注入。
      */
     fun generate(context: Context, spec: GenerateSpec): String {
+        // keytool 强制要求 storepass / keypass 至少 6 个字符；提前拦截给出友好提示，
+        // 而不是让 keytool 抛出晦涩的 "Key password must be at least 6 characters"。
+        if (spec.storePassword.length < 6 || spec.keyPassword.length < 6) {
+            throw IllegalStateException(t("密钥库密码和别名密码都至少需要 6 个字符"))
+        }
+        if (spec.alias.isBlank()) {
+            throw IllegalStateException(t("密钥别名不能为空"))
+        }
         ensureWritable()
         val name = sanitize(spec.fileName)
         var dest = File(dir(), name)
