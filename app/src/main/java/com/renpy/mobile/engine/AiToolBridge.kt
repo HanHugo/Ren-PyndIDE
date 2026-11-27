@@ -136,8 +136,20 @@ object AiToolBridge {
             }
         }
         if (tools.isNotEmpty()) cachedSchemas = tools
-        tools
+        // 3) 合并已启用 AI 工具插件的 schema（动态，不进缓存，启用/禁用即时生效）
+        val base = cachedSchemas.orEmpty()
+        val pluginTools = runCatching {
+            com.renpy.mobile.plugin.PluginManager.enabledAiToolSchemas(context).map { (name, desc, schema) ->
+                ToolSchema(name, desc, schema)
+            }
+        }.getOrDefault(emptyList())
+        // 用插件工具覆盖同名内置工具（允许插件扩展/替换），再合并其余
+        val pluginNames = pluginTools.map { it.name }.toSet()
+        (base.filterNot { it.name in pluginNames } + pluginTools)
     }
+
+    /** 插件变更后由 UI 调用，强制下次 listTools 重读静态 schema。 */
+    fun invalidateSchemas() { cachedSchemas = null }
 
     /** 调用一个工具。projectPath 为项目根目录（含 game/）。 */
     suspend fun call(
@@ -152,6 +164,8 @@ object AiToolBridge {
             put("action", "call")
             put("tool", tool)
             put("arguments", arguments)
+            // 插件根目录：Python 端据此动态加载 AI 工具插件的 tool.py
+            put("plugins_dir", com.renpy.mobile.plugin.PluginManager.pluginsPath(context))
         }
         runTool(context, args).copy(tool = tool)
     }

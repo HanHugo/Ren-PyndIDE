@@ -81,6 +81,7 @@ fun WelcomeScreen(
     onOpenSettings: () -> Unit,
     onOpenTerminal: () -> Unit = {},
     onOpenManual: () -> Unit = {},
+    onOpenPlugins: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val messenger = LocalMessenger.current
@@ -194,7 +195,7 @@ fun WelcomeScreen(
                             icon = Icons.Filled.Extension,
                             title = t("插件"),
                             tint = CardTint.SURFACE,
-                            onClick = { messenger.show(t("插件功能尚未开放"), MessageTone.INFO) },
+                            onClick = onOpenPlugins,
                             modifier = Modifier.weight(1f),
                             delayMs = 180,
                         )

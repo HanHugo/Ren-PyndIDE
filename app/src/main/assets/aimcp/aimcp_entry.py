@@ -74,6 +74,79 @@ def _build_registry(project_root: str, sdk_root: str):
     return config, index, registry
 
 
+def _register_plugin_tools(registry, plugins_dir, config, index):
+    """Dynamically load enabled `ai_tool` plugins from plugins_dir.
+
+    Each plugin is a directory with:
+      manifest.json  -> {"type":"ai_tool","enabled":true,"tool":{"name","description","inputSchema"}}
+      tool.py        -> def run(arguments: dict, context: dict) -> dict
+
+    The sync `run` is wrapped into an async ToolHandler so it plugs into the
+    same registry as built-in tools. A plugin tool with a name colliding with a
+    built-in one replaces it (matching the Kotlin-side schema merge).
+    """
+    import importlib.util
+    import mcp.types as types
+    from renpy_mcp.tools.registry import ToolDef
+
+    if not plugins_dir:
+        return
+    root = Path(plugins_dir)
+    if not root.is_dir():
+        return
+
+    def _context():
+        return {
+            "project_root": str(config.project_root),
+            "sdk_root": str(config.sdk_root),
+        }
+
+    for d in sorted(root.iterdir()):
+        if not d.is_dir():
+            continue
+        mf, tf = d / "manifest.json", d / "tool.py"
+        if not (mf.is_file() and tf.is_file()):
+            continue
+        try:
+            meta = json.loads(mf.read_text(encoding="utf-8"))
+            if meta.get("type") != "ai_tool" or not meta.get("enabled", True):
+                continue
+            spec = meta.get("tool") or {}
+            name = spec.get("name")
+            if not name:
+                continue
+            # load tool.py
+            mod_name = "ue_plugin_" + str(meta.get("id", d.name)).replace("-", "_")
+            sp = importlib.util.spec_from_file_location(mod_name, str(tf))
+            if sp is None or sp.loader is None:
+                continue
+            mod = importlib.util.module_from_spec(sp)
+            sp.loader.exec_module(mod)
+            run_fn = getattr(mod, "run", None)
+            if not callable(run_fn):
+                continue
+
+            async def _handler(arguments, _fn=run_fn, _ctx=_context):
+                try:
+                    payload = _fn(arguments or {}, _ctx()) or {}
+                except Exception as exc:
+                    payload = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+                return [types.TextContent(type="text", text=text)]
+
+            if name in registry._tools:
+                del registry._tools[name]  # plugin overrides built-in of same name
+            registry.add(ToolDef(
+                name=name,
+                description=spec.get("description", ""),
+                input_schema=spec.get("inputSchema", {}),
+                handler=_handler,
+            ))
+        except Exception:
+            # A broken plugin must never break the whole tool registry.
+            continue
+
+
 def _text_of(contents) -> str:
     """Flatten TextContent list into its combined text payload."""
     parts = []
@@ -120,6 +193,12 @@ def _run() -> dict:
     except Exception as exc:
         return {"ok": False, "error": f"init registry failed: {exc!r}",
                 "trace": traceback.format_exc(limit=6)}
+
+    # Load user AI-tool plugins (best-effort; a broken plugin is skipped).
+    try:
+        _register_plugin_tools(registry, args.get("plugins_dir"), config, index)
+    except Exception:
+        pass
 
     if action == "list":
         tools = []

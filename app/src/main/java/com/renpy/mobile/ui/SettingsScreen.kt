@@ -124,6 +124,7 @@ fun SettingsScreen(
     onOpenAiProviders: () -> Unit = {},
     onOpenAiPreferences: () -> Unit = {},
     onOpenTranslationPacks: () -> Unit = {},
+    onOpenPlugins: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
@@ -282,6 +283,20 @@ fun SettingsScreen(
 
             // ── 语言与翻译：就地切换语言 + 独立自定义翻译包管理 ──
             LanguageSection(delayBase = 0, onOpenTranslationPacks = onOpenTranslationPacks)
+
+            Spacer(Modifier.height(24.dp))
+
+            // ── 插件：本地插件管理，无需服务器 ──
+            SettingSection(title = t("插件"), delayBase = 30) {
+                SettingRow(
+                    icon = Icons.Filled.Extension,
+                    title = t("插件管理"),
+                    subtitle = t("导入与管理 AI 工具、代码片段和提示词插件"),
+                    delayMs = 0,
+                    chevron = true,
+                    onClick = onOpenPlugins,
+                )
+            }
 
             Spacer(Modifier.height(24.dp))
 
