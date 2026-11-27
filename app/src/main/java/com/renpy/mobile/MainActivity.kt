@@ -80,7 +80,7 @@ import com.renpy.mobile.ui.theme.rememberSnackbarMessenger
 import com.renpy.mobile.ui.theme.reduceMotion
 import com.renpy.mobile.i18n.t
 
-private enum class Stage { SETUP, WELCOME, EDITOR, SETTINGS, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, BUILD, TRANSLATION_PACKS, PLUGINS }
+private enum class Stage { SETUP, WELCOME, EDITOR, SETTINGS, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, DEV_DOCS, BUILD, TRANSLATION_PACKS, PLUGINS }
 
 private const val PREFS = "renpyndide_prefs"
 private const val KEY_THEME = "theme_mode"
@@ -347,6 +347,7 @@ private fun AppNav(
                 onOpenSettings = { navigate(Stage.SETTINGS) },
                 onOpenTerminal = { navigate(Stage.TERMINAL) },
                 onOpenManual = { navigate(Stage.MANUAL) },
+                onOpenDevDocs = { navigate(Stage.DEV_DOCS) },
                 onOpenPlugins = { navigate(Stage.PLUGINS) },
             )
             Stage.EDITOR -> {
@@ -383,6 +384,7 @@ private fun AppNav(
                 onOpenAiPreferences = { navigate(Stage.AI_PREFERENCES) },
                 onOpenTranslationPacks = { navigate(Stage.TRANSLATION_PACKS) },
                 onOpenPlugins = { navigate(Stage.PLUGINS) },
+                onOpenDevDocs = { navigate(Stage.DEV_DOCS) },
             )
             Stage.TRANSLATION_PACKS -> TranslationPacksScreen(onBack = { goBack() })
             Stage.PLUGINS -> PluginsScreen(onBack = { goBack() })
@@ -394,6 +396,11 @@ private fun AppNav(
             Stage.MANUAL -> ManualScreen(
                 darkTheme = darkTheme,
                 onBack = { goBack() },
+            )
+            Stage.DEV_DOCS -> ManualScreen(
+                darkTheme = darkTheme,
+                onBack = { goBack() },
+                devDocs = true,
             )
             Stage.BUILD -> {
                 val project = currentProject

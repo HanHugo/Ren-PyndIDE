@@ -208,5 +208,9 @@
   "类型：{0}　版本：{1}": "Type: {0}    Version: {1}",
   "该插件没有可复制的内容": "This plugin has no copyable content",
   "还没有安装插件": "No plugins installed yet",
-  "（无描述）": "(no description)"
+  "（无描述）": "(no description)",
+  "开发者文档": "Developer Docs",
+  "插件、AI 工具、翻译包、打包与实时预览指南": "Plugins, AI tools, translation packs, builds & live preview guide",
+  "搜索主题、关键字…": "Search topics, keywords…",
+  "没有匹配的文档条目": "No matching doc entries"
 }

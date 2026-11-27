@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ExpandMore
@@ -125,6 +126,7 @@ fun SettingsScreen(
     onOpenAiPreferences: () -> Unit = {},
     onOpenTranslationPacks: () -> Unit = {},
     onOpenPlugins: () -> Unit = {},
+    onOpenDevDocs: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
@@ -295,6 +297,20 @@ fun SettingsScreen(
                     delayMs = 0,
                     chevron = true,
                     onClick = onOpenPlugins,
+                )
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            // ── 文档：离线开发文档 ──
+            SettingSection(title = t("文档"), delayBase = 40) {
+                SettingRow(
+                    icon = Icons.Filled.Code,
+                    title = t("开发者文档"),
+                    subtitle = t("插件、AI 工具、翻译包、打包与实时预览指南"),
+                    delayMs = 0,
+                    chevron = true,
+                    onClick = onOpenDevDocs,
                 )
             }
 

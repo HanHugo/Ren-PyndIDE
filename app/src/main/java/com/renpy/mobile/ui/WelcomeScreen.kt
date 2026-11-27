@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
@@ -81,6 +82,7 @@ fun WelcomeScreen(
     onOpenSettings: () -> Unit,
     onOpenTerminal: () -> Unit = {},
     onOpenManual: () -> Unit = {},
+    onOpenDevDocs: () -> Unit = {},
     onOpenPlugins: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -142,6 +144,8 @@ fun WelcomeScreen(
                 BrandMark(modifier = Modifier.size(42.dp))
                 Spacer(Modifier.weight(1f))
                 PressScale(onClick = onOpenManual) { CircleTool(Icons.Filled.MenuBook) }
+                Spacer(Modifier.width(8.dp))
+                PressScale(onClick = onOpenDevDocs) { CircleTool(Icons.Filled.Code) }
                 Spacer(Modifier.width(8.dp))
                 PressScale(onClick = onOpenTerminal) { CircleTool(Icons.Filled.Terminal) }
                 Spacer(Modifier.width(8.dp))

@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.renpy.mobile.ui.theme.JetBrainsMono
 import com.renpy.mobile.model.ManualData
+import com.renpy.mobile.model.DevDocData
 import com.renpy.mobile.model.ManualEntry
 import com.renpy.mobile.i18n.t
 
@@ -75,10 +76,13 @@ import com.renpy.mobile.i18n.t
 fun ManualScreen(
     darkTheme: Boolean,
     onBack: () -> Unit,
+    devDocs: Boolean = false,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     var query by rememberSaveable { mutableStateOf("") }
-    val results = remember(query) { ManualData.search(query) }
+    val results = remember(query) {
+        if (devDocs) DevDocData.search(query) else ManualData.search(query)
+    }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -87,7 +91,7 @@ fun ManualScreen(
             LargeTopAppBar(
                 title = {
                     Text(
-                        t("Ren'Py 语法手册"),
+                        if (devDocs) t("开发者文档") else t("Ren'Py 语法手册"),
                         style = MaterialTheme.typography.headlineMediumEmphasized,
                     )
                 },
@@ -112,7 +116,9 @@ fun ManualScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                placeholder = { Text(t("搜索关键字、标签、语法…")) },
+                placeholder = {
+                    Text(if (devDocs) t("搜索主题、关键字…") else t("搜索关键字、标签、语法…"))
+                },
                 leadingIcon = {
                     Icon(Icons.Filled.Search, contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -129,7 +135,7 @@ fun ManualScreen(
             if (results.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        t("没有匹配的手册条目"),
+                        if (devDocs) t("没有匹配的文档条目") else t("没有匹配的手册条目"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
