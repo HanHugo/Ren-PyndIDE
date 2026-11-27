@@ -202,6 +202,20 @@ object ApkBuilder {
                 onLog(t("警告：build-tools 骨架读取失败（{0}）", e.message ?: ""))
             }
 
+            // ── 2e) 把 APK 内置的真实 android.jar 解到工作目录 ──
+            // 设备端 android.jar 来自网络下载的 stubs tarball，国内直连 GitHub 常被截断，
+            // 产生 zip 结构损坏（zip END header not found）→ Gradle PlatformAttrTransform 失败。
+            // 这里内置一份完整副本（API 36），驱动脚本校验设备端 jar 损坏时直接覆盖，彻底离线自愈。
+            val androidJarAsset = File(work, "android-api-36.jar")
+            try {
+                context.assets.open("android-api-36.jar").use { input ->
+                    androidJarAsset.outputStream().use { out -> input.copyTo(out) }
+                }
+                onLog(t("已就绪 Android API 36 桩（{0} KB）", androidJarAsset.length() / 1024))
+            } catch (e: Exception) {
+                onLog(t("警告：内置 android.jar 读取失败（{0}）", e.message ?: ""))
+            }
+
             // ── 3) 生成驱动脚本 ──
             onProgress(Stage.KEYSTORE, 35)
             val script = buildDriverScript(
@@ -216,6 +230,7 @@ object ApkBuilder {
                 cacertsFile = cacertsFile,
                 platformMetaFile = platformMeta,
                 buildToolsFile = buildToolsSkeleton,
+                androidJarFile = androidJarAsset,
             )
             val scriptFile = File(work, "run_build.py")
             scriptFile.writeText(script)
@@ -332,6 +347,7 @@ object ApkBuilder {
         cacertsFile: File,
         platformMetaFile: File,
         buildToolsFile: File,
+        androidJarFile: File,
     ): String {
         val prefix = TermuxBootstrap.prefixDir(context).absolutePath
         val home = TermuxBootstrap.homeDir(context).absolutePath
@@ -379,6 +395,7 @@ GRADLE_HOME = __GRADLE_HOME__
 CACERTS_ASSET = __CACERTS_ASSET__
 PLATFORM_META = __PLATFORM_META__
 BUILDTOOLS   = __BUILDTOOLS__
+ANDROID_JAR  = __ANDROID_JAR__
 LOGFILE     = __LOGFILE__
 KEYSTORE     = __KEYSTORE__
 KEY_ALIAS    = __KEY_ALIAS__
@@ -691,6 +708,34 @@ class BuilderInterface(riface.Interface):
                 log("platform metadata extracted from asset")
             except Exception as e:
                 log("WARN platform meta extract: " + str(e)[:120])
+        # ── android.jar 完整性自愈 ──
+        # 设备端 android.jar 由工具链安装时从 GitHub 下载 stubs tarball 得到，国内直连
+        # 常被截断，产生 zip 结构损坏（zip END header not found），AGP 的
+        # PlatformAttrTransform 读取时直接失败。这里用 zipfile 校验：能打开且能遍历
+        # 中央目录才算有效；损坏/缺失则用 APK 内置的真实 API 36 副本覆盖（纯离线）。
+        aj = os.path.join(p36, "android.jar")
+        def _jar_ok(p):
+            if not os.path.isfile(p) or os.path.getsize(p) < 1024:
+                return False
+            try:
+                import zipfile
+                with zipfile.ZipFile(p) as zf:
+                    return zf.testzip() is None and len(zf.namelist()) > 100
+            except Exception:
+                return False
+        if not _jar_ok(aj):
+            log("android.jar 损坏或缺失，使用 APK 内置副本修复")
+            try:
+                if ANDROID_JAR and os.path.isfile(ANDROID_JAR):
+                    shutil.copyfile(ANDROID_JAR, aj)
+                    log("android.jar 已修复（{0} KB）" .format(os.path.getsize(aj) // 1024))
+                else:
+                    log("WARN 内置 android.jar 不可用，无法自愈")
+            except Exception as e:
+                log("WARN android.jar 修复失败: " + str(e)[:120])
+        else:
+            log("android.jar 校验通过（{0} KB）".format(os.path.getsize(aj) // 1024))
+
         # 兜底：若真实元数据没解出 source.properties，写一个最小可用版本。
         sp = os.path.join(p36, "source.properties")
         try:
@@ -806,6 +851,7 @@ log("DONE")
             .replace("__CACERTS_ASSET__", pyq(cacertsFile.absolutePath))
             .replace("__PLATFORM_META__", pyq(platformMetaFile.absolutePath))
             .replace("__BUILDTOOLS__", pyq(buildToolsFile.absolutePath))
+            .replace("__ANDROID_JAR__", pyq(androidJarFile.absolutePath))
             .replace("__LOGFILE__", pyq(logFile.absolutePath))
             .replace("__KEYSTORE__", pyq(keystorePath))
             .replace("__KEY_ALIAS__", pyq(keyAlias))

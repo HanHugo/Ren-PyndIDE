@@ -249,5 +249,7 @@
   "签名凭据": "Signing credentials",
   "组织名称": "Organization",
   "自制": "Create",
-  "自制签名密钥": "Create signing key"
+  "自制签名密钥": "Create signing key",
+  "已就绪 Android API 36 桩（{0} KB）": "Android API 36 stubs ready ({0} KB)",
+  "警告：内置 android.jar 读取失败（{0}）": "Warning: failed to read built-in android.jar ({0})"
 }
