@@ -12,7 +12,6 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -98,8 +97,9 @@ import com.renpy.mobile.i18n.t
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Ren'PyndIDE 首次启动向导 —— Material 3 Expressive
-// 4 步：欢迎 Hero → 真实文件访问权限 → 工具链环境 → 共享 UID 扩展包
+// 3 步：欢迎 Hero → 真实文件访问权限 → 工具链环境
 // 全部完成才解锁「进入 IDE」；无跳过入口，引导为强制流程。
+// 状态记录：权限已授予 + 环境已安装后，下次启动不再弹出向导。
 // 所有动画走 motionScheme；ANIMATOR_DURATION_SCALE=0 时降级为 snap。
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -107,7 +107,36 @@ private enum class WizardStep(val label: String) {
     WELCOME(t("欢迎")),
     PERMISSION(t("权限")),
     TOOLCHAIN(t("环境")),
-    EXTENSION(t("扩展")),
+}
+
+/** 向导相关的持久化键（与本文件配套的 SharedPreferences）。 */
+private const val WIZARD_PREFS = "renpyndide_wizard"
+private const val KEY_SETUP_DONE = "setup_done"
+
+/**
+ * 是否已经完成过初始化（权限 + 环境就绪）。
+ * MainActivity 启动时据此决定直接进入主页还是显示向导。
+ *
+ * 判定优先用持久化标记；若标记未写但客观条件已满足（老用户升级场景），
+ * 也视为已完成，避免重复弹引导。
+ */
+fun isSetupComplete(context: Context): Boolean {
+    val done = context.getSharedPreferences(WIZARD_PREFS, Context.MODE_PRIVATE)
+        .getBoolean(KEY_SETUP_DONE, false)
+    if (done) return true
+    // 兼容：权限已给且 SDK 已装（可能来自旧版），直接视为完成并补写标记
+    val envReady = com.renpy.mobile.installer.SdkInstaller.isAllInstalled()
+    if (hasFileAccess(context) && envReady) {
+        markSetupComplete(context)
+        return true
+    }
+    return false
+}
+
+/** 写入「初始化已完成」标记。 */
+fun markSetupComplete(context: Context) {
+    context.getSharedPreferences(WIZARD_PREFS, Context.MODE_PRIVATE)
+        .edit().putBoolean(KEY_SETUP_DONE, true).apply()
 }
 
 private data class ToolItem(val id: String, val name: String, val size: String, val desc: String, val icon: ImageVector)
@@ -174,7 +203,6 @@ fun SetupWizard(onEnter: () -> Unit) {
 
     var step by remember { mutableStateOf(0) }
     var fileGranted by remember { mutableStateOf(hasFileAccess(context)) }
-    var extensionDone by remember { mutableStateOf(false) }
 
     // SDK 安装真实状态（由前台服务/协程驱动）
     val installerStates by com.renpy.mobile.installer.SdkInstaller.states.collectAsState()
@@ -212,9 +240,9 @@ fun SetupWizard(onEnter: () -> Unit) {
         WizardStep.WELCOME -> true
         WizardStep.PERMISSION -> fileGranted
         WizardStep.TOOLCHAIN -> toolchainDone
-        WizardStep.EXTENSION -> extensionDone
     }
-    val allDone = fileGranted && toolchainDone && extensionDone
+    // 最后一步（环境）完成即视为初始化完成
+    val allDone = fileGranted && toolchainDone
 
     fun advance() {
         if (step < WizardStep.entries.lastIndex) step++
@@ -291,12 +319,6 @@ fun SetupWizard(onEnter: () -> Unit) {
                             states = installerStates,
                             reduced = reduced,
                         )
-                        WizardStep.EXTENSION -> ExtensionStep(
-                            modifier = contentModifier,
-                            done = extensionDone,
-                            reduced = reduced,
-                            onDone = { extensionDone = true },
-                        )
                     }
                 }
             }
@@ -323,7 +345,10 @@ fun SetupWizard(onEnter: () -> Unit) {
                 Spacer(Modifier.weight(1f))
                 Button(
                     onClick = {
-                        if (current == WizardStep.EXTENSION && allDone) onEnter() else advance()
+                        if (current == WizardStep.TOOLCHAIN && allDone) {
+                            markSetupComplete(context)
+                            onEnter()
+                        } else advance()
                     },
                     enabled = canAdvance,
                     shape = RoundedCornerShape(18.dp),
@@ -333,7 +358,7 @@ fun SetupWizard(onEnter: () -> Unit) {
                 ) {
                     Text(
                         when {
-                            current == WizardStep.EXTENSION -> t("进入 IDE")
+                            current == WizardStep.TOOLCHAIN -> t("进入 IDE")
                             current == WizardStep.WELCOME -> t("开始设置")
                             else -> t("下一步")
                         },
@@ -781,144 +806,6 @@ private fun formatBytes(bytes: Long): String = when {
     bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
     bytes >= 1024 -> "%.0f KB".format(bytes / 1024.0)
     else -> "$bytes B"
-}
-
-/** 步骤 3：共享 UID 扩展包（安装动画 + 完成形变）。 */
-@Composable
-private fun ExtensionStep(
-    modifier: Modifier,
-    done: Boolean,
-    reduced: Boolean,
-    onDone: () -> Unit,
-) {
-    val progress = remember { Animatable(0f) }
-    var running by remember { mutableStateOf(false) }
-    val spec: FiniteAnimationSpec<Float> = mSpatial(reduced)
-    val cornerSpec: FiniteAnimationSpec<androidx.compose.ui.unit.Dp> = mSpatial(reduced)
-    val corner by animateDpAsState(
-        targetValue = if (done) 50.dp else 20.dp,
-        animationSpec = cornerSpec,
-        label = "shapeMorph",
-    )
-
-    LaunchedEffect(running) {
-        if (running && progress.value < 1f) {
-            progress.animateTo(1f, spec)
-            onDone()
-        }
-    }
-
-    Column(modifier = modifier) {
-        Spacer(Modifier.height(36.dp))
-        StepHeading(
-            eyebrow = t("第 3 步 · 共 3 步"),
-            title = t("预览扩展包"),
-            desc = t("安装共享 UID 扩展，使游戏预览以独立进程（:preview）运行，并与主进程共享数据，编译与预览互不阻塞。"),
-        )
-        Spacer(Modifier.height(30.dp))
-
-        EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 80) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-            ) {
-                Row(modifier = Modifier.padding(24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(RoundedCornerShape(corner))
-                            .background(MaterialTheme.colorScheme.tertiary),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (done) {
-                            Icon(
-                                Icons.Filled.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.size(32.dp),
-                            )
-                        } else {
-                            Icon(
-                                Icons.Filled.Extension,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onTertiary,
-                                modifier = Modifier.size(32.dp),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(18.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            t("Bootstrap 扩展"),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            if (done) t("已安装 · 预览进程就绪") else t("独立进程 · 共享数据通道"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        )
-                    }
-                }
-            }
-        }
-
-        if (running && !done) {
-            Spacer(Modifier.height(18.dp))
-            LinearProgressIndicator(
-                progress = { progress.value },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(50)),
-            )
-        }
-
-        Spacer(Modifier.height(26.dp))
-        EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 140) {
-            if (!done) {
-                Button(
-                    onClick = { running = true },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                    shape = RoundedCornerShape(18.dp),
-                ) {
-                    Text(
-                        if (running) t("正在安装…") else t("安装扩展包"),
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                    )
-                }
-            } else {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(16.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            t("环境就绪，点击下方「进入 IDE」"),
-                            style = MaterialTheme.typography.titleSmallEmphasized,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(48.dp))
-    }
 }
 
 /** 统一标题区：eyebrow（强调色）+ emphasized 大标题 + 描述。 */

@@ -4,6 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import com.renpy.mobile.model.FileNode
+import com.renpy.mobile.model.ProjectTemplate
+import com.renpy.mobile.model.ProjectTemplates
+import com.renpy.mobile.engine.ApkAssets
 import com.renpy.mobile.termux.TermuxBootstrap
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -42,7 +45,9 @@ object ProjectManager {
     /** 根目录来源：私有目录 / 公共目录 / 自定义文件夹。 */
     enum class RootKind { PRIVATE, PUBLIC, CUSTOM }
 
-    val TEMPLATE_NAMES = arrayOf(t("空白项目"), t("视觉小说"), t("示例项目"))
+    /** 兼容旧代码/旧元数据的模板名列表；新代码请用 ProjectTemplates。 */
+    val TEMPLATE_NAMES: Array<String>
+        get() = ProjectTemplates.ALL.map { it.name }.toTypedArray()
 
     /** 项目名称只允许字母、数字、下划线、连字符，防路径穿越。 */
     fun isValidName(name: String): Boolean =
@@ -145,29 +150,170 @@ object ProjectManager {
     fun exists(context: Context, name: String): Boolean =
         isValidName(name) && File(projectsRoot(context), name).exists()
 
-    /** 新建项目：建目录、写初始脚本、写元数据。 */
-    fun createProject(context: Context, name: String, templateIndex: Int): ProjectInfo {
+    /**
+     * 自动顺延到一个未被占用的项目名：base → base1 → base2 → …
+     * 名称本身非法时原样返回（交给界面提示用户修正）。
+     */
+    fun suggestAvailableName(context: Context, base: String): String {
+        val b = base.trim()
+        if (!isValidName(b)) return b
+        if (!exists(context, b)) return b
+        var i = 1
+        while (i <= 9999) {
+            val candidate = "$b$i"
+            if (!exists(context, candidate)) return candidate
+            i++
+        }
+        return b
+    }
+
+    /**
+     * 查包名是否已被现有项目占用（逐个读项目的 android-build.json）。
+     * @param excludeName 需排除的项目名（编辑场景排除自身），空表示不排除。
+     * @return 占用该包名的项目名；未被占用返回 null。
+     */
+    fun packageOwner(context: Context, pkg: String, excludeName: String = ""): String? {
+        val target = pkg.trim()
+        if (target.isBlank()) return null
+        return listProjects(context, byRecentOpened = false).firstOrNull { p ->
+            (excludeName.isBlank() || p.name != excludeName) &&
+                ApkAssets.load(p.path).packageName.equals(target, ignoreCase = true)
+        }?.name
+    }
+
+    /**
+     * 自动顺延到一个未被占用的包名：base → base1 → base2 → …
+     * 合法性由调用方保证（validPackage）；冲突时按末段追加数字。
+     */
+    fun suggestAvailablePackage(context: Context, base: String): String {
+        val b = base.trim()
+        if (b.isBlank()) return b
+        if (packageOwner(context, b) == null) return b
+        var i = 1
+        while (i <= 9999) {
+            val candidate = "$b$i"
+            if (packageOwner(context, candidate) == null) return candidate
+            i++
+        }
+        return b
+    }
+
+    /**
+     * 新建项目：建目录、写初始脚本、预置打包配置、写元数据。
+     *
+     * @param templateId  模板 id（见 ProjectTemplates）；传旧的下标索引时会自动转换兼容。
+     * @param appName     应用名称（写入 android-build.json），空则用项目名。
+     * @param packageName 包名，空则不预置。
+     * @param iconPath    图标绝对路径（第 2 步已从相册落地到 .apk-assets）。
+     * @param splashPath  启动图绝对路径。
+     */
+    fun createProject(
+        context: Context,
+        name: String,
+        templateId: String,
+        appName: String = "",
+        packageName: String = "",
+        iconPath: String = "",
+        splashPath: String = "",
+    ): ProjectInfo {
         require(isValidName(name)) { t("项目名称只能包含字母、数字、下划线和连字符（1-40 位）") }
         val dir = File(projectsRoot(context), name)
         require(!dir.exists()) { t("同名项目已存在") }
+        // 包名全局唯一：即使绕过界面直接调用，也不能创建两个同包名的项目。
+        if (packageName.isNotBlank()) {
+            val owner = packageOwner(context, packageName)
+            require(owner == null) { t("包名已被项目「{0}」使用，请换一个", owner ?: "") }
+        }
+
+        val template = ProjectTemplates.byId(templateId)
 
         // 保证项目里至少有一个文件夹（game 是 Ren'Py 的标准脚本目录）
         File(dir, "game").mkdirs()
 
-        filesFor(templateIndex).forEach { (rel, content) ->
+        template.files.forEach { (rel, content) ->
             val f = File(dir, rel)
             f.parentFile?.mkdirs()
             f.writeText(content)
         }
 
+        // 复制模板声明的二进制资源（Live2D 模型、中文字体等）
+        template.assetCopies.forEach { (assetPath, destRel) ->
+            copyAssetDir(context, assetPath, File(dir, destRel))
+        }
+
+        // 把新建页选的图标/启动图（暂存于 cache）落地到项目 .apk-assets/
+        val finalIcon = stageAsset(dir, iconPath, "icon")
+        val finalSplash = stageAsset(dir, splashPath, "splash")
+
+        // 预置打包配置（应用名/包名/图标/启动图），下次打开打包页自动回显
+        ApkAssets.save(dir.absolutePath, ApkAssets.Config(
+            appName = appName.ifBlank { name },
+            packageName = packageName,
+            iconPath = finalIcon,
+            splashPath = finalSplash,
+        ))
+
         val metaDir = File(dir, META_DIR).also { it.mkdirs() }
         val json = JSONObject().apply {
             put("name", name)
-            put("template", TEMPLATE_NAMES.getOrElse(templateIndex) { TEMPLATE_NAMES[0] })
+            put("template", template.id)
             put("createdAt", System.currentTimeMillis())
         }
         File(metaDir, META_FILE).writeText(json.toString())
         return readMeta(dir)!!
+    }
+
+    /** 兼容旧调用点：templateIndex 下标转 id。 */
+    fun createProject(
+        context: Context,
+        name: String,
+        templateIndex: Int,
+        appName: String = "",
+        packageName: String = "",
+        iconPath: String = "",
+        splashPath: String = "",
+    ): ProjectInfo {
+        val id = ProjectTemplates.ALL.getOrElse(templateIndex) { ProjectTemplates.ALL.first() }.id
+        return createProject(context, name, id, appName, packageName, iconPath, splashPath)
+    }
+
+    /** 把暂存图片复制进项目 .apk-assets/，返回项目内绝对路径；空路径直接返回空。 */
+    private fun stageAsset(projectDir: File, src: String, prefix: String): String {
+        if (src.isBlank()) return ""
+        val source = File(src)
+        if (!source.exists()) return ""
+        val dest = File(projectDir, ".apk-assets/$prefix.png")
+        dest.parentFile?.mkdirs()
+        source.copyTo(dest, overwrite = true)
+        return dest.absolutePath
+    }
+
+    /** 递归复制 assets 目录到目标（用于内置 Live2D 模型）。 */
+    private fun copyAssetDir(context: Context, assetPath: String, dest: File) {
+        val items = context.assets.list(assetPath) ?: emptyArray()
+        if (items.isEmpty()) {
+            context.assets.open(assetPath).use { input ->
+                dest.parentFile?.mkdirs()
+                dest.outputStream().use { out -> input.copyTo(out) }
+            }
+            return
+        }
+        dest.mkdirs()
+        for (item in items) {
+            val child = if (assetPath.isEmpty()) item else "$assetPath/$item"
+            copyAssetDir(context, child, File(dest, item))
+        }
+    }
+
+    /** 读取项目图标绝对路径：优先用打包配置里的 iconPath，兜底查 .apk-assets/icon.png。 */
+    fun iconPathFor(project: ProjectInfo): String? {
+        val cfg = ApkAssets.load(project.path)
+        if (cfg.iconPath.isNotBlank()) {
+            val f = File(cfg.iconPath)
+            if (f.exists()) return f.absolutePath
+        }
+        val fallback = File(project.path, ".apk-assets/icon.png")
+        return if (fallback.exists()) fallback.absolutePath else null
     }
 
     /** 删除项目（递归）。 */
@@ -372,7 +518,7 @@ object ProjectManager {
             ProjectInfo(
                 name = json.optString("name", dir.name),
                 path = dir.absolutePath,
-                template = json.optString("template", TEMPLATE_NAMES[0]),
+                template = ProjectTemplates.displayName(json.optString("template", ProjectTemplates.BLANK)),
                 createdAt = json.optLong("createdAt", dir.lastModified()),
                 lastOpenedAt = json.optLong("lastOpenedAt", 0L),
             )
@@ -381,120 +527,4 @@ object ProjectManager {
         }
     }
 
-    /** 各模板生成的初始文件（相对项目根路径 -> 内容）。 */
-    private fun filesFor(templateIndex: Int): Map<String, String> = when (templateIndex) {
-        1 -> mapOf( // 视觉小说
-            "game/script.rpy" to VISUAL_NOVEL_SCRIPT,
-            "game/characters.rpy" to CHARACTERS,
-            "game/options.rpy" to OPTIONS,
-        )
-        2 -> mapOf( // 示例项目
-            "game/script.rpy" to SAMPLE_SCRIPT,
-            "game/characters.rpy" to CHARACTERS,
-            "game/options.rpy" to OPTIONS,
-            "README.md" to README,
-        )
-        else -> mapOf( // 空白项目
-            "game/script.rpy" to BLANK_SCRIPT,
-            "game/options.rpy" to OPTIONS,
-        )
-    }
-
-    private val BLANK_SCRIPT = """
-        # 新的 Ren'Py 项目
-        # 从 label start 开始编写你的故事
-
-        label start:
-            t("你好，世界！")
-            return
-    """.trimIndent()
-
-    private val VISUAL_NOVEL_SCRIPT = """
-        # 视觉小说模板
-
-        define a = Character("Alice", color="#c8ffc8")
-        define m = Character(t("我"))
-
-        label start:
-            scene bg room
-            with fade
-
-            t("今天又是普通的一天……")
-
-            show alice at center
-            a t("嗨！你也在这里吗？")
-
-            menu:
-                t("打招呼"):
-                    m t("你好，Alice。")
-                    a t("很高兴认识你！")
-                t("沉默不语"):
-                    m "……"
-
-            t("故事从这里开始，尽情创作吧。")
-            return
-    """.trimIndent()
-
-    private val SAMPLE_SCRIPT = """
-        # 示例项目 —— Ren'PyndIDE
-        # 展示基础对话、角色、选项与跳转
-
-        define a = Character("Alice", color="#c8ffc8")
-        define m = Character(t("我"))
-
-        label start:
-            scene bg classroom
-            with fade
-
-            t("第一章：初遇")
-
-            show alice at center
-            a t("嗨！你也在这上课吗？")
-
-            menu:
-                t("打招呼"):
-                    m t("你好，Alice。")
-                    a t("很高兴认识你！")
-                    $ affection = 10
-                t("沉默不语"):
-                    m "……"
-                    a t("你好像有点紧张。")
-
-            if affection >= 10:
-                a t("我觉得我们会成为好朋友。")
-            else:
-                a t("那下次见啦。")
-
-            jump chapter2
-
-        label chapter2:
-            scene bg park
-            with dissolve
-            t("公园里的风轻轻吹过。")
-            return
-    """.trimIndent()
-
-    private val CHARACTERS = """
-        # 角色定义
-        define a = Character("Alice", color="#c8ffc8")
-        define b = Character("Bob", color="#ffc8c8")
-        define m = Character(t("我"))
-    """.trimIndent()
-
-    private val OPTIONS = """
-        # 项目配置（精简）
-        define config.name = t("我的视觉小说")
-        define config.screen_width = 1280
-        define config.screen_height = 720
-    """.trimIndent()
-
-    private val README = """
-        # 我的 Ren'Py 项目
-
-        用 Ren'PyndIDE 创建。
-
-        - game/script.rpy —— 主脚本，从 label start 开始
-        - game/characters.rpy —— 角色定义
-        - game/options.rpy —— 项目配置
-    """.trimIndent()
 }

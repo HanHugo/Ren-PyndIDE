@@ -140,6 +140,43 @@ object DevDocData {
             ),
         ),
         ManualCategory(
+            id = "live2d",
+            title = "Live2D 开发",
+            description = "导入 Cubism Core 原生库，在游戏中使用 Live2D 立绘。引擎软件层已内置，只需补原生库。",
+            entries = listOf(
+                ManualEntry(
+                    "原理与限制", "引擎已内置，只差原生库",
+                    "renpy.gl2.live2dmodel / libLive2DCubismCore.so",
+                    "Ren'Py 8.6.1 引擎已内置 Live2D 的 Python/Cython 层，但原生 Cubism Core 库需用户自行导入。引擎运行时通过 ctypes 加载 libLive2DCubismCore.so，缺失时 renpy.has_live2d() 返回 False。Cubism SDK 受授权约束，应用不内置分发。x86_64 平台不受支持，打包仅注入 arm64-v8a 与 armeabi-v7a。",
+                    "引擎层：已内置（Python/Cython）\n原生层：需导入 Cubism Core\n支持 ABI：arm64-v8a / armeabi-v7a",
+                ),
+                ManualEntry(
+                    "导入 SDK", "三种方式，任选其一",
+                    "CubismSdkForNative-5-r.1.zip",
+                    "先获取 SDK：SDK 管理器的 Live2D 卡片和设置页都提供「打开官网」按钮，跳转到 Live2D 官方下载页（需自行同意授权，应用不内置分发）。导入有三种方式：① SDK 管理器「可选组件」点导入、选 zip；② 设置页「环境与组件 → Live2D」点导入；③ 直接在文件管理器里把 SDK 压缩包「分享」到 Ren'PyndIDE，会自动导入安装。IDE 递归查找各 ABI 的 libLive2DCubismCore.so，保存到 filesDir/live2d/<abi>/。",
+                    "官网下载 → SDK 管理器/设置页导入，或文件管理器「分享」到 Ren'PyndIDE\n替换 SDK 可更新；卸载会移除已导入的库",
+                ),
+                ManualEntry(
+                    "开启 GL2", "必须启用 GL2 渲染器",
+                    "define config.gl2 = True",
+                    "Live2D 依赖 GL2 渲染器，必须在 options.rpy 中开启 config.gl2。IDE 不会强制改写用户脚本，请手动添加。导入 Core 库后重新打包，新 APK 会自动包含该库。",
+                    "# 在 game/options.rpy 中加入：\ndefine config.gl2 = True",
+                ),
+                ManualEntry(
+                    "脚本用法", "Live2D 图像与容错",
+                    "Live2D() / renpy.has_live2d()",
+                    "用 Live2D() 声明模型，参数是 model3.json 路径；支持动作（motion）、表情（expression）、焦点（focus）等属性。为兼容未导入 Core 的设备，先用 renpy.has_live2d() 判断，避免直接报错。缩放用 zoom，锚点用 anchor。",
+                    "init python:\n    if renpy.has_live2d():\n        image mayu = Live2D(\"Mayu/model3.json\")\n\nlabel start:\n    show mayu\n    \"你好，这是 Live2D 立绘。\"\n    return",
+                ),
+                ManualEntry(
+                    "打包注意", "缓存与页对齐",
+                    "缓存指纹 / 16KB 页对齐",
+                    "导入、替换或卸载 Cubism SDK 后，缓存指纹变化会触发重新打包，避免复用不含 Core 的旧 APK。Google Play 自 2025-11 起要求 16KB 页对齐，若使用的 Cubism Core 库版本过旧可能不达标，请选用官方 -5-r.1 或更新版本。",
+                    "换 SDK 后重新打包 → 自动失效缓存\n64 位设备需库满足 16KB 页对齐",
+                ),
+            ),
+        ),
+        ManualCategory(
             id = "preview",
             title = "实时预览",
             description = "保存脚本后自动重载游戏画面。基于官方 reload 接口，不改引擎、不用共享 UID。",

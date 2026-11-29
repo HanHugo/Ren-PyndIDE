@@ -1,6 +1,9 @@
 package com.renpy.mobile
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -48,10 +51,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.renpy.mobile.installer.Live2dManager
 import com.renpy.mobile.model.FileNode
 import com.renpy.mobile.ui.AiPreferencesScreen
 import com.renpy.mobile.ui.AiProvidersScreen
@@ -61,8 +66,10 @@ import com.renpy.mobile.ui.EditorLayout
 import com.renpy.mobile.ui.EditorScreen
 import com.renpy.mobile.ui.FontSize
 import com.renpy.mobile.ui.ManualScreen
+import com.renpy.mobile.ui.NewProjectScreen
 import com.renpy.mobile.ui.PluginsScreen
 import com.renpy.mobile.ui.SetupWizard
+import com.renpy.mobile.ui.isSetupComplete
 import com.renpy.mobile.ui.SettingsScreen
 import com.renpy.mobile.ui.TerminalScreen
 import com.renpy.mobile.ui.ThemeMode
@@ -80,7 +87,7 @@ import com.renpy.mobile.ui.theme.rememberSnackbarMessenger
 import com.renpy.mobile.ui.theme.reduceMotion
 import com.renpy.mobile.i18n.t
 
-private enum class Stage { SETUP, WELCOME, EDITOR, SETTINGS, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, DEV_DOCS, BUILD, TRANSLATION_PACKS, PLUGINS }
+private enum class Stage { SETUP, WELCOME, NEW_PROJECT, EDITOR, SETTINGS, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, DEV_DOCS, BUILD, TRANSLATION_PACKS, PLUGINS }
 
 private const val PREFS = "renpyndide_prefs"
 private const val KEY_THEME = "theme_mode"
@@ -106,9 +113,39 @@ class MainActivity : ComponentActivity() {
         return super.startActionMode(callback, type)
     }
 
+    /**
+     * 分享进来时（singleTop）：若 Activity 已在前台，系统回调 onNewIntent 而非重建。
+     * 必须主动 setIntent，否则后续再取 intent 仍是旧的。
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleShareIntent(intent)
+    }
+
+    /**
+     * 处理其他应用「分享」到 Ren'PyndIDE 的 Cubism SDK zip。
+     * 只认 ACTION_SEND + EXTRA_STREAM；复制到缓存后交给 Live2dManager 自动导入，
+     * 结果用 Toast 即时反馈（分享可能发生在冷启动，此时 Compose 尚未就绪，
+     * 用 Toast 而非 Snackbar 更稳妥）。
+     */
+    private fun handleShareIntent(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_SEND) return
+        @Suppress("DEPRECATION")
+        val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                Live2dManager.importFromUri(this@MainActivity, uri)
+            }
+            Toast.makeText(this@MainActivity, result.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // 冷启动时若由分享拉起，intent 里就带着 SDK zip，直接处理
+        handleShareIntent(intent)
         // 初始化各安装器（读取持久化安装状态，供引导页/主界面 SDK 管理器/设置页/打包面板使用）
         com.renpy.mobile.installer.SdkInstaller.bind(this)
         com.renpy.mobile.installer.BuildToolchainInstaller.bind(this)
@@ -220,8 +257,10 @@ private fun AppNav(
     val context = LocalContext.current
     val messenger = LocalMessenger.current
 
-    // 返回栈：初始只有引导页；当前界面 = 栈顶
-    val stack = remember { mutableStateListOf(Stage.SETUP) }
+    // 返回栈：已完成初始化（权限 + 环境就绪）时直接进入主页，否则显示引导页。
+    // 当前界面 = 栈顶。
+    val startStage = remember { if (isSetupComplete(context)) Stage.WELCOME else Stage.SETUP }
+    val stack = remember { mutableStateListOf(startStage) }
     val stage = stack.last()
 
     // 当前打开的项目（由欢迎页选择/新建时设置，供编辑器读取真实文件）
@@ -344,11 +383,30 @@ private fun AppNav(
             Stage.SETUP -> SetupWizard(onEnter = { navigate(Stage.WELCOME) })
             Stage.WELCOME -> WelcomeScreen(
                 onOpenProject = { project -> openProject(project) },
+                onNewProject = { navigate(Stage.NEW_PROJECT) },
                 onOpenSettings = { navigate(Stage.SETTINGS) },
                 onOpenTerminal = { navigate(Stage.TERMINAL) },
                 onOpenManual = { navigate(Stage.MANUAL) },
                 onOpenDevDocs = { navigate(Stage.DEV_DOCS) },
                 onOpenPlugins = { navigate(Stage.PLUGINS) },
+            )
+            Stage.NEW_PROJECT -> NewProjectScreen(
+                onBack = { goBack() },
+                onCreated = { info ->
+                    // 创建成功后把创建页出栈（避免返回又回到创建页），再打开编辑器
+                    if (stack.size > 1 && stack.last() == Stage.NEW_PROJECT) {
+                        forward = false
+                        stack.removeAt(stack.lastIndex)
+                    }
+                    openProject(info)
+                },
+                onOpenSdkManager = {
+                    // 退出创建页，回欢迎页后打开 SDK 管理器（设置页承载）
+                    if (stack.size > 1 && stack.last() == Stage.NEW_PROJECT) {
+                        stack.removeAt(stack.lastIndex)
+                    }
+                    navigate(Stage.SETTINGS)
+                },
             )
             Stage.EDITOR -> {
                 val project = currentProject

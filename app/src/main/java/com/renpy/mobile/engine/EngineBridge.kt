@@ -2,6 +2,7 @@ package com.renpy.mobile.engine
 
 import android.content.Context
 import com.renpy.mobile.model.LogLevel
+import com.renpy.mobile.model.ProjectTemplates
 import com.renpy.mobile.project.ProjectInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -410,7 +411,11 @@ object EngineBridge {
             val statusOk = status.startsWith("COMPILE_DONE")
             // 成功判定以引擎状态 + 实际产出 rpyc 为准。
             // errors 仅作展示：脚本里若有少量可容忍告警不该推翻一次真实成功的编译。
-            val success = statusOk && (produced > 0 || (after - before) > 0)
+            // 【v0.4.4 修复】必须每个 .rpy 都有对应 .rpyc 才算编译完整。
+            // 否则部分脚本（如 script.rpy/options.rpy）没编译出来时曾被误判成功并写入缓存，
+            // 之后缓存一直命中，游戏缺 label start 而闪退。
+            val missing = CompileCache.missingRpyc(project)
+            val success = statusOk && missing.isEmpty() && (produced > 0 || (after - before) > 0)
             val finalDone = produced.coerceAtLeast(0)
                 .coerceAtMost(if (totalRpy > 0) totalRpy else Int.MAX_VALUE)
             onProgress(finalDone, totalRpy, "", if (success) t("编译完成") else t("编译失败"))

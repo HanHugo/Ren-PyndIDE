@@ -1,9 +1,11 @@
 package com.renpy.mobile.ui
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -56,7 +58,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,6 +70,7 @@ import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.project.ProjectManager
 import com.renpy.mobile.ui.theme.LocalMessenger
 import com.renpy.mobile.ui.theme.MessageTone
+import java.io.File
 import java.util.Date
 import java.util.Locale
 import com.renpy.mobile.i18n.t
@@ -79,6 +84,7 @@ import com.renpy.mobile.i18n.t
 @Composable
 fun WelcomeScreen(
     onOpenProject: (ProjectInfo) -> Unit,
+    onNewProject: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTerminal: () -> Unit = {},
     onOpenManual: () -> Unit = {},
@@ -95,11 +101,11 @@ fun WelcomeScreen(
     var refreshTick by remember { mutableIntStateOf(0) }
     LaunchedEffect(refreshTick) { projects = ProjectManager.listProjects(context) }
 
-    // 新建项目弹窗（分步向导）
-    var showNewProjectDialog by remember { mutableStateOf(false) }
-
     // SDK 管理器面板（真功能：统一管理引擎组件 + 打包工具链）
     var showSdkManager by remember { mutableStateOf(false) }
+
+    // 待删除项目（防误触：点删除先弹确认框，只有明确确认才真正删除）
+    var pendingDelete by remember { mutableStateOf<ProjectInfo?>(null) }
 
     // 光晕 spring 入场
     val glowSpec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.slowSpatialSpec()
@@ -173,7 +179,7 @@ fun WelcomeScreen(
                             icon = Icons.Filled.LibraryAdd,
                             title = t("新建项目"),
                             tint = CardTint.PRIMARY,
-                            onClick = { showNewProjectDialog = true },
+                            onClick = onNewProject,
                             modifier = Modifier.weight(1f),
                             delayMs = 0,
                         )
@@ -249,7 +255,7 @@ fun WelcomeScreen(
                             modifier = Modifier.size(40.dp),
                         )
                         Spacer(Modifier.height(16.dp))
-                        FilledTonalButton(onClick = { showNewProjectDialog = true }) {
+                        FilledTonalButton(onClick = onNewProject) {
                             Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(t("新建项目"))
@@ -262,11 +268,7 @@ fun WelcomeScreen(
                         RecentProjectCard(
                             project = p,
                             onOpen = { onOpenProject(p) },
-                            onDelete = {
-                                ProjectManager.deleteProject(context, p.name)
-                                refreshTick++
-                                messenger.show(t("已删除 {0}", p.name), MessageTone.SUCCESS)
-                            },
+                            onDelete = { pendingDelete = p },
                         )
                     }
                     Spacer(Modifier.height(12.dp))
@@ -276,22 +278,27 @@ fun WelcomeScreen(
             Spacer(Modifier.height(40.dp))
         }
 
-        // 新建项目分步向导弹窗
-        if (showNewProjectDialog) {
-            NewProjectDialog(
-                onDismiss = { showNewProjectDialog = false },
-                onCreated = { info ->
-                    refreshTick++
-                    onOpenProject(info)
-                },
-            )
-        }
-
         // SDK 管理器面板（统一管理引擎组件与打包工具链）
         SdkManagerSheet(
             visible = showSdkManager,
             onDismiss = { showSdkManager = false },
         )
+
+        // 删除项目确认（防误触：只有明确点"删除"才真正删除）
+        pendingDelete?.let { target ->
+            DestructiveConfirmDialog(
+                title = t("删除项目"),
+                message = t("确定要删除「{0}」吗？项目内所有脚本和资源都会被永久删除，且无法恢复。", target.name),
+                confirmLabel = t("删除"),
+                onDismiss = { pendingDelete = null },
+                onConfirm = {
+                    ProjectManager.deleteProject(context, target.name)
+                    pendingDelete = null
+                    refreshTick++
+                    messenger.show(t("已删除 {0}", target.name), MessageTone.SUCCESS)
+                },
+            )
+        }
     }
 }
 
@@ -424,6 +431,11 @@ private fun RecentProjectCard(
         val fmt = java.text.SimpleDateFormat(t("M月d日"), Locale.getDefault())
         try { fmt.format(Date(project.createdAt)) } catch (e: Exception) { "" }
     }
+    // 项目图标：优先读项目 .apk-assets/icon.png，无则回退占位
+    val iconBitmap = remember(project.path) {
+        val p = ProjectManager.iconPathFor(project)
+        if (p != null && File(p).exists()) BitmapFactory.decodeFile(p) else null
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -436,7 +448,6 @@ private fun RecentProjectCard(
                 .padding(horizontal = 18.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // 不同项目用 tertiary / primary 容器色区分
             Box(
                 modifier = Modifier
                     .size(46.dp)
@@ -444,11 +455,20 @@ private fun RecentProjectCard(
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    Icons.Filled.Android,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
+                if (iconBitmap != null) {
+                    Image(
+                        iconBitmap.asImageBitmap(),
+                        contentDescription = null,
+                        modifier = Modifier.size(46.dp),
+                        contentScale = ContentScale.Crop,
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.Android,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
             }
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {

@@ -9,10 +9,16 @@ import java.security.MessageDigest
  * .rpy 脚本编译缓存。
  *
  * 目的：每次编译前比对 game/ 下所有 .rpy 的内容哈希；若与上次成功编译的快照
- * 完全一致（且 rpyc 产物仍在），则跳过昂贵的 native 编译，直接复用已有 .rpyc。
+ * 完全一致（且所有 rpyc 产物都在），则跳过昂贵的 native 编译，直接复用已有 .rpyc。
  *
  * 快照存于项目的 .renpyndide/compile-cache.json，不干扰 Ren'Py 自身结构。
  * 快照含 SDK 根路径指纹——SDK 升级后指纹变化，缓存自动失效，避免用旧引擎产物。
+ *
+ * 重要修复（v0.4.4）：
+ *  旧版只用「rpyc 数量 >= 快照数量」判断产物是否完整。一旦某次编译只生成了部分 rpyc
+ *  （例如编译被中断、子进程崩溃），残缺数量仍会被存进快照并被后续命中，导致剩下的
+ *  .rpy 永远不再编译 —— 打包出的游戏缺 label start 而闪退。
+ *  现在改为「每个 .rpy 都必须有同名 .rpyc」作为权威完整性标准，残缺一律不命中。
  */
 object CompileCache {
 
@@ -64,6 +70,30 @@ object CompileCache {
         return game.walkTopDown().count { it.isFile && it.name.endsWith(".rpyc", ignoreCase = true) }
     }
 
+    /**
+     * 检查 game/ 下每个 .rpy 是否都有同名 .rpyc，返回缺失者的相对路径列表。
+     *
+     * Ren'Py 把 script.rpy 编译为 script.rpyc（若一个脚本含多段，还会有 script_1.rpyc 等，
+     * 但主名一致），因此用「去掉扩展名后的主名」匹配即可，比数字数可靠得多。
+     * 空列表 = 编译产物完整。
+     */
+    fun missingRpyc(project: ProjectInfo): List<String> {
+        val game = File(project.path, "game")
+        if (!game.exists()) return emptyList()
+        val compiledNames = game.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".rpyc", ignoreCase = true) }
+            .map { it.name.substringBeforeLast('.').lowercase() }
+            .toSet()
+        return game.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".rpy", ignoreCase = true) }
+            .filterNot { it.name.substringBeforeLast('.').lowercase() in compiledNames }
+            .map { it.relativeTo(game).path.replace(File.separatorChar, '/') }
+            .toList()
+    }
+
+    /** 编译产物是否完整（每个 .rpy 都有对应 .rpyc）。 */
+    fun isComplete(project: ProjectInfo): Boolean = missingRpyc(project).isEmpty()
+
     private fun cacheFile(projectPath: String) = File(File(projectPath, META_DIR), CACHE_FILE)
 
     private fun load(projectPath: String): Snapshot? = runCatching {
@@ -85,7 +115,7 @@ object CompileCache {
      *  1) 存在有效快照；
      *  2) SDK 指纹一致（SDK 升级后自动失效）；
      *  3) 当前 .rpy 集合（路径+内容哈希）与快照完全一致；
-     *  4) game/ 下 rpyc 数量 >= 快照记录数（防止 rpyc 被删后用空缓存）。
+     *  4) 【关键】每个 .rpy 都有对应 .rpyc（产物完整）—— 残缺编译一律不命中。
      */
     fun hit(project: ProjectInfo, sdkFingerprint: String): Boolean {
         val snap = load(project.path) ?: return false
@@ -93,12 +123,13 @@ object CompileCache {
         if (snap.files.isEmpty()) return false
         val current = scan(project.path)
         if (current != snap.files) return false
-        val rpycNow = countRpyc(project.path)
-        return rpycNow >= snap.rpycCount && rpycNow > 0
+        if (!isComplete(project)) return false
+        return true
     }
 
-    /** 编译成功后保存快照。 */
+    /** 编译成功后保存快照；残缺编译不写快照，避免把不完整产物固化成缓存。 */
     fun save(project: ProjectInfo, sdkFingerprint: String) {
+        if (!isComplete(project)) return
         runCatching {
             val dir = File(project.path, META_DIR).apply { mkdirs() }
             val files = scan(project.path)

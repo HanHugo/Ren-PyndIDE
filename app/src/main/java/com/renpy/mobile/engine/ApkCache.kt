@@ -41,8 +41,9 @@ object ApkCache {
         val keystore: String,
         val game: String,
         val sdk: String,
+        val live2d: String,
     ) {
-        fun key(): String = listOf(config, icon, splash, keystore, game, sdk).joinToString("|")
+        fun key(): String = listOf(config, icon, splash, keystore, game, sdk, live2d).joinToString("|")
     }
 
     /** 计算当前打包输入的指纹。 */
@@ -50,12 +51,14 @@ object ApkCache {
         project: ProjectInfo,
         config: ApkBuilder.BuildConfig,
         sdkPath: String,
+        live2d: String = "none",
     ): Fingerprint = Fingerprint(
         config = listOf(
             config.packageName, config.appName, config.version,
             config.orientation, config.iconName,
             config.signingMode, config.keyAlias,
             config.storePassword, config.keyPassword,
+            config.live2dEnabled.toString(),
         ).joinToString("\u001f"),
         icon = fileHash(config.iconPath),
         splash = fileHash(config.splashPath),
@@ -63,6 +66,8 @@ object ApkCache {
         keystore = if (config.signingMode == "custom") fileHash(config.keystorePath) else "",
         game = gameHash(project.path),
         sdk = sdkPath,
+        // Live2D Core 库安装/替换/卸载后强制重打，避免复用不含（或含旧）Core 的 APK。
+        live2d = live2d,
     )
 
     /** 单个文件 SHA-256；路径为空/文件不存在返回 ""。 */

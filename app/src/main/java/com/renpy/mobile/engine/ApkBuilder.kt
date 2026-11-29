@@ -2,6 +2,7 @@ package com.renpy.mobile.engine
 
 import android.content.Context
 import com.renpy.mobile.installer.BuildToolchainInstaller
+import com.renpy.mobile.installer.Live2dManager
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.termux.TermuxBootstrap
 import com.renpy.mobile.termux.TermuxSessionManager
@@ -51,6 +52,8 @@ object ApkBuilder {
         val storePassword: String = "android",
         /** 别名口令。 */
         val keyPassword: String = "android",
+        /** 是否注入 Live2D Cubism Core 原生库（需用户已导入 SDK）。 */
+        val live2dEnabled: Boolean = true,
     )
 
     data class BuildResult(
@@ -101,9 +104,15 @@ object ApkBuilder {
                 return@withContext BuildResult(false, t("RAPT 目录不完整：缺少 buildlib/rapt/build.py"))
             }
 
-            // ── 打包缓存：配置 + 图标/启动图 + 游戏内容 + SDK 全一致则直接复用上次 APK ──
+            // ── Live2D Core 库状态：注入开关 + 内容指纹（参与缓存判定）──
+            // RAPT 的 copy_libs() 每次 build 从 prototype/renpyandroid/src/main/jniLibs 覆盖到
+            // project，因此注入 prototype 即可让 Core 库随 gradle 打包进 APK 的 lib/<abi>/。
+            val live2dInject = config.live2dEnabled && Live2dManager.isInstalled(context)
+            val live2dFp = if (config.live2dEnabled) Live2dManager.fingerprint(context) else "off"
+
+            // ── 打包缓存：配置 + 图标/启动图 + 游戏内容 + SDK + Live2D 全一致则直接复用上次 APK ──
             // 命中时跳过整个 Gradle 构建（分钟级），这是提速的关键路径。
-            val fp = ApkCache.fingerprint(project, config, sdkBase.absolutePath)
+            val fp = ApkCache.fingerprint(project, config, sdkBase.absolutePath, live2dFp)
             val cached = ApkCache.hit(project, fp)
             if (cached != null) {
                 onProgress(Stage.PREPARE, 50)
@@ -115,6 +124,13 @@ object ApkBuilder {
             onLog(t("未命中打包缓存（配置或游戏内容有变化），开始完整打包"))
             // 进入完整打包即视为缓存已过期；失败时不写新缓存，下次仍会重打。
             ApkCache.invalidate(project)
+
+            // ── Live2D Core 库日志提示 ──
+            if (config.live2dEnabled && !Live2dManager.isInstalled(context)) {
+                onLog(t("提示：未导入 Live2D Cubism SDK，本次打包不含 Live2D 支持"))
+            } else if (live2dInject) {
+                onLog(t("将注入 Live2D Cubism Core 库：{0}", Live2dManager.installedAbis(context).joinToString("、")))
+            }
 
             // ── 签名密钥校验：必须在公共目录，不可写/缺失时明确报错，绝不静默回退私有目录 ──
             try {
@@ -231,6 +247,8 @@ object ApkBuilder {
                 platformMetaFile = platformMeta,
                 buildToolsFile = buildToolsSkeleton,
                 androidJarFile = androidJarAsset,
+                live2dEnabled = live2dInject,
+                live2dCoreDir = Live2dManager.live2dRoot(context).absolutePath,
             )
             val scriptFile = File(work, "run_build.py")
             scriptFile.writeText(script)
@@ -348,6 +366,8 @@ object ApkBuilder {
         platformMetaFile: File,
         buildToolsFile: File,
         androidJarFile: File,
+        live2dEnabled: Boolean,
+        live2dCoreDir: String,
     ): String {
         val prefix = TermuxBootstrap.prefixDir(context).absolutePath
         val home = TermuxBootstrap.homeDir(context).absolutePath
@@ -402,6 +422,8 @@ KEY_ALIAS    = __KEY_ALIAS__
 STORE_PASS   = __STORE_PASS__
 KEY_PASS     = __KEY_PASS__
 CUSTOM_SIGN  = __CUSTOM_SIGN__
+LIVE2D_CORE_DIR = __LIVE2D_CORE_DIR__
+LIVE2D_ENABLED  = __LIVE2D_ENABLED__
 
 os.environ["JAVA_HOME"] = JAVA_HOME
 os.environ["ANDROID_HOME"] = ANDROID_SDK
@@ -826,6 +848,28 @@ if not os.path.exists(os.path.join(BASE, "bundle.keystore")):
 # 而 project/ 目录是 rbuild.build() 内部 copy_project() 才创建的。build() 自身在
 # copy_project() 之后、update_keystores=true 时会自动调用它，我们提前调用只会 FileNotFoundError。
 
+# ===== 注入 Live2D Cubism Core 原生库 =====
+# RAPT 的 copy_libs() 每次 build 从 prototype/renpyandroid/src/main/jniLibs 覆盖到
+# project，所以把用户导入的 Core .so 放进 prototype 的对应 ABI 目录即可随 APK 打包。
+# 只处理 arm64-v8a / armeabi-v7a（x86_64 平台 Ren'Py 不支持 Live2D）。
+if LIVE2D_ENABLED:
+    proto_jni = plat.path("prototype/renpyandroid/src/main/jniLibs")
+    for abi in ("arm64-v8a", "armeabi-v7a"):
+        src = os.path.join(LIVE2D_CORE_DIR, abi, "libLive2DCubismCore.so")
+        if not os.path.isfile(src):
+            continue
+        dst_dir = os.path.join(proto_jni, abi)
+        os.makedirs(dst_dir, exist_ok=True)
+        shutil.copy(src, os.path.join(dst_dir, "libLive2DCubismCore.so"))
+        log("injected Live2D core: " + abi)
+else:
+    # 未启用时清理旧的 Core 库，避免复用之前残留导致缓存/工程串味
+    proto_jni = plat.path("prototype/renpyandroid/src/main/jniLibs")
+    for abi in ("arm64-v8a", "armeabi-v7a"):
+        stale = os.path.join(proto_jni, abi, "libLive2DCubismCore.so")
+        if os.path.isfile(stale):
+            os.remove(stale)
+
 log("STAGE=BUILD")
 rbuild.build(iface, DIST, BASE, install=False, bundle=False, launch=False, version=VERSION)
 
@@ -858,6 +902,8 @@ log("DONE")
             .replace("__STORE_PASS__", pyq(storePass))
             .replace("__KEY_PASS__", pyq(keyPass))
             .replace("__CUSTOM_SIGN__", if (customSign) "True" else "False")
+            .replace("__LIVE2D_CORE_DIR__", pyq(live2dCoreDir))
+            .replace("__LIVE2D_ENABLED__", if (live2dEnabled) "True" else "False")
     }
 
     /** 定位 RAPT 目录：filesDir/sdk/8.6.1/rapt/。 */

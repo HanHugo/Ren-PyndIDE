@@ -15,8 +15,8 @@ android {
         // （W^X 策略，execve 返回 EACCES），而 bootstrap 的 bash/apt 都装在 files/usr 下。
         // 官方 Termux 至今把 targetSdk 钉在 28 以保留该能力，这里同样处理。
         targetSdk = 28
-        versionCode = 14
-        versionName = "0.3.7"
+        versionCode = 21
+        versionName = "0.5.0"
     }
 
     buildTypes {

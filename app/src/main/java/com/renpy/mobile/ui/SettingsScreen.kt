@@ -34,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Code
@@ -80,6 +82,7 @@ import androidx.compose.runtime.collectAsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.renpy.mobile.installer.Live2dManager
 import com.renpy.mobile.project.ProjectManager
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.ui.theme.LocalMessenger
@@ -144,8 +147,20 @@ fun SettingsScreen(
     // 开源许可弹窗
     var showLicenses by remember { mutableStateOf(false) }
 
-    // 协程作用域（提前声明，供更新检查等项目操作复用）
+    // 协程作用域（提前声明，供 Live2D 导入、更新检查等项目操作复用）
     val scope = rememberCoroutineScope()
+
+    // Live2D Cubism Core：状态 + SDK zip 导入
+    var live2dInstalled by remember { mutableStateOf(Live2dManager.isInstalled(context)) }
+    val live2dAbis = Live2dManager.installedAbis(context)
+    val pickCubism = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { Live2dManager.importFromUri(context, uri) }
+            live2dInstalled = Live2dManager.isInstalled(context)
+            messenger.show(result.message, if (result.success) MessageTone.SUCCESS else MessageTone.ERROR)
+        }
+    }
 
     // ── 在线更新检查 ──
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -551,12 +566,71 @@ fun SettingsScreen(
                         },
                     )
                 }
+                // Live2D Cubism Core：可选原生库，导入 SDK zip 即可启用
+                SettingRow(
+                    icon = Icons.Filled.Apps,
+                    title = t("Live2D（Cubism Core）"),
+                    subtitle = t("导入 Cubism SDK，为游戏启用 Live2D 立绘"),
+                    delayMs = 340,
+                    value = if (live2dInstalled)
+                        t("已安装：{0}", live2dAbis.joinToString("、"))
+                    else t("未安装"),
+                    onClick = { pickCubism.launch("application/zip") },
+                )
+                SettingRow(
+                    icon = Icons.Filled.Public,
+                    title = t("获取 Live2D SDK"),
+                    subtitle = t("打开 Cubism SDK 官方下载页"),
+                    delayMs = 360,
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    Uri.parse("https://www.live2d.com/zh-CHS/sdk/download/")
+                                )
+                            )
+                        }
+                    },
+                )
                 SettingRow(
                     icon = Icons.Filled.DeleteSweep,
                     title = t("清除缓存"),
                     subtitle = t("清理编译产物与临时文件"),
                     delayMs = 400,
-                    onClick = {},
+                    onClick = {
+                        scope.launch {
+                            val cleared = withContext(Dispatchers.IO) {
+                                var n = 0
+                                // 1) 清掉所有项目的编译缓存快照与 APK 缓存元数据
+                                val root = com.renpy.mobile.project.ProjectManager.projectsRoot(context)
+                                root.listFiles()?.filter { it.isDirectory }?.forEach { proj ->
+                                    val metaDir = java.io.File(proj, ".renpyndide")
+                                    if (metaDir.isDirectory) {
+                                        metaDir.walkTopDown()
+                                            .filter { it.isFile && (it.name == "compile-cache.json" || it.name == "meta.json") }
+                                            .forEach { if (it.delete()) n++ }
+                                        val apkCache = java.io.File(metaDir, "apk-cache")
+                                        if (apkCache.isDirectory) {
+                                            apkCache.walkTopDown().filter { it.isFile }.forEach { if (it.delete()) n++ }
+                                            apkCache.deleteRecursively()
+                                        }
+                                    }
+                                    // 2) 删除 game/ 下所有 .rpyc，强制下次完整重编译
+                                    java.io.File(proj, "game").walkTopDown()
+                                        .filter { it.isFile && it.name.endsWith(".rpyc", true) }
+                                        .forEach { if (it.delete()) n++ }
+                                }
+                                // 3) 清掉编译服务的临时状态/日志
+                                com.renpy.mobile.engine.CompileService.workDir(context).deleteRecursively()
+                                n
+                            }
+                            messenger.show(
+                                t("已清除 {0} 项缓存，下次编译将重新生成全部脚本", cleared),
+                                MessageTone.SUCCESS,
+                            )
+                        }
+                    },
                 )
             }
 
@@ -940,20 +1014,25 @@ private fun SettingRow(
             }
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(3.dp))
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             Spacer(Modifier.width(8.dp))
             if (value != null) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.widthIn(max = 132.dp),
                 ) {
                     Text(
                         value,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     )
                 }
