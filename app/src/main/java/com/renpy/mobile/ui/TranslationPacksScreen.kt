@@ -63,6 +63,7 @@ import com.renpy.mobile.ui.theme.MessageTone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 自定义语言包管理界面。
@@ -293,7 +294,7 @@ private fun LanguageCard(
                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
     Surface(
         color = container,
-        shape = RoundedCornerShape(16.dp),
+        shape = roundedShape(16.dp),
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
         Row(

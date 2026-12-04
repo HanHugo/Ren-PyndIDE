@@ -68,6 +68,7 @@ import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.project.ProjectManager
 import com.renpy.mobile.i18n.t
 import java.io.File
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 新建项目 —— 独立全屏页面（不是弹窗）。
@@ -268,9 +269,9 @@ private fun TemplateStep(selected: ProjectTemplate, onSelect: (ProjectTemplate) 
             val container = if (chosen) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
             val content = if (chosen) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
             Surface(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clickable { onSelect(tpl) },
-                shape = RoundedCornerShape(18.dp), color = container) {
+                shape = roundedShape(18.dp), color = container) {
                 Row(modifier = Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.size(42.dp).clip(RoundedCornerShape(13.dp))
+                    Box(modifier = Modifier.size(42.dp).clip(roundedShape(13.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                         Icon(tpl.icon, contentDescription = null, tint = content)
                     }
@@ -291,7 +292,7 @@ private fun TemplateStep(selected: ProjectTemplate, onSelect: (ProjectTemplate) 
         }
         if (selected.requiresLive2d) {
             Spacer(Modifier.height(12.dp))
-            Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp),
+            Surface(modifier = Modifier.fillMaxWidth(), shape = roundedShape(16.dp),
                 color = MaterialTheme.colorScheme.tertiaryContainer) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(t("需先在 SDK 管理器导入 Cubism Core，打包时会自动注入。"),
@@ -355,9 +356,9 @@ private fun InfoStep(
 @Composable
 private fun ImagePickerTile(label: String, path: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val bitmap = remember(path) { if (path.isNotBlank() && File(path).exists()) BitmapFactory.decodeFile(path) else null }
-    Column(modifier = modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
+    Column(modifier = modifier.clip(roundedShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerLow)
         .clickable(onClick = onClick).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(modifier = Modifier.size(56.dp).clip(RoundedCornerShape(14.dp))
+        Box(modifier = Modifier.size(56.dp).clip(roundedShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
             if (bitmap != null) Image(bitmap.asImageBitmap(), contentDescription = null,
                 modifier = Modifier.size(56.dp), contentScale = ContentScale.Crop)
@@ -383,7 +384,7 @@ private fun DirectoryStep(name: String) {
         Text(t("选择项目保存位置，也可在「设置 → 项目存储」中更改。"), style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
-        Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
+        Surface(modifier = Modifier.fillMaxWidth(), shape = roundedShape(18.dp),
             color = MaterialTheme.colorScheme.secondaryContainer) {
             Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer)

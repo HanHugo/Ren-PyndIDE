@@ -126,7 +126,6 @@ object AiConfig {
         "Cursor" to "Cursor/1.0",
         "Cline" to "Cline/1.0",
         "OpenCode" to "opencode/1.0",
-        "WorkBuddy" to "WorkBuddy/1.0",
         "Grok CLI" to "grok-cli/1.0",
     )
 

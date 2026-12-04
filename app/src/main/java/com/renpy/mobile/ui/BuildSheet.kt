@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 打包面板：把 Ren'Py 游戏打成 Android APK。
@@ -385,7 +386,7 @@ fun LogBox(lines: List<String>, title: String? = null) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerLow, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)),
+            .background(MaterialTheme.colorScheme.surfaceContainerLow, roundedShape(8.dp)),
     ) {
         Row(
             modifier = Modifier

@@ -66,6 +66,7 @@ import com.renpy.mobile.project.ProjectManager
 import java.io.File
 import kotlin.math.roundToInt
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 布局助手面板：解析 rpy 布局 → 高保真示意画布 → 拖动/滑块编辑 → 精确回写。
@@ -138,7 +139,7 @@ fun LayoutAssistantSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(roundedShape(8.dp))
                         .background(MaterialTheme.colorScheme.tertiaryContainer)
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                 ) {
@@ -349,7 +350,7 @@ private fun LayoutCanvas(
     }
     val textColor = remember(doc) { parseHexColor(doc.theme.textColor) ?: Color.White }
 
-    Box(modifier = modifier.clip(RoundedCornerShape(12.dp))) {
+    Box(modifier = modifier.clip(roundedShape(12.dp))) {
         androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val cw = maxWidth
             val ch = maxHeight
@@ -413,10 +414,10 @@ private fun LayoutCanvas(
                         .border(
                             width = if (isSelected) 2.dp else 1.dp,
                             color = if (isSelected) Color.White else tint,
-                            shape = RoundedCornerShape(4.dp),
+                            shape = roundedShape(4.dp),
                         )
-                        .background(tint.copy(alpha = if (isSelected) 0.28f else 0.14f), RoundedCornerShape(4.dp))
-                        .clip(RoundedCornerShape(4.dp))
+                        .background(tint.copy(alpha = if (isSelected) 0.28f else 0.14f), roundedShape(4.dp))
+                        .clip(roundedShape(4.dp))
                         .pointerInput(el.key) {
                             detectDragGestures(
                                 onDragStart = { onSelect(el.key) },

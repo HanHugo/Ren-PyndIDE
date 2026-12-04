@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.renpy.mobile.model.CodeTab
 import com.renpy.mobile.model.FileKind
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 打开文件标签栏（横向可滚动）：选中项与代码区同色（surface），未选中为灰色；
@@ -59,7 +60,7 @@ fun TabBar(
 
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp))
+                    .clip(roundedShape(topStart = 10.dp, topEnd = 10.dp))
                     .background(container)
                     .clickable { onSelect(index) },
             ) {
@@ -108,7 +109,7 @@ fun TabBar(
                             .padding(horizontal = 12.dp)
                             .background(
                                 MaterialTheme.colorScheme.primary,
-                                shape = RoundedCornerShape(topStart = 2.dp, topEnd = 2.dp),
+                                shape = roundedShape(topStart = 2.dp, topEnd = 2.dp),
                             )
                             .size(width = 40.dp, height = 3.dp),
                     )

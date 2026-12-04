@@ -75,6 +75,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 const val EDITOR_MIN_FONT_SP = 6f
 const val EDITOR_MAX_FONT_SP = 72f
@@ -107,9 +108,13 @@ fun CodeEditor(
     loadingMore: Boolean = false,
     /** 滚动接近底部时请求加载下一块。 */
     onLoadMore: () -> Unit = {},
+    /** 待插入的片段（来自插件）；非空时插入到光标处，随后回调 onInsertConsumed。 */
+    pendingInsert: String? = null,
+    onInsertConsumed: () -> Unit = {},
 ) {
-    val gutterColor = if (darkTheme) SyntaxDark.gutter else SyntaxLight.gutter
-    val plainColor = if (darkTheme) SyntaxDark.plain else SyntaxLight.plain
+    val syntaxPalette = com.renpy.mobile.ui.theme.LocalSyntaxPalette.current
+    val gutterColor = syntaxPalette?.gutter ?: if (darkTheme) SyntaxDark.gutter else SyntaxLight.gutter
+    val plainColor = syntaxPalette?.plain ?: if (darkTheme) SyntaxDark.plain else SyntaxLight.plain
     val density = LocalDensity.current
     val clipboard = LocalClipboardManager.current
 
@@ -162,8 +167,8 @@ fun CodeEditor(
     // 高亮结果缓存：必须基于 fieldValue.text（实际喂给 BasicTextField 的文本），
     // 保证 TransformedText 与原文本永远等长，避免 OffsetMapping.Identity 在切文件时越界崩溃。
     // 只在文本或主题变化时重新扫描，缩放不触发。
-    val highlighted = remember(fieldValue.text, darkTheme) {
-        SyntaxHighlight.highlight(fieldValue.text, darkTheme, currentLine = 0)
+    val highlighted = remember(fieldValue.text, darkTheme, syntaxPalette) {
+        SyntaxHighlight.highlight(fieldValue.text, darkTheme, currentLine = 0, override = syntaxPalette)
     }
     val syntaxTransformation = remember(highlighted) {
         VisualTransformation { TransformedText(highlighted, OffsetMapping.Identity) }
@@ -248,6 +253,23 @@ fun CodeEditor(
         val e = max(sel.start, sel.end)
         val newText = fieldValue.text.substring(0, s) + pasted + fieldValue.text.substring(e)
         updateText(TextFieldValue(newText, TextRange(s + pasted.length)))
+    }
+
+    /** 把插件片段插入到当前光标（替换选区），光标停在插入内容末尾。 */
+    fun insertSnippet(text: String) {
+        val sel = fieldValue.selection
+        val s = min(sel.start, sel.end)
+        val e = max(sel.start, sel.end)
+        val newText = fieldValue.text.substring(0, s) + text + fieldValue.text.substring(e)
+        updateText(TextFieldValue(newText, TextRange(s + text.length)))
+    }
+
+    // 插件「插入片段」事件：非空即插入，插入后通知父层清空，避免重复插入
+    LaunchedEffect(pendingInsert) {
+        if (!pendingInsert.isNullOrEmpty()) {
+            insertSnippet(pendingInsert)
+            onInsertConsumed()
+        }
     }
 
     fun selectAll() {
@@ -442,7 +464,7 @@ fun QuickToolsBar(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier
             .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(24.dp),
+        shape = roundedShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 8.dp,
         tonalElevation = 3.dp,
@@ -455,7 +477,7 @@ fun QuickToolsBar(modifier: Modifier = Modifier) {
                 if (index > 0) Spacer(Modifier.width(4.dp))
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(roundedShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                         .clickable { }
                         .padding(horizontal = 12.dp, vertical = 8.dp),

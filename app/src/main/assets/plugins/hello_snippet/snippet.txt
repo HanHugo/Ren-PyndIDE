@@ -1,0 +1,5 @@
+label example_dialogue:
+    show heroine happy
+    "这里是角色说的一段对白。"
+    "可以在插件页把这段片段插入到编辑器光标处。"
+    return

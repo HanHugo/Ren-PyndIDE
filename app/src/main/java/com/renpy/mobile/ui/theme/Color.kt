@@ -3,6 +3,7 @@ package com.renpy.mobile.ui.theme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.renpy.mobile.ui.AppPalette
 
@@ -152,6 +153,44 @@ object SyntaxLight {
     val gutter = Color(0xFF9E9E9E)
     val currentLine = Color(0xFFF0EDF7)
 }
+
+/**
+ * 编辑器语法配色（theme 插件可覆盖）。null 表示用内置 SyntaxDark/SyntaxLight。
+ * 字段与 theme.json 的键一一对应，值为 #RRGGBB。
+ */
+data class SyntaxPalette(
+    val keyword: Color,
+    val string: Color,
+    val comment: Color,
+    val number: Color,
+    val function: Color,
+    val variable: Color,
+    val plain: Color,
+    val gutter: Color,
+    val currentLine: Color,
+) {
+    companion object {
+        /** 从插件 theme.json 的 #RRGGBB 映射构造；缺字段回退到 dark 内置色。 */
+        fun fromHex(map: Map<String, String>): SyntaxPalette {
+            fun c(key: String, fallback: Color): Color =
+                map[key]?.let { runCatching { Color(android.graphics.Color.parseColor(it)) }.getOrNull() } ?: fallback
+            return SyntaxPalette(
+                keyword = c("keyword", SyntaxDark.keyword),
+                string = c("string", SyntaxDark.string),
+                comment = c("comment", SyntaxDark.comment),
+                number = c("number", SyntaxDark.number),
+                function = c("function", SyntaxDark.function),
+                variable = c("variable", SyntaxDark.variable),
+                plain = c("plain", SyntaxDark.plain),
+                gutter = c("gutter", SyntaxDark.gutter),
+                currentLine = c("currentLine", SyntaxDark.currentLine),
+            )
+        }
+    }
+}
+
+/** 由 theme 插件写入；null = 用内置配色。 */
+val LocalSyntaxPalette = compositionLocalOf<SyntaxPalette?> { null }
 
 // ── 个性化配色方案 ─────────────────────────────────────────────
 // 每套配色基于「主色种子」生成一组协调的 primary / secondary / tertiary。

@@ -61,6 +61,7 @@ import com.renpy.mobile.project.ProjectManager
 import com.renpy.mobile.termux.TermuxBootstrap
 import java.io.File
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 文件夹选择器 —— 基于真实文件系统枚举（App 已拥有 MANAGE_EXTERNAL_STORAGE）。
@@ -131,7 +132,7 @@ fun FolderPicker(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 40.dp)
                 .heightIn(max = 720.dp),
-            shape = RoundedCornerShape(28.dp),
+            shape = roundedShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 3.dp,
         ) {
@@ -204,7 +205,7 @@ fun FolderPicker(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .clip(RoundedCornerShape(20.dp)),
+                        .clip(roundedShape(20.dp)),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 ) {
                     AnimatedContent(

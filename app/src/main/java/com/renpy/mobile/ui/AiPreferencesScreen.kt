@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.renpy.mobile.ai.AiConfig
 import com.renpy.mobile.ai.AiPrefs
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * AI 偏好页：集中管理所有「非连接」的对话显示与行为设置。
@@ -110,7 +111,7 @@ fun AiPreferencesScreen(onBack: () -> Unit) {
                         label = "fontChoice",
                     )
                     Surface(
-                        shape = RoundedCornerShape(14.dp), color = container,
+                        shape = roundedShape(14.dp), color = container,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                         onClick = { fontScale = scale; AiPrefs.setFontScale(context, scale) },
                     ) {
@@ -179,7 +180,7 @@ fun AiPreferencesScreen(onBack: () -> Unit) {
                         label = "effortChoice",
                     )
                     Surface(
-                        shape = RoundedCornerShape(14.dp), color = container,
+                        shape = roundedShape(14.dp), color = container,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                         onClick = { effort = e; AiPrefs.setEffort(context, e) },
                     ) {
@@ -215,7 +216,7 @@ private fun PrefSection(
     content: @Composable () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = roundedShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
     ) {

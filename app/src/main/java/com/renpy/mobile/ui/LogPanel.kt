@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.renpy.mobile.model.LogEntry
 import com.renpy.mobile.model.LogLevel
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 底部构建日志（Expressive 重构版）：
@@ -325,7 +326,7 @@ private fun LogRow(log: LogEntry, onLocate: (LogEntry) -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(vertical = 3.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(roundedShape(8.dp))
                 .background(MaterialTheme.colorScheme.error.copy(alpha = 0.08f))
                 .then(if (log.hasLocation) Modifier.clickable { onLocate(log) } else Modifier)
                 .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),

@@ -64,6 +64,7 @@ import com.termux.terminal.TerminalSession
 import com.termux.view.TerminalView
 import kotlinx.coroutines.launch
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /** 经典终端配色。 */
 private val TermBg = Color(0xFF000000)
@@ -351,7 +352,7 @@ private fun BootstrapInstallPanel(
                     onClick = onInstall,
                     enabled = !installing,
                     modifier = Modifier.fillMaxWidth().height(50.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = roundedShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = TermGreen,
                         contentColor = TermBg,

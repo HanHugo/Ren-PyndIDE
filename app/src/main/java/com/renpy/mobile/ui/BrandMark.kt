@@ -14,13 +14,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material3.MaterialTheme
 
 /**
- * 品牌标志：星空渐变的六芒星（两个等边三角形环叠加，中间镂空六边形 + 六个小三角），
- * 带入场缩放旋转动画。color 参数保留以兼容旧调用点。
+ * 品牌标志：星空渐变的六芒星（大卫之星）——两个实心等边三角形叠加，
+ * 一尖朝上、一尖朝下，中心六边形为两者重叠区（实心）。带入场缩放旋转动画。
+ * color 参数保留以兼容旧调用点。
  */
 @Composable
 fun BrandMark(
@@ -33,16 +33,24 @@ fun BrandMark(
 
     var started by remember { mutableStateOf(!animate) }
     LaunchedEffect(Unit) { started = true }
-    val spec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.slowSpatialSpec()
+    // 几何（缩放/旋转）走 spatial spring；透明度走 effects spring（damping 1.0，不回弹）。
+    // 依据 m3-expressive 技能 motion.md：opacity 绝不走 spatial，overshoot 会像闪烁。
+    val spatialSpec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.slowSpatialSpec()
+    val effectsSpec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultEffectsSpec()
     val p by animateFloatAsState(
         targetValue = if (started) 1f else 0f,
-        animationSpec = spec,
-        label = "brand",
+        animationSpec = spatialSpec,
+        label = "brandGeometry",
+    )
+    val alpha by animateFloatAsState(
+        targetValue = if (started) 1f else 0f,
+        animationSpec = effectsSpec,
+        label = "brandAlpha",
     )
 
     Canvas(
         modifier = modifier.graphicsLayer {
-            alpha = p
+            this.alpha = alpha
             scaleX = 0.6f + 0.4f * p
             scaleY = 0.6f + 0.4f * p
             rotationZ = -25f * (1f - p)
@@ -50,9 +58,7 @@ fun BrandMark(
     ) {
         val cx = size.width / 2f
         val cy = size.height / 2f
-        val R = minOf(size.width, size.height) * 0.47f   // 三角形外接半径（尖角到中心）
-        val lineW = R * 0.27f                             // 描边宽度
-        val Ri = R - 2 * lineW                            // 内缩三角顶点半径
+        val R = minOf(size.width, size.height) * 0.47f   // 外接圆半径（尖角到中心）
 
         val brush = Brush.linearGradient(
             colors = listOf(primary, tertiary),
@@ -60,31 +66,22 @@ fun BrandMark(
             end = Offset(size.width, size.height),
         )
 
-        // 每个三角形环 = 外三角 + 内三角（evenOdd 规则下内三角成为镂空孔）。
-        // 两个环分别绘制（同色不透明）即为并集，形成标准六芒星镂空结构。
-        fun addRingTo(path: Path, startDeg: Double) {
-            val outer = (0..2).map { i ->
+        // 大卫之星 = 两个实心等边三角形叠加：一尖朝上、一尖朝下。
+        // 两三角形的交集为中心实心六边形，六个朝外的尖角构成六芒星。
+        // 同色渐变基于画布绝对坐标，两次绘制重叠区颜色一致，视觉上是一个完整六芒星。
+        fun drawSolidTriangle(startDeg: Double) {
+            val path = Path()
+            for (i in 0..2) {
                 val a = Math.toRadians(startDeg + i * 120.0)
-                Offset(cx + R * Math.cos(a).toFloat(), cy + R * Math.sin(a).toFloat())
+                val x = cx + R * Math.cos(a).toFloat()
+                val y = cy + R * Math.sin(a).toFloat()
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
             }
-            val inner = (0..2).map { i ->
-                val a = Math.toRadians(startDeg + i * 120.0)
-                Offset(cx + Ri * Math.cos(a).toFloat(), cy + Ri * Math.sin(a).toFloat())
-            }
-            path.moveTo(outer[0].x, outer[0].y)
-            path.lineTo(outer[1].x, outer[1].y)
-            path.lineTo(outer[2].x, outer[2].y)
             path.close()
-            path.moveTo(inner[0].x, inner[0].y)
-            path.lineTo(inner[1].x, inner[1].y)
-            path.lineTo(inner[2].x, inner[2].y)
-            path.close()
+            drawPath(path, brush)
         }
 
-        for (startDeg in listOf(-90.0, 90.0)) {
-            val ring = Path().apply { fillType = PathFillType.EvenOdd }
-            addRingTo(ring, startDeg)
-            drawPath(ring, brush)
-        }
+        drawSolidTriangle(-90.0)  // 尖朝上
+        drawSolidTriangle(90.0)   // 尖朝下
     }
 }

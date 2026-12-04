@@ -83,6 +83,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.renpy.mobile.i18n.t
 import java.io.File
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 独立打包界面（全屏，经导航栈跳转进入）。
@@ -225,7 +226,7 @@ fun BuildScreen(
                     Box(
                         modifier = Modifier
                             .size(88.dp)
-                            .clip(RoundedCornerShape(20.dp))
+                            .clip(roundedShape(20.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .clickable { pickingTarget = "icon"; pickImage.launch("image/*") },
                         contentAlignment = Alignment.Center,
@@ -249,7 +250,7 @@ fun BuildScreen(
                         modifier = Modifier
                             .height(88.dp)
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(roundedShape(12.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                             .clickable { pickingTarget = "splash"; pickImage.launch("image/*") },
                         contentAlignment = Alignment.Center,
@@ -327,7 +328,7 @@ fun BuildScreen(
 
                 if (signingMode == "auto") {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = roundedShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -377,7 +378,7 @@ fun BuildScreen(
 
                     if (keystorePath.isNotBlank()) {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
+                            shape = roundedShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -448,7 +449,7 @@ fun BuildScreen(
                         // ── 完成态卡片：图标 + 应用名 + 包名/版本 + 文件名 ──
                         Surface(
                             modifier = Modifier.fillMaxWidth().clickable { showCompleteDialog = true },
-                            shape = RoundedCornerShape(20.dp),
+                            shape = roundedShape(20.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                         ) {
                             Row(
@@ -458,7 +459,7 @@ fun BuildScreen(
                                 Box(
                                     modifier = Modifier
                                         .size(56.dp)
-                                        .clip(RoundedCornerShape(16.dp))
+                                        .clip(roundedShape(16.dp))
                                         .background(MaterialTheme.colorScheme.primaryContainer),
                                     contentAlignment = Alignment.Center,
                                 ) {

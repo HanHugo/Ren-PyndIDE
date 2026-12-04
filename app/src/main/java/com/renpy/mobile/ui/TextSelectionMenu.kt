@@ -43,6 +43,7 @@ import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuData
 import androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider
 import kotlin.math.roundToInt
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 空 TextToolbar：注入到 LocalTextToolbar 以屏蔽 Android 系统原生黑色选择菜单。
@@ -101,8 +102,12 @@ fun CustomSelectionMenu(
 ) {
     val rect = anchorRect ?: return
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val spec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultSpatialSpec()
-    val appear by animateFloatAsState(targetValue = 1f, animationSpec = spec, label = "selMenu")
+    // 缩放是几何属性走 spatial；透明度走 effects（damping 1.0，不回弹）。
+    // 依据 m3-expressive 技能 motion.md 的 spatial/effects 分离原则。
+    val spatialSpec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultSpatialSpec()
+    val effectsSpec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultEffectsSpec()
+    val appear by animateFloatAsState(targetValue = 1f, animationSpec = spatialSpec, label = "selMenuScale")
+    val alpha by animateFloatAsState(targetValue = 1f, animationSpec = effectsSpec, label = "selMenuAlpha")
 
     with(density) {
         val menuW = (MENU_BUTTON * 4 + MENU_GAP * 3 + MENU_PAD_H * 2).toPx()
@@ -129,14 +134,14 @@ fun CustomSelectionMenu(
                 .graphicsLayer {
                     scaleX = appear
                     scaleY = appear
-                    alpha = appear
+                    this.alpha = alpha
                     // 从靠近选区的边缘展开：放上方时锚点在底部，放下方时锚点在顶部
                     transformOrigin = androidx.compose.ui.graphics.TransformOrigin(
                         0.5f,
                         if (aboveY >= 0f) 1f else 0f,
                     )
                 },
-            shape = RoundedCornerShape(20.dp),
+            shape = roundedShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shadowElevation = 10.dp,
             tonalElevation = 3.dp,
@@ -168,9 +173,9 @@ private fun MenuAction(icon: ImageVector, label: String, onClick: () -> Unit) {
         modifier = Modifier
             .size(MENU_BUTTON)
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(RoundedCornerShape(14.dp))
+            .clip(roundedShape(14.dp))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
+        shape = roundedShape(14.dp),
         color = MaterialTheme.colorScheme.primaryContainer,
     ) {
         Box(contentAlignment = Alignment.Center) {

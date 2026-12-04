@@ -107,6 +107,7 @@ import com.renpy.mobile.ui.theme.reduceMotion
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 侧边栏底部的 AI 助手面板（MD3 Expressive）。
@@ -524,7 +525,7 @@ fun AiAssistantPanel(
             // ── 未配置引导 ──
             if (!configured) {
                 Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.errorContainer) {
+                    shape = roundedShape(16.dp), color = MaterialTheme.colorScheme.errorContainer) {
                     Column(Modifier.padding(16.dp)) {
                         Text(t("尚未配置 AI 助手"), style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onErrorContainer)
@@ -582,7 +583,7 @@ fun AiAssistantPanel(
                 val question = pendingQuestion
                 if (question != null) {
                     Surface(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = roundedShape(18.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         tonalElevation = 1.dp) {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -607,7 +608,7 @@ fun AiAssistantPanel(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 question.second.forEachIndexed { idx, opt ->
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
+                                        shape = roundedShape(12.dp),
                                         color = MaterialTheme.colorScheme.surface,
                                         shadowElevation = 1.dp,
                                         onClick = {
@@ -645,7 +646,7 @@ fun AiAssistantPanel(
                     // 引用条
                     pendingQuote?.let { q ->
                         Surface(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                            shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+                            shape = roundedShape(8.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
                             Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.FormatQuote, null, Modifier.size(16.dp),
@@ -666,17 +667,17 @@ fun AiAssistantPanel(
                             value = input, onValueChange = { input = it },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 120.dp),
                             placeholder = { Text(t("描述你的需求…")) }, maxLines = 4,
-                            shape = RoundedCornerShape(20.dp),
+                            shape = roundedShape(20.dp),
                         )
                         Spacer(Modifier.width(8.dp))
                         if (working) {
                             FilledIconButton(onClick = { cancelActiveRun() },
-                                shape = RoundedCornerShape(16.dp), modifier = Modifier.size(48.dp)) {
+                                shape = roundedShape(16.dp), modifier = Modifier.size(48.dp)) {
                                 Icon(Icons.Filled.Stop, t("停止生成"))
                             }
                         } else {
                             FilledIconButton(onClick = { send(input, pendingQuote) },
-                                enabled = input.isNotBlank(), shape = RoundedCornerShape(16.dp),
+                                enabled = input.isNotBlank(), shape = roundedShape(16.dp),
                                 modifier = Modifier.size(48.dp)) {
                                 Icon(Icons.Filled.Send, t("发送"))
                             }
@@ -710,7 +711,7 @@ fun AiAssistantPanel(
                                 ?.text?.replace(Regex("\\s+"), " ")?.take(40)
                             Surface(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = roundedShape(14.dp),
                                 color = if (isActive) MaterialTheme.colorScheme.primaryContainer
                                         else MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = { loadSession(s.id); showHistory = false },
@@ -736,7 +737,7 @@ fun AiAssistantPanel(
                                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f))
                                             if (isActive) {
-                                                Surface(shape = RoundedCornerShape(6.dp),
+                                                Surface(shape = roundedShape(6.dp),
                                                     color = MaterialTheme.colorScheme.primary) {
                                                     Text(t("当前"), style = MaterialTheme.typography.labelSmall,
                                                         color = MaterialTheme.colorScheme.onPrimary,
@@ -1013,7 +1014,7 @@ private fun ChatBubble(
             val cardColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = thinkCardAlpha)
             val onCard = MaterialTheme.colorScheme.onTertiaryContainer
             Surface(modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = roundedShape(12.dp),
                 color = cardColor,
                 onClick = { expanded = !expanded }) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -1084,7 +1085,7 @@ private fun ChatBubble(
         ChatKind.TOOL, ChatKind.TOOL_DONE -> {
             Row(modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = RoundedCornerShape(10.dp),
+                Surface(shape = roundedShape(10.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)) {
                     Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
@@ -1102,7 +1103,7 @@ private fun ChatBubble(
         ChatKind.DONE -> {
             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.Center) {
-                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+                Surface(shape = roundedShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                     Text(msg.text, style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
@@ -1110,7 +1111,7 @@ private fun ChatBubble(
             }
         }
         ChatKind.ERROR -> {
-            Surface(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+            Surface(modifier = Modifier.fillMaxWidth(), shape = roundedShape(14.dp),
                 color = MaterialTheme.colorScheme.errorContainer) {
                 Text(msg.text, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp))
@@ -1149,7 +1150,7 @@ private fun ChatBubble(
                                 // 引用来源
                                 msg.quote?.let { q ->
                                     Row(modifier = Modifier.padding(bottom = 6.dp)) {
-                                        Surface(shape = RoundedCornerShape(6.dp),
+                                        Surface(shape = roundedShape(6.dp),
                                             color = if (isUser) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.15f)
                                             else MaterialTheme.colorScheme.surfaceContainerHighest) {
                                             Text(q, style = MaterialTheme.typography.labelSmall,
@@ -1243,5 +1244,5 @@ private fun StreamingCaret() {
     // Reduce Motion 时光标保持常亮（静态），仍标示流式位置但不闪烁
     val alpha by transition.animateFloat(1f, if (reduced) 1f else 0f, infiniteRepeatable(tween(500), RepeatMode.Reverse), "caretAlpha")
     Box(modifier = Modifier.size(width = 2.dp, height = 15.dp).graphicsLayer { this.alpha = alpha }
-        .clip(RoundedCornerShape(1.dp)).background(MaterialTheme.colorScheme.primary))
+        .clip(roundedShape(1.dp)).background(MaterialTheme.colorScheme.primary))
 }

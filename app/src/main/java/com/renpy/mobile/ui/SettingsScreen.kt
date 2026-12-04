@@ -1,5 +1,6 @@
 package com.renpy.mobile.ui
 
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -48,6 +49,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Nightlight
 import androidx.compose.material.icons.filled.Smartphone
@@ -112,24 +114,19 @@ import com.renpy.mobile.i18n.AppLanguage
 import com.renpy.mobile.i18n.Strings
 import com.renpy.mobile.i18n.TranslationPack
 import com.renpy.mobile.i18n.resolveSystemLanguage
+import com.renpy.mobile.ui.theme.roundedShape
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    themeMode: ThemeMode,
-    onThemeModeChange: (ThemeMode) -> Unit,
-    fontSize: FontSize,
-    onFontSizeChange: (FontSize) -> Unit,
-    palette: AppPalette,
-    onPaletteChange: (AppPalette) -> Unit,
-    editorLayout: EditorLayout,
-    onEditorLayoutChange: (EditorLayout) -> Unit,
     onBack: () -> Unit,
+    onOpenAppearance: () -> Unit = {},
     onOpenAiProviders: () -> Unit = {},
     onOpenAiPreferences: () -> Unit = {},
     onOpenTranslationPacks: () -> Unit = {},
     onOpenPlugins: () -> Unit = {},
     onOpenDevDocs: () -> Unit = {},
+    onOpenAbout: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
 
@@ -144,11 +141,23 @@ fun SettingsScreen(
     var pendingUninstall by remember {
         mutableStateOf<com.renpy.mobile.installer.SdkInstaller.Component?>(null)
     }
-    // 开源许可弹窗
-    var showLicenses by remember { mutableStateOf(false) }
 
     // 协程作用域（提前声明，供 Live2D 导入、更新检查等项目操作复用）
     val scope = rememberCoroutineScope()
+
+    // Shizuku 授权状态：供需要提权的插件读取其他 App 私有目录
+    var shizukuState by remember {
+        mutableStateOf(com.renpy.mobile.shizuku.ShizukuManager.status())
+    }
+    val shizukuReqCode = 8021
+    val shizukuPermCallback = remember { { _: Int, _: Int ->
+        shizukuState = com.renpy.mobile.shizuku.ShizukuManager.status()
+    } }
+    DisposableEffect(Unit) {
+        com.renpy.mobile.shizuku.ShizukuManager.addPermissionListener(shizukuPermCallback)
+        onDispose { com.renpy.mobile.shizuku.ShizukuManager.removePermissionListener(shizukuPermCallback) }
+    }
+    fun refreshShizuku() { shizukuState = com.renpy.mobile.shizuku.ShizukuManager.status() }
 
     // Live2D Cubism Core：状态 + SDK zip 导入
     var live2dInstalled by remember { mutableStateOf(Live2dManager.isInstalled(context)) }
@@ -166,10 +175,15 @@ fun SettingsScreen(
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateInfo by remember { mutableStateOf<com.renpy.mobile.UpdateChecker.UpdateInfo?>(null) }
     var updateCheckMsg by remember { mutableStateOf<String?>(null) }
-    val currentVersion = "0.3.7"
-
-    // QQ 群链接
-    val qqGroupUrl = "https://qun.qq.com/universal-share/share?ac=1&authKey=KsmxGLqEBrYZAzygUHZQUK3GMEqVGJ3sFqxNzIcf7pOs2iKJDhqilT9%2BfKdbJwQF&busi_data=eyJncm91cENvZGUiOiIxMTM0NTkxODk3IiwidG9rZW4iOiJockJySlZsbjNTNUUxdnZoZG94MFhlbmFUaHdqaWNGT0VpVk1UdTRKRElPSjZXTUxiUENJZWd1VmlMM3E1cnFlIiwidWluIjoiMzE5Njg3MzEwNiJ9&data=csQbFFezHEeIwp18kAk10L7Q1CNfVehZdt24BDwm-XrhsTTYqHGuVZ6tfVxhm8e4y5OwAXugOm4fXpcehUS9sw&svctype=4&tempid=h5_group_info"
+    // 读取真实版本，避免硬编码过时导致误判（原值 0.3.7 为历史遗留 bug）
+    val currentVersion = remember {
+        try {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "—"
+        } catch (e: Exception) {
+            "—"
+        }
+    }
 
     /** 触发更新检查。 */
     fun checkUpdate() {
@@ -321,8 +335,8 @@ fun SettingsScreen(
             SettingSection(title = t("文档"), delayBase = 40) {
                 SettingRow(
                     icon = Icons.Filled.Code,
-                    title = t("开发者文档"),
-                    subtitle = t("插件、AI 工具、翻译包、打包与实时预览指南"),
+                    title = t("插件开发手册"),
+                    subtitle = t("插件格式、类型、导入导出、AI 工具脚本与主题配色"),
                     delayMs = 0,
                     chevron = true,
                     onClick = onOpenDevDocs,
@@ -331,80 +345,16 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(24.dp))
 
+            // ── 外观：独立页面入口，个性化已合并进去 ──
             SettingSection(title = t("外观"), delayBase = 60) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        t("主题模式"),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    // Pill 形状的主题选择器（Expressive 形状 + 颜色过渡 + spring）
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        ThemeMode.entries.forEachIndexed { index, mode ->
-                            val icon = when (mode) {
-                                ThemeMode.SYSTEM -> Icons.Filled.Smartphone
-                                ThemeMode.LIGHT -> Icons.Filled.LightMode
-                                ThemeMode.DARK -> Icons.Filled.Nightlight
-                            }
-                            ThemePill(
-                                icon = icon,
-                                label = mode.label(),
-                                selected = themeMode == mode,
-                                onClick = { onThemeModeChange(mode) },
-                                modifier = Modifier.weight(1f),
-                                delayMs = index * 60,
-                            )
-                            if (index < ThemeMode.entries.size - 1) Spacer(Modifier.width(10.dp))
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            // ── 个性化：字体大小 + 主题配色 ──
-            SettingSection(title = t("个性化"), delayBase = 140) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        t("字体大小"),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        FontSize.entries.forEachIndexed { index, size ->
-                            ChoicePill(
-                                label = size.label(),
-                                selected = fontSize == size,
-                                onClick = { onFontSizeChange(size) },
-                                modifier = Modifier.weight(1f),
-                                delayMs = index * 50,
-                            )
-                            if (index < FontSize.entries.size - 1) Spacer(Modifier.width(8.dp))
-                        }
-                    }
-
-                    Spacer(Modifier.height(26.dp))
-                    Text(
-                        t("主题配色"),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        AppPalette.entries.forEachIndexed { index, item ->
-                            PaletteChoice(
-                                palette = item,
-                                selected = palette == item,
-                                onClick = { onPaletteChange(item) },
-                                modifier = Modifier.weight(1f),
-                                delayMs = index * 50,
-                            )
-                            if (index < AppPalette.entries.size - 1) Spacer(Modifier.width(6.dp))
-                        }
-                    }
-                }
+                SettingRow(
+                    icon = Icons.Filled.Palette,
+                    title = t("外观设置"),
+                    subtitle = t("主题模式、字体大小、主题配色、界面圆润度、动效与编辑器字号"),
+                    delayMs = 0,
+                    chevron = true,
+                    onClick = onOpenAppearance,
+                )
             }
 
             Spacer(Modifier.height(24.dp))
@@ -478,34 +428,6 @@ fun SettingsScreen(
             Spacer(Modifier.height(24.dp))
 
             SettingSection(title = t("环境与组件"), delayBase = 220) {
-                // 编辑器布局偏好（智能双栏 / 始终抽屉）
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Text(
-                        t("编辑器布局"),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        EditorLayout.entries.forEachIndexed { index, item ->
-                            ChoicePill(
-                                label = item.label(),
-                                selected = editorLayout == item,
-                                onClick = { onEditorLayoutChange(item) },
-                                modifier = Modifier.weight(1f),
-                                delayMs = index * 50,
-                            )
-                            if (index < EditorLayout.entries.size - 1) Spacer(Modifier.width(8.dp))
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        editorLayout.desc(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
                 // SDK 组件真实状态（来自 Ren'Py 官方站）
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -516,7 +438,7 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = roundedShape(10.dp),
                             color = if (sdkVersion != null)
                                 MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -566,6 +488,35 @@ fun SettingsScreen(
                         },
                     )
                 }
+                // Shizuku：以 adb/root 授权身份执行 shell，供插件读取其他 App 私有目录
+                SettingRow(
+                    icon = Icons.Filled.Smartphone,
+                    title = t("Shizuku 授权"),
+                    subtitle = shizukuState.message,
+                    delayMs = 358,
+                    value = when {
+                        !shizukuState.available -> t("未安装")
+                        !shizukuState.authorized -> t("未授权")
+                        shizukuState.isRoot -> "root"
+                        else -> "shell"
+                    },
+                    onClick = {
+                        if (!shizukuState.available) {
+                            runCatching {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        Uri.parse("https://shizuku.rikka.app/")
+                                    )
+                                )
+                            }
+                        } else if (!shizukuState.authorized) {
+                            com.renpy.mobile.shizuku.ShizukuManager.requestPermission(shizukuReqCode)
+                        } else {
+                            refreshShizuku()
+                        }
+                    },
+                )
                 // Live2D Cubism Core：可选原生库，导入 SDK zip 即可启用
                 SettingRow(
                     icon = Icons.Filled.Apps,
@@ -667,35 +618,12 @@ fun SettingsScreen(
                     onClick = { checkUpdate() },
                 )
                 SettingRow(
-                    icon = Icons.Filled.Group,
-                    title = t("QQ 交流群"),
-                    subtitle = t("加入 Ren'PyndIDE 用户群"),
+                    icon = Icons.Filled.Info,
+                    title = t("关于 Ren'PyndIDE"),
+                    subtitle = t("开源许可 · 频道 · 贡献 · 赞助"),
                     delayMs = 431,
                     chevron = true,
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(qqGroupUrl)
-                                )
-                            )
-                        }
-                    },
-                )
-                SettingRow(
-                    icon = Icons.Filled.Info,
-                    title = t("开源许可"),
-                    subtitle = t("查看本软件使用的开源组件与许可证"),
-                    delayMs = 432,
-                    onClick = { showLicenses = true },
-                )
-                SettingRow(
-                    icon = Icons.Filled.Info,
-                    title = "Ren'PyndIDE",
-                    subtitle = t("版本 0.3.7 · 移动端 Ren'Py 开发环境"),
-                    delayMs = 433,
-                    onClick = {},
+                    onClick = onOpenAbout,
                 )
             }
 
@@ -746,7 +674,7 @@ fun SettingsScreen(
                     Spacer(Modifier.height(10.dp))
                     // 目标路径：单一语义容器，不嵌套卡片
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = roundedShape(16.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
                         Row(
@@ -773,7 +701,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(roundedShape(16.dp))
                                 .clickable { migrateWithSwitch = !migrateWithSwitch }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -807,11 +735,6 @@ fun SettingsScreen(
                 TextButton(onClick = { pendingRootPath = null }) { Text(t("取消")) }
             },
         )
-    }
-
-    // 开源许可
-    if (showLicenses) {
-        LicenseDialog(onDismiss = { showLicenses = false })
     }
 
     // 更新检查提示（已是最新 / 检查失败）
@@ -878,7 +801,7 @@ private fun SettingSection(
     EnterBox(delayMs = delayBase) {
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
+            shape = roundedShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             Column {
@@ -887,7 +810,7 @@ private fun SettingSection(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 60.dp)
-                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+                        .clip(roundedShape(topStart = 28.dp, topEnd = 28.dp))
                         .background(headerColor)
                         .clickable { expanded = !expanded }
                         .padding(horizontal = 20.dp, vertical = 14.dp),
@@ -931,7 +854,7 @@ private fun SettingSection(
 }
 
 @Composable
-private fun ThemePill(
+internal fun ThemePill(
     icon: ImageVector,
     label: String,
     selected: Boolean,
@@ -957,7 +880,7 @@ private fun ThemePill(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(roundedShape(20.dp))
                 .clickable(onClick = onClick)
                 .padding(vertical = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1006,7 +929,7 @@ private fun SettingRow(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(roundedShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
@@ -1023,7 +946,7 @@ private fun SettingRow(
             Spacer(Modifier.width(8.dp))
             if (value != null) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = roundedShape(12.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.widthIn(max = 132.dp),
                 ) {
@@ -1051,7 +974,7 @@ private fun SettingRow(
 
 /** 通用文字药丸选择器（用于字体大小等）。 */
 @Composable
-private fun ChoicePill(
+internal fun ChoicePill(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1075,7 +998,7 @@ private fun ChoicePill(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(roundedShape(16.dp))
                 .background(container)
                 .clickable(onClick = onClick)
                 .padding(vertical = 12.dp),
@@ -1093,7 +1016,7 @@ private fun ChoicePill(
 
 /** 配色选择器：色点 + 名称。DYNAMIC 用彩虹渐变色点。 */
 @Composable
-private fun PaletteChoice(
+internal fun PaletteChoice(
     palette: AppPalette,
     selected: Boolean,
     onClick: () -> Unit,
@@ -1112,9 +1035,9 @@ private fun PaletteChoice(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(roundedShape(16.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                .then(if (selected) Modifier.border(2.dp, borderColor, RoundedCornerShape(16.dp)) else Modifier)
+                .then(if (selected) Modifier.border(2.dp, borderColor, roundedShape(16.dp)) else Modifier)
                 .clickable(onClick = onClick)
                 .padding(vertical = 12.dp, horizontal = 2.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -1139,7 +1062,7 @@ private fun PaletteChoice(
 }
 
 @Composable
-private fun paletteDot(palette: AppPalette): Brush = when (palette) {
+internal fun paletteDot(palette: AppPalette): Brush = when (palette) {
     AppPalette.INDIGO -> Brush.linearGradient(listOf(Color(0xFF4A4AC9), Color(0xFF9C6BCF)))
     AppPalette.OCEAN -> Brush.linearGradient(listOf(Color(0xFF0B57D0), Color(0xFF4FC3F7)))
     AppPalette.FOREST -> Brush.linearGradient(listOf(Color(0xFF1B7D4F), Color(0xFF81C784)))
@@ -1189,9 +1112,9 @@ private fun StorageOptionItem(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(roundedShape(18.dp))
             .clickable(enabled = enabled, onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = roundedShape(18.dp),
         color = container,
     ) {
         Row(

@@ -1,0 +1,10 @@
+{
+  "api_version": 2,
+  "id": "hello_snippet",
+  "name": "示例：常用对白片段",
+  "type": "snippet",
+  "version": "1.0",
+  "author": "Ren'PyndIDE",
+  "description": "一段带说话人与标签的 Ren'Py 对白模板，可插入编辑器",
+  "enabled": true
+}

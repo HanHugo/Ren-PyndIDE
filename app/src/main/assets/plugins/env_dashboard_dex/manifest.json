@@ -1,0 +1,16 @@
+{
+  "api_version": 2,
+  "id": "env_dashboard_dex",
+  "name": "示例：环境面板（DEX）",
+  "type": "dex",
+  "version": "1.0",
+  "author": "Ren'PyndIDE",
+  "description": "DEX 界面插件示例：完全用原生 Compose 编写的界面，可调用底层 SDK 状态能力。在插件页点『打开界面』体验。",
+  "enabled": true,
+  "permissions": [],
+  "ui": {
+    "entry": "com.renpy.mobile.sampledex.EnvDashboardPlugin",
+    "mounts": ["STANDALONE"],
+    "apiVersion": 3
+  }
+}

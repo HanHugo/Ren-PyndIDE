@@ -1,0 +1,10 @@
+{
+  "api_version": 2,
+  "id": "hello_prompt",
+  "name": "示例：角色设定提示词",
+  "type": "prompt",
+  "version": "1.0",
+  "author": "Ren'PyndIDE",
+  "description": "让 AI 按 Ren'Py 风格设计角色的提示词模板，可一键复制",
+  "enabled": true
+}

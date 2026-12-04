@@ -1,0 +1,15 @@
+{
+  "api_version": 2,
+  "id": "project_stats",
+  "name": "示例：项目统计工具",
+  "type": "ai_tool",
+  "version": "1.0",
+  "author": "Ren'PyndIDE",
+  "description": "统计当前项目 .rpy 文件数与总行数，启用后即可被 AI 助手调用",
+  "enabled": true,
+  "tool": {
+    "name": "plugin_project_stats",
+    "description": "统计当前项目脚本文件数和总行数",
+    "inputSchema": { "type": "object", "properties": {} }
+  }
+}

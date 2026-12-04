@@ -1,0 +1,11 @@
+{
+  "keyword": "#FF4FD8",
+  "string": "#5CFFB1",
+  "comment": "#7A8AA0",
+  "number": "#FFB347",
+  "function": "#4FC3FF",
+  "variable": "#FFE66D",
+  "plain": "#E8ECF5",
+  "gutter": "#6B7280",
+  "currentLine": "#232A3A"
+}

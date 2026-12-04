@@ -100,6 +100,7 @@ import com.renpy.mobile.ui.theme.expressiveSpatialSpec
 import com.renpy.mobile.ui.theme.reduceMotion
 import kotlinx.coroutines.launch
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * AI 服务商管理页（MD3 Expressive），两页式：
@@ -417,7 +418,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
                 val cfgPreview = currentConfig()
                 val preview = if (editBaseUrl.isNotBlank()) LlmClient.previewEndpoint(cfgPreview) else "—"
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = roundedShape(12.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -487,7 +488,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
 
                 // 分组 3：高级
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    modifier = Modifier.fillMaxWidth().clip(roundedShape(12.dp))
                         .clickable { showAdvanced = !showAdvanced }.padding(vertical = 8.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -507,7 +508,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
                     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = roundedShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                         ) {
                             Row(
@@ -564,7 +565,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
                 // 激活开关
                 val isActive = selectedId == activeId
                 Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                    modifier = Modifier.fillMaxWidth().clip(roundedShape(16.dp))
                         .background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -637,7 +638,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
                         val list = modelList
                         if (loadingModels) Text(t("正在获取模型…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else if (list == null) Text(t("尚未获取，点详情页「模型列表」按钮"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else Surface(shape = RoundedCornerShape(16.dp),
+                        else Surface(shape = roundedShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.heightIn(max = 340.dp)
@@ -656,7 +657,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
                         val text = balanceText
                         if (loadingBalance) Text(t("正在查询…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else if (text == null) Text(t("尚未查询，点详情页「查询余额」按钮"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else Surface(shape = RoundedCornerShape(16.dp),
+                        else Surface(shape = roundedShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier.fillMaxWidth()) {
                             Text(text, style = MaterialTheme.typography.bodySmall,
@@ -665,7 +666,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
                     }
                     else -> {
                         if (logs.isEmpty()) Text(t("暂无日志"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else Surface(shape = RoundedCornerShape(16.dp),
+                        else Surface(shape = roundedShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.heightIn(max = 340.dp)
@@ -732,9 +733,9 @@ private fun ProviderRow(
         label = "providerRowContainer",
     )
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = roundedShape(20.dp),
         color = container,
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth().clip(roundedShape(20.dp)).clickable(onClick = onClick),
         border = if (active) androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -767,7 +768,7 @@ private fun ProviderRow(
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = RoundedCornerShape(8.dp),
+                    Surface(shape = roundedShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHighest) {
                         Text(format, style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

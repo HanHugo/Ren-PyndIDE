@@ -10,7 +10,10 @@ android {
 
     defaultConfig {
         applicationId = "com.renpy.mobile"
-        minSdk = 24
+        // minSdk 24 → 26：内置 BeanShell 3.0 的 Invocable 使用 MethodHandle.invoke
+        // （运行时需 API 26+，与 QFun 同引擎一致）；且 Shizuku 本身要求 Android 8.0+，
+        // 实际可用下限已是 26。保持与插件生态一致，避免 Java 脚本在旧设备崩溃。
+        minSdk = 26
         // Termux 兼容性：Android 10 (API 29) 起禁止 exec 应用私有可写目录里的二进制
         // （W^X 策略，execve 返回 EACCES），而 bootstrap 的 bash/apt 都装在 files/usr 下。
         // 官方 Termux 至今把 targetSdk 钉在 28 以保留该能力，这里同样处理。
@@ -77,4 +80,14 @@ dependencies {
 
     // Termux 终端模拟器（Apache 2.0）：真 PTY + 完整终端能力
     implementation(project(":termux-libs:terminal-view"))
+
+    // Shizuku（Apache 2.0）：以 adb/root 授权身份执行 shell，
+    // 供插件读取其他 App 私有目录（如 WorkBuddy 的 MMKV）等需要更高权限的场景。
+    // 未安装/未授权时全部能力降级为不可用，不影响内置终端与编译链。
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+
+    // BeanShell 3.0（Apache 2.0）：源码内嵌于 bsh 包，提供"手机上直接写 Java 脚本"的解释执行引擎。
+    // dalvik-dx（Apache 2.0）：设备端把 jar 的 .class 转 dex，供 Java 插件动态加载外部类库。
+    implementation("com.jakewharton.android.repackaged:dalvik-dx:16.0.1")
 }

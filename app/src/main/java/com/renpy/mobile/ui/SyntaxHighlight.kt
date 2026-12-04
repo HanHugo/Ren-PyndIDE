@@ -8,6 +8,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import com.renpy.mobile.ui.theme.SyntaxDark
 import com.renpy.mobile.ui.theme.SyntaxLight
+import com.renpy.mobile.ui.theme.SyntaxPalette
 
 /**
  * Ren'Py 语法着色器（依据官方文档 Ren'Py 8：language_basics / text / statements）。
@@ -75,35 +76,52 @@ object SyntaxHighlight {
         val pythonStyle = SpanStyle(color = interpolation)
     }
 
-    private fun palette(dark: Boolean): Palette = if (dark) Palette(
-        keyword = SyntaxDark.keyword,
-        property = SyntaxDark.function,
-        literal = SyntaxDark.number,
-        string = SyntaxDark.string,
-        comment = SyntaxDark.comment,
-        number = SyntaxDark.number,
-        tag = SyntaxDark.function,
-        interpolation = SyntaxDark.variable,
-        name = SyntaxDark.variable,
-        builtin = SyntaxDark.function,
-        plain = SyntaxDark.plain,
-    ) else Palette(
-        keyword = SyntaxLight.keyword,
-        property = SyntaxLight.function,
-        literal = SyntaxLight.number,
-        string = SyntaxLight.string,
-        comment = SyntaxLight.comment,
-        number = SyntaxLight.number,
-        tag = SyntaxLight.function,
-        interpolation = SyntaxLight.variable,
-        name = SyntaxLight.variable,
-        builtin = SyntaxLight.function,
-        plain = SyntaxLight.plain,
-    )
+    private fun palette(dark: Boolean, override: SyntaxPalette?): Palette {
+        val base = if (dark) Palette(
+            keyword = SyntaxDark.keyword,
+            property = SyntaxDark.function,
+            literal = SyntaxDark.number,
+            string = SyntaxDark.string,
+            comment = SyntaxDark.comment,
+            number = SyntaxDark.number,
+            tag = SyntaxDark.function,
+            interpolation = SyntaxDark.variable,
+            name = SyntaxDark.variable,
+            builtin = SyntaxDark.function,
+            plain = SyntaxDark.plain,
+        ) else Palette(
+            keyword = SyntaxLight.keyword,
+            property = SyntaxLight.function,
+            literal = SyntaxLight.number,
+            string = SyntaxLight.string,
+            comment = SyntaxLight.comment,
+            number = SyntaxLight.number,
+            tag = SyntaxLight.function,
+            interpolation = SyntaxLight.variable,
+            name = SyntaxLight.variable,
+            builtin = SyntaxLight.function,
+            plain = SyntaxLight.plain,
+        )
+        if (override == null) return base
+        // theme 插件覆盖：keyword/string/comment/number/function/variable/plain 生效
+        return base.copy(
+            keyword = override.keyword,
+            property = override.function,
+            literal = override.number,
+            string = override.string,
+            comment = override.comment,
+            number = override.number,
+            tag = override.function,
+            interpolation = override.variable,
+            name = override.variable,
+            builtin = override.function,
+            plain = override.plain,
+        )
+    }
 
     /** currentLine 保留参数以兼容调用方；当前不做整行底色。 */
-    fun highlight(code: String, dark: Boolean, currentLine: Int = 0): AnnotatedString {
-        val p = palette(dark)
+    fun highlight(code: String, dark: Boolean, currentLine: Int = 0, override: SyntaxPalette? = null): AnnotatedString {
+        val p = palette(dark, override)
         return buildAnnotatedString {
             var i = 0
             val len = code.length

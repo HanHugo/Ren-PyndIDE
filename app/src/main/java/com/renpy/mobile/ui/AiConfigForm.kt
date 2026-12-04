@@ -57,6 +57,7 @@ import com.renpy.mobile.ai.LlmClient
 import com.renpy.mobile.project.ProjectManager
 import kotlinx.coroutines.launch
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * AI 配置表单：协议格式 / Base URL / 模型 / Key / User-Agent / 启用开关，
@@ -271,7 +272,7 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(roundedShape(12.dp))
                 .clickable { showAdvanced = !showAdvanced }
                 .padding(vertical = 8.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -309,7 +310,7 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(roundedShape(16.dp))
                 .clickable { enabled = !enabled; save(quiet = true) }
                 .padding(vertical = 8.dp, horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -365,7 +366,7 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = roundedShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
             ) {
                 LazyColumn(modifier = Modifier.heightIn(max = 160.dp).padding(10.dp)) {
@@ -393,7 +394,7 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = roundedShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
             ) {
                 Text(text, style = MaterialTheme.typography.bodySmall,
@@ -409,7 +410,7 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
             Spacer(Modifier.height(6.dp))
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
+                shape = roundedShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
             ) {
                 LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)) {

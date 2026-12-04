@@ -82,6 +82,7 @@ fun EditorScreen(
     project: ProjectInfo,
     darkTheme: Boolean,
     editorLayout: EditorLayout = EditorLayout.AUTO,
+    defaultFontSizeSp: Float = EDITOR_DEFAULT_FONT_SP,
     onBack: () -> Unit = {},
     onOpenManual: () -> Unit = {},
     onNavigateToBuild: () -> Unit = {},
@@ -91,6 +92,9 @@ fun EditorScreen(
     // EditorScreen 会被 AnimatedContent 销毁重建，若状态存在这里会退回文件树。
     sidePane: Int = 0,
     onSidePaneChange: (Int) -> Unit = {},
+    /** 插件片段插入请求；非空时插入到当前光标，随后回调 onInsertConsumed。 */
+    pendingInsert: String? = null,
+    onInsertConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val messenger = LocalMessenger.current
@@ -107,8 +111,8 @@ fun EditorScreen(
     var compileTotal by remember { mutableIntStateOf(0) }
     var compileFile by remember { mutableStateOf("") }
     var compilePhase by remember { mutableStateOf("") }
-    // 字号由编辑器层持有，工具栏菜单与捏合手势共享
-    var editorFontSize by remember { mutableFloatStateOf(EDITOR_DEFAULT_FONT_SP) }
+    // 字号由编辑器层持有，工具栏菜单与捏合手势共享；初始值来自外观页设置，重置回到该值
+    var editorFontSize by remember(defaultFontSizeSp) { mutableFloatStateOf(defaultFontSizeSp) }
 
     // ── 真实文件系统状态 ──
     var treeVersion by remember { mutableIntStateOf(0) }
@@ -282,9 +286,12 @@ fun EditorScreen(
             // 关键：绝不能用 Crossfade/Events 销毁重建 AiAssistantPanel——那会让它所有
             // remember 状态丢失，每次切换都重新从磁盘加载历史 + 重新解析上千个 Markdown span，
             // 这正是「反复切 AI 助手卡顿」的根因。常驻后切换零重建、零重解析。
+            // 面板切换进度：用的是 effects spring（damping 1.0，平滑无回弹），
+            // 依据 m3-expressive 技能 motion.md——面板/导航切换属功能性动效，
+            // 不应像 hero 交互那样 overshoot 分散注意力。
             val aiProgress by animateFloatAsState(
                 targetValue = if (sidePane == 1) 1f else 0f,
-                animationSpec = androidx.compose.animation.core.tween(durationMillis = 180),
+                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
                 label = "aiPaneProgress",
             )
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -371,7 +378,7 @@ fun EditorScreen(
                     onOpenManual = onOpenManual,
                     onZoomIn = { editorFontSize = (editorFontSize + 1f).coerceAtMost(EDITOR_MAX_FONT_SP) },
                     onZoomOut = { editorFontSize = (editorFontSize - 1f).coerceAtLeast(EDITOR_MIN_FONT_SP) },
-                    onResetFont = { editorFontSize = EDITOR_DEFAULT_FONT_SP },
+                    onResetFont = { editorFontSize = defaultFontSizeSp },
                     onSave = {
                         val tab = currentTab
                         when {
@@ -495,6 +502,8 @@ fun EditorScreen(
                                     loadedLines = currentTab.loadedLines,
                                     loadingMore = currentTab.path in loadingChunks,
                                     onLoadMore = { loadMore(currentTab) },
+                                    pendingInsert = pendingInsert,
+                                    onInsertConsumed = onInsertConsumed,
                                 )
                             }
                         } else {

@@ -63,6 +63,7 @@ import com.renpy.mobile.model.ManualData
 import com.renpy.mobile.model.DevDocData
 import com.renpy.mobile.model.ManualEntry
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 离线语法手册（MD3 Expressive）：
@@ -91,7 +92,7 @@ fun ManualScreen(
             LargeTopAppBar(
                 title = {
                     Text(
-                        if (devDocs) t("开发者文档") else t("Ren'Py 语法手册"),
+                        if (devDocs) t("插件开发手册") else t("Ren'Py 语法手册"),
                         style = MaterialTheme.typography.headlineMediumEmphasized,
                     )
                 },
@@ -117,14 +118,14 @@ fun ManualScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 placeholder = {
-                    Text(if (devDocs) t("搜索主题、关键字…") else t("搜索关键字、标签、语法…"))
+                    Text(if (devDocs) t("搜索插件开发主题、关键字…") else t("搜索关键字、标签、语法…"))
                 },
                 leadingIcon = {
                     Icon(Icons.Filled.Search, contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(20.dp),
+                shape = roundedShape(20.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -135,7 +136,7 @@ fun ManualScreen(
             if (results.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        if (devDocs) t("没有匹配的文档条目") else t("没有匹配的手册条目"),
+                        if (devDocs) t("没有匹配的插件文档条目") else t("没有匹配的手册条目"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -218,7 +219,7 @@ private fun EntryCard(entry: ManualEntry, darkTheme: Boolean) {
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = roundedShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         shadowElevation = 2.dp,
         tonalElevation = 1.dp,
@@ -282,7 +283,7 @@ private fun EntryCard(entry: ManualEntry, darkTheme: Boolean) {
                         Spacer(Modifier.height(12.dp))
                         LabeledBlock(t("示例")) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = roundedShape(14.dp),
                                 color = if (darkTheme)
                                     com.renpy.mobile.ui.theme.SyntaxDark.currentLine
                                 else com.renpy.mobile.ui.theme.SyntaxLight.currentLine,
@@ -321,7 +322,7 @@ private fun LabeledBlock(label: String, content: @Composable () -> Unit) {
 @Composable
 private fun CodeLine(text: String, darkTheme: Boolean, mono: Boolean = false) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = roundedShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Text(

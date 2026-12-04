@@ -53,6 +53,8 @@ import androidx.compose.ui.window.DialogProperties
 import java.io.File
 import kotlin.math.roundToInt
 import com.renpy.mobile.i18n.t
+import kotlinx.coroutines.launch
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 打包完成庆祝卡（Material 3 Expressive）。
@@ -77,10 +79,17 @@ fun BuildCompleteDialog(
     onShare: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // 几何（卡片缩放、徽章缩放）走 spatial；透明度走 effects（damping 1.0，不回弹）。
+    // 依据 m3-expressive 技能 motion.md 的 spatial/effects 分离原则。
     val spatial: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultSpatialSpec()
+    val effects: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultEffectsSpec()
     val enter = remember { Animatable(0f) }
     val badge = remember { Animatable(0f) }
+    val fade = remember { Animatable(0f) }
+    val badgeFade = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
+        launch { fade.animateTo(1f, animationSpec = effects) }
+        launch { badgeFade.animateTo(1f, animationSpec = effects) }
         enter.animateTo(1f, animationSpec = spatial)
         badge.animateTo(1f, animationSpec = spatial)
     }
@@ -106,9 +115,9 @@ fun BuildCompleteDialog(
                     val p = enter.value
                     scaleX = 0.9f + 0.1f * p
                     scaleY = 0.9f + 0.1f * p
-                    alpha = p
+                    alpha = fade.value
                 },
-            shape = RoundedCornerShape(28.dp),
+            shape = roundedShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 3.dp,
             shadowElevation = 8.dp,
@@ -125,7 +134,7 @@ fun BuildCompleteDialog(
                     Box(
                         modifier = Modifier
                             .size(96.dp)
-                            .clip(RoundedCornerShape(28.dp))
+                            .clip(roundedShape(28.dp))
                             .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -154,7 +163,7 @@ fun BuildCompleteDialog(
                             .align(Alignment.BottomEnd)
                             .graphicsLayer {
                                 val b = badge.value
-                                scaleX = b; scaleY = b; alpha = b
+                                scaleX = b; scaleY = b; alpha = badgeFade.value
                             }
                             .size(34.dp)
                             .clip(CircleShape)
@@ -191,7 +200,7 @@ fun BuildCompleteDialog(
                 // ── 信息卡：文件名 + 体积 ──
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = roundedShape(18.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) {
                     Row(
@@ -201,7 +210,7 @@ fun BuildCompleteDialog(
                         Box(
                             modifier = Modifier
                                 .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(roundedShape(12.dp))
                                 .background(MaterialTheme.colorScheme.tertiaryContainer),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -330,7 +339,7 @@ private fun CompleteActionButton(
                     },
                 )
             },
-        shape = RoundedCornerShape(20.dp),
+        shape = roundedShape(20.dp),
         color = container,
         shadowElevation = if (filled) 3.dp else 0.dp,
     ) {

@@ -74,6 +74,7 @@ import java.io.File
 import java.util.Date
 import java.util.Locale
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 欢迎 / 项目主页 —— Material 3 Expressive 视觉改造。
@@ -107,8 +108,9 @@ fun WelcomeScreen(
     // 待删除项目（防误触：点删除先弹确认框，只有明确确认才真正删除）
     var pendingDelete by remember { mutableStateOf<ProjectInfo?>(null) }
 
-    // 光晕 spring 入场
-    val glowSpec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.slowSpatialSpec()
+    // 光晕淡入：透明度是 effects 属性，用 effects spring（damping 1.0，不回弹）。
+    // 依据 m3-expressive 技能 motion.md：opacity/color 永不走 spatial，否则回弹像闪烁。
+    val glowSpec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultEffectsSpec()
     var glowStart by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { glowStart = true }
     val glow by animateFloatAsState(
@@ -243,7 +245,7 @@ fun WelcomeScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
+                            .clip(roundedShape(24.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerLow)
                             .padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -381,6 +383,8 @@ private fun QuickCard(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
+                // 统一四张快捷卡片的尺寸：固定高度 + 标题单行，避免标题长短导致卡片高低不一。
+                .height(92.dp)
                 .graphicsLayer { scaleX = scale; scaleY = scale }
                 .pointerInput(Unit) {
                     detectTapGestures(
@@ -392,29 +396,31 @@ private fun QuickCard(
                         },
                     )
                 },
-            shape = RoundedCornerShape(26.dp),
+            shape = roundedShape(26.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(roundedShape(14.dp))
                         .background(container),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(icon, contentDescription = null, tint = onContainer, modifier = Modifier.size(24.dp))
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMediumEmphasized,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -438,7 +444,7 @@ private fun RecentProjectCard(
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = roundedShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
@@ -451,7 +457,7 @@ private fun RecentProjectCard(
             Box(
                 modifier = Modifier
                     .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(roundedShape(14.dp))
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center,
             ) {

@@ -94,6 +94,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Ren'PyndIDE 首次启动向导 —— Material 3 Expressive
@@ -333,7 +334,7 @@ fun SetupWizard(onEnter: () -> Unit) {
                 if (step > 0) {
                     Button(
                         onClick = { step-- },
-                        shape = RoundedCornerShape(18.dp),
+                        shape = roundedShape(18.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(),
                         modifier = Modifier.height(54.dp),
                     ) {
@@ -351,7 +352,7 @@ fun SetupWizard(onEnter: () -> Unit) {
                         } else advance()
                     },
                     enabled = canAdvance,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = roundedShape(18.dp),
                     modifier = Modifier
                         .height(54.dp)
                         .defaultMinSize(minWidth = 130.dp),
@@ -496,7 +497,7 @@ private fun WelcomeStep(modifier: Modifier, reduced: Boolean) {
         EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 200) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = roundedShape(24.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
@@ -518,7 +519,7 @@ private fun WelcomeFeature(icon: androidx.compose.ui.graphics.vector.ImageVector
         Box(
             modifier = Modifier
                 .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(roundedShape(12.dp))
                 .background(MaterialTheme.colorScheme.secondaryContainer),
             contentAlignment = Alignment.Center,
         ) {
@@ -561,14 +562,14 @@ private fun PermissionStep(
         EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 80) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
+                shape = roundedShape(28.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Row(modifier = Modifier.padding(22.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
                             .size(56.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(roundedShape(18.dp))
                             .background(
                                 if (granted) MaterialTheme.colorScheme.primaryContainer
                                 else MaterialTheme.colorScheme.surfaceContainerHighest
@@ -623,7 +624,7 @@ private fun PermissionStep(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = roundedShape(18.dp),
                 ) {
                     Text(t("授予访问权限"), style = MaterialTheme.typography.titleMediumEmphasized)
                 }
@@ -668,7 +669,7 @@ private fun ToolchainStep(
         EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 60) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(28.dp),
+                shape = roundedShape(28.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 Column(Modifier.padding(22.dp)) {
@@ -736,7 +737,7 @@ private fun ToolchainStep(
                 allInstalled -> {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = roundedShape(18.dp),
                         color = MaterialTheme.colorScheme.primaryContainer,
                     ) {
                         Row(
@@ -762,7 +763,7 @@ private fun ToolchainStep(
                     Button(
                         onClick = { installer.cancelAll() },
                         modifier = Modifier.fillMaxWidth().height(56.dp),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = roundedShape(18.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(),
                     ) {
                         CircularProgressIndicator(
@@ -782,7 +783,7 @@ private fun ToolchainStep(
                             com.renpy.mobile.installer.SdkDownloadService.start(context)
                         },
                         modifier = Modifier.fillMaxWidth().height(56.dp),
-                        shape = RoundedCornerShape(18.dp),
+                        shape = roundedShape(18.dp),
                     ) {
                         Icon(
                             if (anyFailed) Icons.Filled.Refresh else Icons.Filled.Hardware,
@@ -866,7 +867,7 @@ private fun ToolRow(
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = roundedShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {

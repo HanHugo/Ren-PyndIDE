@@ -1,8 +1,44 @@
 package com.renpy.mobile.ui.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+
+/**
+ * 界面圆润度倍率：由外观页写入，STANDARD=1.0 保持原样。
+ * 用 adapt() 包裹的圆角会随该倍率缩放，实现一处开关全局生效。
+ */
+val LocalCornerScale = compositionLocalOf { 1.0f }
+
+/** 按当前圆润度倍率缩放一个圆角值。 */
+fun adaptCorner(value: Dp, scale: Float): Dp = value * scale
+
+/**
+ * 受圆润度控制的圆角：优先在各屏幕把 RoundedCornerShape(N.dp) 换成 roundedShape(N.dp)。
+ * 在 Composable 上下文读取 LocalCornerScale，实现外观页一处开关全局生效。
+ */
+@Composable
+fun roundedShape(value: Dp): Shape = RoundedCornerShape(value * LocalCornerScale.current)
+
+/** 带命名参数的圆角版本（topStart/topEnd 等只缩放给定值）。 */
+@Composable
+fun roundedShape(
+    topStart: Dp = 0.dp,
+    topEnd: Dp = 0.dp,
+    bottomStart: Dp = 0.dp,
+    bottomEnd: Dp = 0.dp,
+): Shape {
+    val s = LocalCornerScale.current
+    return RoundedCornerShape(
+        topStart = topStart * s,
+        topEnd = topEnd * s,
+        bottomStart = bottomStart * s,
+        bottomEnd = bottomEnd * s,
+    )
+}
 
 /**
  * IDE 圆角 token —— 对齐 M3 Expressive 的 10 级圆角 scale。

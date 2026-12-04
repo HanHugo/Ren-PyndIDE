@@ -20,6 +20,9 @@
         android:maxSdkVersion="29"
         tools:ignore="ScopedStorage" />
 
+    <!-- Shizuku 授权 binder：仅当设备装了 Shizuku 且用户授权时可用，用于读取其他 App 私有目录 -->
+    <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -66,6 +69,15 @@
             android:exported="false"
             android:process=":compiler" />
 
+        <!-- Shizuku Provider：与系统 Shizuku App 建立 binder 的桥，非导出给普通应用 -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:multiprocess="false"
+            android:enabled="true"
+            android:exported="true"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <!-- 分享/安装打包产出的 APK -->
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -75,6 +87,23 @@
             <meta-data
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
+        </provider>
+
+        <!--
+          把项目文件暴露给系统文件管理器（SAF）：在系统「文件」App 里会出现
+          「项目文件」和「RenPyndIDE 公共目录」两个位置，可直接浏览/编辑 .rpy 脚本、
+          备份签名密钥。grantUriPermissions 与 MANAGE_DOCUMENTS 权限是 DocumentsProvider
+          的强制要求，缺任一都会在 attachInfo 阶段抛 SecurityException 导致启动闪退。
+        -->
+        <provider
+            android:name=".provider.ProjectDocumentsProvider"
+            android:authorities="${applicationId}.documents"
+            android:exported="true"
+            android:grantUriPermissions="true"
+            android:permission="android.permission.MANAGE_DOCUMENTS">
+            <intent-filter>
+                <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
+            </intent-filter>
         </provider>
     </application>
 

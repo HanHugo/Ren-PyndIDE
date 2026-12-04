@@ -11,12 +11,16 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.renpy.mobile.ui.AppPalette
+import com.renpy.mobile.ui.CornerStyle
 import com.renpy.mobile.ui.FontSize
+import com.renpy.mobile.ui.MotionLevel
+import com.renpy.mobile.ui.MotionSpeed
 
 /**
  * 全局主题：Material 3 Expressive。
@@ -39,9 +43,18 @@ fun RenPyMobileTheme(
     dynamicColor: Boolean = true,
     fontSize: FontSize = FontSize.NORMAL,
     palette: AppPalette = AppPalette.INDIGO,
+    cornerStyle: CornerStyle = CornerStyle.STANDARD,
+    motionLevel: MotionLevel = MotionLevel.FOLLOW_SYSTEM,
+    motionSpeed: MotionSpeed = MotionSpeed.DEFAULT,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+
+    // 动效：App 覆盖 + 速度档，包住 M3 官方 expressive()；REDUCED 时全局 snap。
+    val reduced = shouldReduceMotion(motionLevel, context)
+    val appMotionScheme = remember(reduced, motionSpeed) {
+        ConfigurableMotionScheme(MotionScheme.expressive(), motionSpeed, reduced)
+    }
     val colorScheme = when {
         dynamicColor && palette == AppPalette.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -67,12 +80,17 @@ fun RenPyMobileTheme(
         }
     }
 
-    CompositionLocalProvider(LocalDensity provides scaledDensity) {
+    CompositionLocalProvider(
+        LocalDensity provides scaledDensity,
+        LocalCornerScale provides cornerStyle.scale,
+        LocalMotionLevel provides motionLevel,
+        LocalMotionSpeed provides motionSpeed,
+    ) {
         MaterialExpressiveTheme(
             // 显式传入自定义品牌色，避免回退到 expressiveLightColorScheme() 丢失品牌色
             colorScheme = colorScheme,
             typography = Typography,
-            motionScheme = MotionScheme.expressive(),
+            motionScheme = appMotionScheme,
             content = content,
         )
     }

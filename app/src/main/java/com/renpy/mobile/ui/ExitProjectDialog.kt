@@ -48,7 +48,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 退出项目确认卡（Material 3 Expressive）。
@@ -78,7 +80,11 @@ fun ExitProjectDialog(
     val spatial: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultSpatialSpec()
     val effects: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultEffectsSpec()
     val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, animationSpec = spatial) }
+    val fade = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        launch { fade.animateTo(1f, animationSpec = effects) }
+        enter.animateTo(1f, animationSpec = spatial)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -93,9 +99,9 @@ fun ExitProjectDialog(
                     val p = enter.value
                     scaleX = 0.9f + 0.1f * p
                     scaleY = 0.9f + 0.1f * p
-                    alpha = p
+                    alpha = fade.value
                 },
-            shape = RoundedCornerShape(28.dp),
+            shape = roundedShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 3.dp,
             shadowElevation = 8.dp,
@@ -108,7 +114,7 @@ fun ExitProjectDialog(
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(roundedShape(18.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -177,7 +183,7 @@ fun ExitProjectDialog(
 private fun ProjectInfoCard(projectName: String) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = roundedShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
@@ -187,7 +193,7 @@ private fun ProjectInfoCard(projectName: String) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(roundedShape(12.dp))
                     .background(MaterialTheme.colorScheme.secondaryContainer),
                 contentAlignment = Alignment.Center,
             ) {
@@ -231,7 +237,7 @@ private fun SaveNoteBar() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(roundedShape(14.dp))
             .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -288,7 +294,7 @@ private fun ExpressiveActionButton(
                     },
                 )
             },
-        shape = RoundedCornerShape(20.dp),
+        shape = roundedShape(20.dp),
         color = container,
         shadowElevation = if (filled) 3.dp else 0.dp,
     ) {

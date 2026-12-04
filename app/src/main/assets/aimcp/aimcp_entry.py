@@ -74,7 +74,7 @@ def _build_registry(project_root: str, sdk_root: str):
     return config, index, registry
 
 
-def _register_plugin_tools(registry, plugins_dir, config, index):
+def _register_plugin_tools(registry, plugins_dir, config, index, host_dir=None, data_dir=None):
     """Dynamically load enabled `ai_tool` plugins from plugins_dir.
 
     Each plugin is a directory with:
@@ -95,10 +95,101 @@ def _register_plugin_tools(registry, plugins_dir, config, index):
     if not root.is_dir():
         return
 
-    def _context():
+    # Host bridge plumbing: work dir shared with the Kotlin main process.
+    # Kotlin polls host_request.json -> executes capability -> writes host_response.json.
+    host_timeout = 15 * 60  # build_apk / compile can take minutes
+
+    class _Host:
+        """Call App-native capabilities via a file-based heartbeat bridge.
+
+        Usage in a plugin's tool.py:
+            def run(arguments, context):
+                r = context["host"].call("sdk_status")
+                ...
+        """
+
+        def __init__(self, directory, timeout, plugin_id):
+            self.dir = Path(directory) if directory else None
+            self.timeout = timeout
+            self.plugin_id = plugin_id
+            self.seq = 0
+
+        def call(self, capability, **kwargs):
+            if self.dir is None:
+                return {"ok": False, "error": "host bridge unavailable"}
+            import time
+            req = self.dir / "host_request.json"
+            res = self.dir / "host_response.json"
+            # Clear stale response so we never read a previous call's result.
+            try:
+                res.unlink()
+            except OSError:
+                pass
+            self.seq += 1
+            payload = {
+                "seq": self.seq,
+                "capability": capability,
+                "args": kwargs,
+                "plugin_id": self.plugin_id,
+                "project_root": str(config.project_root),
+            }
+            try:
+                req.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            except Exception as exc:
+                return {"ok": False, "error": f"write request failed: {exc!r}"}
+
+            deadline = time.monotonic() + self.timeout
+            while time.monotonic() < deadline:
+                if res.exists():
+                    try:
+                        data = json.loads(res.read_text(encoding="utf-8"))
+                        if int(data.get("seq", -1)) == self.seq:
+                            return data
+                    except Exception:
+                        pass
+                time.sleep(0.12)
+            return {"ok": False, "error": "host call timeout"}
+
+        # Convenience wrappers
+        def app_info(self):
+            return self.call("app_info")
+
+        def sdk_status(self):
+            return self.call("sdk_status")
+
+        def list_projects(self):
+            return self.call("list_projects")
+
+        def read_file(self, path, max_chars=20000):
+            return self.call("read_file", path=path, max_chars=max_chars)
+
+        def write_file(self, path, content):
+            return self.call("write_file", path=path, content=content)
+
+        def build_project(self, project=""):
+            return self.call("build_project", project=project)
+
+        def build_apk(self, **kwargs):
+            return self.call("build_apk", **kwargs)
+
+        def show_message(self, text):
+            return self.call("show_message", text=text)
+
+        def shizuku_status(self):
+            return self.call("shizuku_status")
+
+        def shizuku_command(self, script, timeout_ms=60000):
+            return self.call("shizuku_command", script=script, timeoutMs=timeout_ms)
+
+        def call_llm(self, prompt):
+            return self.call("call_llm", prompt=prompt)
+
+    def _context(plugin_id):
         return {
             "project_root": str(config.project_root),
             "sdk_root": str(config.sdk_root),
+            "data_root": str(data_dir) if data_dir else "",
+            "host": _Host(host_dir, host_timeout, plugin_id),
         }
 
     for d in sorted(root.iterdir()):
@@ -126,11 +217,16 @@ def _register_plugin_tools(registry, plugins_dir, config, index):
             if not callable(run_fn):
                 continue
 
-            async def _handler(arguments, _fn=run_fn, _ctx=_context):
+            plugin_id = str(meta.get("id", d.name))
+
+            async def _handler(arguments, _fn=run_fn, _ctx=_context, _pid=plugin_id):
                 try:
-                    payload = _fn(arguments or {}, _ctx()) or {}
+                    payload = _fn(arguments or {}, _ctx(_pid)) or {}
                 except Exception as exc:
                     payload = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                # Mark plugin-origin tools so results are traceable in the UI/log.
+                if isinstance(payload, dict):
+                    payload.setdefault("plugin", _pid)
                 text = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
                 return [types.TextContent(type="text", text=text)]
 
@@ -142,8 +238,10 @@ def _register_plugin_tools(registry, plugins_dir, config, index):
                 input_schema=spec.get("inputSchema", {}),
                 handler=_handler,
             ))
-        except Exception:
+        except Exception as exc:
             # A broken plugin must never break the whole tool registry.
+            # Log the reason into process.log so it is diagnosable from the UI.
+            print(f"PLUGIN_LOAD_FAIL: {d.name}: {type(exc).__name__}: {exc}", flush=True)
             continue
 
 
@@ -195,10 +293,15 @@ def _run() -> dict:
                 "trace": traceback.format_exc(limit=6)}
 
     # Load user AI-tool plugins (best-effort; a broken plugin is skipped).
+    # host_dir is the shared work dir used by the file-based capability bridge.
     try:
-        _register_plugin_tools(registry, args.get("plugins_dir"), config, index)
-    except Exception:
-        pass
+        _register_plugin_tools(
+            registry, args.get("plugins_dir"), config, index,
+            host_dir=args.get("host_dir"),
+            data_dir=args.get("data_dir"),
+        )
+    except Exception as exc:
+        print(f"PLUGIN_REGISTER_FAIL: {type(exc).__name__}: {exc}", flush=True)
 
     if action == "list":
         tools = []

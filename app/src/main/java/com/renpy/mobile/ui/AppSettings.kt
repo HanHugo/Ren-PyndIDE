@@ -63,3 +63,54 @@ enum class EditorLayout {
         DRAWER -> t("无论横竖屏，项目树都从侧边滑出")
     }
 }
+
+/** 动效开关：跟随系统 / 完整 Expressive / 减少动效。 */
+enum class MotionLevel {
+    FOLLOW_SYSTEM, FULL, REDUCED;
+
+    fun label(): String = when (this) {
+        FOLLOW_SYSTEM -> t("跟随系统")
+        FULL -> t("完整动效")
+        REDUCED -> t("减少动效")
+    }
+
+    fun desc(): String = when (this) {
+        FOLLOW_SYSTEM -> t("根据系统动画设置自动决定")
+        FULL -> t("始终使用完整的弹性动效")
+        REDUCED -> t("关闭弹性动画，仅保留即时切换")
+    }
+}
+
+/** 动效速度：快 / 标准 / 慢。 */
+enum class MotionSpeed {
+    FAST, DEFAULT, SLOW;
+
+    fun label(): String = when (this) {
+        FAST -> t("快")
+        DEFAULT -> t("标准")
+        SLOW -> t("慢")
+    }
+}
+
+/** 界面圆润度：偏方正 / 标准 / 更圆润。取值是圆角倍率。 */
+enum class CornerStyle(val scale: Float) {
+    SQUARE(0.55f), STANDARD(1.0f), ROUNDED(1.45f);
+
+    fun label(): String = when (this) {
+        SQUARE -> t("偏方正")
+        STANDARD -> t("标准")
+        ROUNDED -> t("更圆润")
+    }
+}
+
+/** 编辑器默认字号档位（sp）。捏合缩放可临时覆盖，重置回到这里。 */
+enum class EditorFontSize(val sp: Float) {
+    SMALL(11f), NORMAL(13f), LARGE(16f), XLARGE(20f);
+
+    fun label(): String = when (this) {
+        SMALL -> t("小")
+        NORMAL -> t("标准")
+        LARGE -> t("大")
+        XLARGE -> t("超大")
+    }
+}

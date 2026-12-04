@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 图片查看器：解码本地图片（大图自动采样防 OOM），支持双指缩放 / 拖动平移 / 双击复位。
@@ -140,7 +141,7 @@ fun ImageViewer(path: String, fileName: String, modifier: Modifier = Modifier) {
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 16.dp),
-            shape = RoundedCornerShape(20.dp),
+            shape = roundedShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
             shadowElevation = 4.dp,
         ) {
@@ -246,7 +247,7 @@ fun AudioViewer(path: String, fileName: String, modifier: Modifier = Modifier) {
             // 唱片封面：圆角方形容器（Expressive 不用圆形 FAB / 头像）
             Surface(
                 modifier = Modifier.size(160.dp),
-                shape = RoundedCornerShape(36.dp),
+                shape = roundedShape(36.dp),
                 color = MaterialTheme.colorScheme.tertiaryContainer,
                 tonalElevation = 3.dp,
             ) {
@@ -313,7 +314,7 @@ fun AudioViewer(path: String, fileName: String, modifier: Modifier = Modifier) {
             ) {
                 FilledIconButton(
                     onClick = { stop() },
-                    shape = RoundedCornerShape(16.dp),
+                    shape = roundedShape(16.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -325,7 +326,7 @@ fun AudioViewer(path: String, fileName: String, modifier: Modifier = Modifier) {
                 Spacer(Modifier.width(20.dp))
                 FilledIconButton(
                     onClick = { togglePlay() },
-                    shape = RoundedCornerShape(20.dp),
+                    shape = roundedShape(20.dp),
                     colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,

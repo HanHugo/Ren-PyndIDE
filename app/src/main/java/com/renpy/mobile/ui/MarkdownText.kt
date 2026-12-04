@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 轻量但完整的 Markdown 渲染器（零第三方依赖，离线可用）。
@@ -294,9 +295,9 @@ private fun MdCode(c: MdBlock.Code, base: TextUnit) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = base.value.dp * 0.3f)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(roundedShape(8.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(8.dp)),
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), roundedShape(8.dp)),
     ) {
         if (c.lang.isNotBlank()) {
             Box(
@@ -339,8 +340,8 @@ private fun MdTable(t: MdBlock.Table, base: TextUnit, color: Color, onLinkClick:
             .fillMaxWidth()
             .horizontalScroll(scroll)
             .padding(vertical = base.value.dp * 0.3f)
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, borderColor, RoundedCornerShape(8.dp)),
+            .clip(roundedShape(8.dp))
+            .border(1.dp, borderColor, roundedShape(8.dp)),
     ) {
         Row(modifier = Modifier.background(headerBg)) {
             t.headers.forEach { cell ->
@@ -394,7 +395,7 @@ private fun MdQuote(q: MdBlock.Quote, base: TextUnit, color: Color, onLinkClick:
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = base.value.dp * 0.25f)) {
         Box(
             modifier = Modifier.padding(end = 8.dp).width(3.dp)
-                .height(base.value.dp * 1.6f).clip(RoundedCornerShape(2.dp))
+                .height(base.value.dp * 1.6f).clip(roundedShape(2.dp))
                 .background(MaterialTheme.colorScheme.primary),
         )
         ClickableText(

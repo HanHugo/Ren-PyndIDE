@@ -16,11 +16,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
- * M3 Expressive 通用入场容器：内容先透明并下移，再用 spatial spring 弹性到位。
- * 使用 MaterialTheme.motionScheme 的 spatial spec（可中断、阻尼 ~0.6），
- * 而不是硬编码 tween。delayMs 用于列表错峰（stagger）。
+ * M3 Expressive 通用入场容器：内容先透明并下移，再弹性到位。
+ *
+ * 严格遵循 material-design-3-motion / m3-expressive 技能的
+ * **spatial vs effects 分离**原则（references/motion.md 明确点名的最常见动效错误）：
+ * - 位移（translationY）是几何属性 → spatial spring（default，damping 0.8，会轻微回弹）；
+ * - 透明度（alpha）是效果属性 → effects spring（damping 1.0，绝不回弹）。
+ * 若透明度也走 spatial，overshoot 会让 alpha > 1 被截断、视觉上像闪烁故障（glitch）。
+ *
+ * delayMs 用于列表错峰（stagger）——注意 M3 官方**没有**规定 stagger 数值，
+ * 这里的 delayMs 是本 App 的设计决定，不是 M3 规范值。
  */
 @Composable
 fun EnterBox(
@@ -29,16 +37,20 @@ fun EnterBox(
     distance: Float = 32f,
     content: @Composable () -> Unit,
 ) {
-    val spec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultSpatialSpec()
-    val progress = remember { Animatable(0f) }
+    val spatialSpec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultSpatialSpec()
+    val effectsSpec: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultEffectsSpec()
+    val position = remember { Animatable(0f) }
+    val fade = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         if (delayMs > 0) delay(delayMs.toLong())
-        progress.animateTo(1f, animationSpec = spec)
+        // effects 与 spatial 并行推进；两者 spec 不同但都在同一协程里 launch
+        launch { fade.animateTo(1f, animationSpec = effectsSpec) }
+        position.animateTo(1f, animationSpec = spatialSpec)
     }
     Box(
         modifier = modifier.graphicsLayer {
-            alpha = progress.value
-            translationY = (1f - progress.value) * distance
+            alpha = fade.value
+            translationY = (1f - position.value) * distance
         },
     ) {
         content()

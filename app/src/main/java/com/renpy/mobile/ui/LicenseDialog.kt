@@ -49,9 +49,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /** 一条开源组件许可信息。 */
-private data class LicenseItem(
+internal data class LicenseItem(
     val name: String,
     val license: String,
     val use: String,
@@ -60,7 +61,7 @@ private data class LicenseItem(
 )
 
 /** 清单：Ren'Py（用得最多、最核心）放第一位。 */
-private val LICENSES = listOf(
+internal val LICENSES = listOf(
     LicenseItem(
         t("Ren'Py 引擎 / SDK"),
         t("MIT + 部分 LGPL-2.1（模板 CC0）"),
@@ -130,7 +131,7 @@ fun LicenseDialog(onDismiss: () -> Unit) {
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 40.dp)
                 .heightIn(max = 720.dp),
-            shape = RoundedCornerShape(28.dp),
+            shape = roundedShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 3.dp,
         ) {
@@ -159,9 +160,9 @@ fun LicenseDialog(onDismiss: () -> Unit) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(vertical = 3.dp)
-                                .clip(RoundedCornerShape(18.dp))
+                                .clip(roundedShape(18.dp))
                                 .clickable { expanded = if (isOpen) null else item.name },
-                            shape = RoundedCornerShape(18.dp),
+                            shape = roundedShape(18.dp),
                             color = if (isOpen) MaterialTheme.colorScheme.secondaryContainer
                             else MaterialTheme.colorScheme.surfaceContainerHigh,
                         ) {

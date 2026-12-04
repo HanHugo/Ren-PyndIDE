@@ -49,6 +49,8 @@ class AgentLoop(
     )
     private val messages = mutableListOf<LlmClient.Message>()
     private val changedFiles = mutableSetOf<String>()
+    /** 工具四段流水线（pre→execute→post→result），将来审批/限流挂在 pre 段。 */
+    private val toolPipeline = ToolPipeline(context, projectPath)
     /** 全部工具的 name -> schema 映射（惰性加载一次）。 */
     private var allSchemasCache: Map<String, AiToolBridge.ToolSchema>? = null
     /** 本轮已激活的工具组。 */
@@ -83,13 +85,13 @@ class AgentLoop(
                 onEvent(AgentEvent.Error(t("请先在 AI 服务商页填写地址 / Key / 模型")))
                 return@withContext
             }
+            // 工具集可变：默认 core 组 + 元工具，AI 调用 load_tool_group 时按需追加。
+            val tools = ensureTools().toMutableList()
             if (messages.isEmpty()) {
                 messages += LlmClient.Message("system", SYSTEM_PROMPT)
             }
             messages += LlmClient.Message("user", userGoal)
 
-            // 工具集可变：默认 core 组 + 元工具，AI 调用 load_tool_group 时按需追加。
-            val tools = ensureTools().toMutableList()
             onEvent(AgentEvent.Status(t("AI 正在思考…")))
 
             var round = 0
@@ -148,6 +150,11 @@ class AgentLoop(
                         }
                         is LlmClient.StreamEvent.ToolCalls -> pendingToolCalls = ev.calls
                         is LlmClient.StreamEvent.Done -> finishReason = ev.finishReason
+                        is LlmClient.StreamEvent.Retry -> {
+                            // 可重试错误（限流/过载）的退避等待提示，不弹错误气泡。
+                            onEvent(AgentEvent.Status(t("服务繁忙，{0} 秒后重试（{1}/{2}）",
+                                (ev.backoffMs / 1000).toString(), ev.attempt.toString(), ev.maxAttempts.toString())))
+                        }
                         is LlmClient.StreamEvent.Error -> {
                             // 主动停止不算错误，交给 UI 复位即可，不弹错误气泡。
                             if (!cancelled) {
@@ -232,7 +239,7 @@ class AgentLoop(
                             onEvent(AgentEvent.ToolDone(ToolGroups.META_LOAD_GROUP, msg, null))
                         }
                     } else {
-                        val res = AiToolBridge.call(context, projectPath, tc.name, argsObj)
+                        val res = toolPipeline.run(tc.name, argsObj)
                         val summary = res.result?.optString("summary")
                             ?: res.rawResult?.take(200)
                             ?: res.error ?: t("完成")
@@ -355,4 +362,5 @@ class AgentLoop(
                 put("parameters", parameters)
             })
         }
+
 }

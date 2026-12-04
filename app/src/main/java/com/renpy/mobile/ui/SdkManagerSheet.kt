@@ -76,6 +76,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /** Live2D 官方 Cubism SDK 下载页（跳转用，应用不内置、不静默下载）。 */
 private const val LIVE2D_DOWNLOAD_URL = "https://www.live2d.com/zh-CHS/sdk/download/"
@@ -399,7 +400,7 @@ private fun SectionTitle(title: String, icon: ImageVector) {
         Box(
             modifier = Modifier
                 .size(26.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(roundedShape(8.dp))
                 .background(MaterialTheme.colorScheme.secondaryContainer),
             contentAlignment = Alignment.Center,
         ) {
@@ -424,7 +425,7 @@ private fun OverviewHero(ready: Int, total: Int, live2dReady: Boolean, modifier:
     else MaterialTheme.colorScheme.tertiaryContainer
     val content = if (allReady) MaterialTheme.colorScheme.onPrimaryContainer
     else MaterialTheme.colorScheme.onTertiaryContainer
-    Surface(shape = RoundedCornerShape(28.dp), color = container, modifier = modifier.fillMaxWidth()) {
+    Surface(shape = roundedShape(28.dp), color = container, modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // 环形进度
@@ -494,7 +495,7 @@ private fun EntryCard(e: Entry) {
         Accent.IDLE -> MaterialTheme.colorScheme.surfaceContainerHigh to MaterialTheme.colorScheme.onSurfaceVariant
     }
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = roundedShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
     ) {
@@ -513,7 +514,7 @@ private fun EntryCard(e: Entry) {
                     Box(
                         modifier = Modifier
                             .size(44.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(roundedShape(14.dp))
                             .background(container),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -629,7 +630,7 @@ private fun Live2dCard(
 ) {
     val accent = if (installed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = roundedShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -638,7 +639,7 @@ private fun Live2dCard(
                 Box(
                     modifier = Modifier
                         .size(48.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(roundedShape(16.dp))
                         .background(accent.copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -722,7 +723,7 @@ private fun Live2dCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(roundedShape(12.dp))
                     .background(MaterialTheme.colorScheme.secondaryContainer)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {

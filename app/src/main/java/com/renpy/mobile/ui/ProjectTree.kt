@@ -75,6 +75,7 @@ import com.renpy.mobile.ui.theme.MessageTone
 import com.renpy.mobile.ui.theme.reduceMotion
 import java.io.File
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.roundedShape
 
 /** 拍平后的可见节点：携带缩进层级。 */
 private data class VisibleNode(val node: FileNode, val depth: Int, val path: String)
@@ -313,7 +314,7 @@ private fun FileTreeActions(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(28.dp),
+        shape = roundedShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 1.dp,
     ) {
@@ -392,7 +393,7 @@ private fun FileTreeActions(
     // 当前目录 chip：pill 形 + 文件夹图标 + 强调标签
     Surface(
         modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = roundedShape(16.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
     ) {
         Row(
@@ -427,7 +428,7 @@ private fun ActionTile(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     Column(
         modifier = Modifier
             .width(72.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(roundedShape(18.dp))
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
             .graphicsLayer {
                 scaleX = tileScale
@@ -437,7 +438,7 @@ private fun ActionTile(icon: androidx.compose.ui.graphics.vector.ImageVector, la
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = roundedShape(16.dp),
             color = tint.copy(alpha = 0.14f),
         ) {
             Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
@@ -503,7 +504,7 @@ private fun TreeRow(
     )
 
     val selectedColor = MaterialTheme.colorScheme.secondaryContainer
-    val rowShape = RoundedCornerShape(16.dp)
+    val rowShape = roundedShape(16.dp)
     val rowScale = pressScale(pressed)
 
     Box(
@@ -539,7 +540,7 @@ private fun TreeRow(
             val iconTint = if (node.isDirectory) MaterialTheme.colorScheme.primary
             else fileIconTint(node.name)
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = roundedShape(10.dp),
                 color = iconTint.copy(alpha = 0.13f),
             ) {
                 Box(Modifier.size(30.dp), contentAlignment = Alignment.Center) {
@@ -573,7 +574,7 @@ private fun TreeRow(
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(roundedShape(12.dp))
                     .graphicsLayer { alpha = deleteAlpha }
                     .clickable(interactionSource = deleteInteraction,
                         indication = null, onClick = onDelete),
@@ -595,7 +596,7 @@ private fun TreeRow(
                     .align(Alignment.CenterStart)
                     .width(3.dp)
                     .height(24.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(roundedShape(2.dp))
                     .background(MaterialTheme.colorScheme.primary),
             )
         }

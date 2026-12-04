@@ -166,6 +166,10 @@ object AiToolBridge {
             put("arguments", arguments)
             // 插件根目录：Python 端据此动态加载 AI 工具插件的 tool.py
             put("plugins_dir", com.renpy.mobile.plugin.PluginManager.pluginsPath(context))
+            // host 能力桥的工作目录：插件写 host_request.json，主进程在此轮询执行
+            put("host_dir", workDir(context).absolutePath)
+            // App 私有数据目录：插件可在此存放凭据等敏感数据（不进项目目录）
+            put("data_dir", context.filesDir.absolutePath)
         }
         runTool(context, args).copy(tool = tool)
     }
@@ -176,8 +180,9 @@ object AiToolBridge {
      */
     private fun runTool(context: Context, args: JSONObject): ToolResult = synchronized(lock) {
         val d = workDir(context)
-        // 清理上一轮产物
-        listOf(F_REQUEST, F_RESULT, F_CRASH, F_STATUS, F_PROCLOG)
+        // 清理上一轮产物（含 host 桥文件，避免上一轮的残留请求被重复执行）
+        listOf(F_REQUEST, F_RESULT, F_CRASH, F_STATUS, F_PROCLOG,
+            "host_request.json", "host_response.json")
             .forEach { File(d, it).delete() }
 
         val soPath = EngineBridge.engineSoPath(context)
@@ -207,12 +212,45 @@ object AiToolBridge {
             return ToolResult(false, null, null, null, t("AI 工具进程启动失败"), null)
         }
 
-        // 轮询等待（工具通常秒级，给 60 秒上限）
-        val deadline = System.currentTimeMillis() + 60_000L
+        // 轮询等待（工具通常秒级，给 60 秒上限；host 长任务会按需顺延）
+        var deadline = System.currentTimeMillis() + 60_000L
         var status = STATUS_RUNNING
         var exitGrace = -1
+        val hostReq = File(d, "host_request.json")
+        val hostRes = File(d, "host_response.json")
         while (System.currentTimeMillis() < deadline) {
             Thread.sleep(120)
+
+            // ── host 能力桥：插件脚本通过文件请求 App 原生能力 ──
+            // 请求带 seq；结果写回后由 Python 端按 seq 比对消费。执行分钟级能力
+            // （编译/打包）时把 deadline 顺延，避免被当成工具超时误杀。
+            if (hostReq.exists()) {
+                val handled = runCatching {
+                    val req = JSONObject(hostReq.readText(Charsets.UTF_8))
+                    hostReq.delete() // 先删除，避免重复执行
+                    val result = com.renpy.mobile.plugin.HostBridge.dispatch(context, req)
+                    // dispatch 返回 {ok, result/error}；把 seq 合并进同一对象供 Python 比对
+                    result.put("seq", req.optInt("seq"))
+                    hostRes.writeText(result.toString(), Charsets.UTF_8)
+                    // 长任务顺延超时窗口
+                    deadline = System.currentTimeMillis() + 60_000L
+                    true
+                }.getOrElse {
+                    runCatching {
+                        val seq = runCatching {
+                            JSONObject(hostReq.readText(Charsets.UTF_8)).optInt("seq")
+                        }.getOrDefault(-1)
+                        hostRes.writeText(
+                            JSONObject().put("seq", seq).put("ok", false)
+                                .put("error", "host 执行异常：${it.message}").toString(),
+                            Charsets.UTF_8,
+                        )
+                    }
+                    true
+                }
+                if (handled) Thread.sleep(60) // 给 Python 端轮询到结果的时间
+            }
+
             status = runCatching {
                 if (File(d, F_STATUS).exists()) File(d, F_STATUS).readText().trim() else ""
             }.getOrDefault("")

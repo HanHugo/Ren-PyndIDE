@@ -1,0 +1,10 @@
+{
+  "api_version": 2,
+  "id": "theme_neon",
+  "name": "示例：霓虹配色",
+  "type": "theme",
+  "version": "1.0",
+  "author": "Ren'PyndIDE",
+  "description": "高对比霓虹语法配色，启用后编辑器高亮即时变化",
+  "enabled": false
+}

@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.renpy.mobile.i18n.t
+import kotlinx.coroutines.launch
+import com.renpy.mobile.ui.theme.roundedShape
 
 /**
  * 破坏性操作的统一确认卡（Material 3 Expressive）。
@@ -56,9 +58,16 @@ fun DestructiveConfirmDialog(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
+    // 几何（scale）走 spatial spring；透明度走 effects spring（damping 1.0，不回弹）。
+    // 依据 m3-expressive 技能 motion.md：opacity 用 spatial 的 overshoot 会像闪烁故障。
     val spatial: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultSpatialSpec()
+    val effects: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultEffectsSpec()
     val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, animationSpec = spatial) }
+    val fade = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        launch { fade.animateTo(1f, animationSpec = effects) }
+        enter.animateTo(1f, animationSpec = spatial)
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -73,9 +82,9 @@ fun DestructiveConfirmDialog(
                     val p = enter.value
                     scaleX = 0.9f + 0.1f * p
                     scaleY = 0.9f + 0.1f * p
-                    alpha = p
+                    alpha = fade.value
                 },
-            shape = RoundedCornerShape(28.dp),
+            shape = roundedShape(28.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             tonalElevation = 3.dp,
             shadowElevation = 8.dp,
@@ -87,7 +96,7 @@ fun DestructiveConfirmDialog(
                 Box(
                     modifier = Modifier
                         .size(56.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(roundedShape(18.dp))
                         .background(MaterialTheme.colorScheme.errorContainer),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -167,7 +176,7 @@ private fun DestructiveDialogButton(
                     },
                 )
             },
-        shape = RoundedCornerShape(20.dp),
+        shape = roundedShape(20.dp),
         color = container,
     ) {
         Box(

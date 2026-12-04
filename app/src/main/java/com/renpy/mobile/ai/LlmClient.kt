@@ -2,7 +2,9 @@ package com.renpy.mobile.ai
 
 import com.renpy.mobile.ai.AiConfig.ApiFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -56,7 +58,67 @@ object LlmClient {
         data class ReasoningDelta(val text: String) : StreamEvent
         data class ToolCalls(val calls: List<ToolCall>) : StreamEvent
         data class Done(val finishReason: String) : StreamEvent
-        data class Error(val message: String) : StreamEvent
+        data class Error(val message: String, val kind: LlmFailureKind = LlmFailureKind.UNKNOWN) : StreamEvent
+        /** 一次重试即将发生（供 UI 展示状态），attempt 从 1 开始。 */
+        data class Retry(val attempt: Int, val maxAttempts: Int, val kind: LlmFailureKind, val backoffMs: Long) : StreamEvent
+    }
+
+    /**
+     * 稳定失败分类（对齐 dsh-go pkg/llm 的 LlmFailureKind）。
+     * 按状态码 + 文本特征分类，路由决策依据 Kind 而非散落的字符串匹配；
+     * 只有 [retryable] 为 true 的类别才会进入重试中间件。
+     */
+    enum class LlmFailureKind(val retryable: Boolean) {
+        OVERLOAD(true),          // 服务端过载 / 5xx / 超时
+        RATE_LIMIT(true),        // 429 限流
+        RESPONSE_REFUSAL(false), // 403 拒绝 / UA 白名单
+        CONTEXT_OVERFLOW(false), // 上下文超长
+        QUOTA(false),            // 余额 / 额度不足
+        EMPTY_RESPONSE(false),   // 空响应
+        INVALID_CREDENTIAL(false), // 401 / 无效 Key
+        NETWORK(true),           // 网络抖动 / 连接中断（可重试）
+        UNKNOWN(false),          // 未知，保守不重试
+    }
+
+    /** 重试策略：仅 overload / rate-limit 重试，指数退避 + 抖动（对齐 dsh-go RetryConfig）。 */
+    data class RetryConfig(
+        val maxAttempts: Int = 3,
+        val baseBackoffMs: Long = 500L,
+        val maxBackoffMs: Long = 8_000L,
+        val jitter: Double = 0.2,
+    )
+
+    /**
+     * 把 HTTP 状态码 + 错误正文映射为稳定失败类别。
+     * 判断顺序：先额度/凭证文案（避免被 403 误吞），再按状态码。
+     */
+    fun classifyFailure(code: Int, body: String): LlmFailureKind {
+        val lower = body.lowercase()
+        val isQuota = lower.contains("insufficient") || lower.contains("balance") ||
+            lower.contains("quota") || lower.contains("credit") || lower.contains("余额") ||
+            lower.contains("额度") || lower.contains("欠费")
+        val isContext = lower.contains("context") || lower.contains("maximum") ||
+            lower.contains("token") || lower.contains("too long") || lower.contains("超长") ||
+            lower.contains("超出")
+        return when {
+            isQuota -> LlmFailureKind.QUOTA
+            code == 401 -> LlmFailureKind.INVALID_CREDENTIAL
+            code == 429 -> LlmFailureKind.RATE_LIMIT
+            code in 500..599 -> LlmFailureKind.OVERLOAD
+            code == 408 -> LlmFailureKind.OVERLOAD
+            code == 400 || code == 422 ->
+                if (isContext) LlmFailureKind.CONTEXT_OVERFLOW else LlmFailureKind.RESPONSE_REFUSAL
+            code == 403 -> LlmFailureKind.RESPONSE_REFUSAL
+            else -> LlmFailureKind.UNKNOWN
+        }
+    }
+
+    /** 指数退避 + 抖动：base * 2^(attempt-1)，封顶 max，再乘 (1 ± jitter)。 */
+    private fun backoffMs(attempt: Int, cfg: RetryConfig): Long {
+        val exponential = cfg.baseBackoffMs * (1L shl (attempt - 1))
+        val capped = minOf(exponential, cfg.maxBackoffMs)
+        val factor = 1.0 + (Random.nextDouble() * 2 - 1) * cfg.jitter
+        return (capped * factor).toLong().coerceAtLeast(0L)
     }
 
     // ------------------------------------------------------------------
@@ -80,18 +142,60 @@ object LlmClient {
                 ApiFormat.GOOGLE -> googleBody(config, messages, tools)
             }
 
-            conn = openConnection(endpoint, config)
-            activeConn = conn
-            if (shouldStop()) { onEvent(StreamEvent.Error(t("已停止生成"))); return@withContext }
-            applyHeaders(conn, config)
-            conn.outputStream.use {
-                it.write(body.toString().toByteArray(StandardCharsets.UTF_8))
+            // —— 连接建立阶段：带稳定分类的指数退避重试（对齐 dsh-go RetryMiddleware）——
+            // 只在「尚未流出任何文本」时重试，避免流式输出中途重试导致正文重复。
+            val retryCfg = RetryConfig()
+            var attempt = 0
+            var code = -1
+            var lastErrBody = ""
+            var lastKind = LlmFailureKind.UNKNOWN
+            var established = false
+            while (!established && attempt < retryCfg.maxAttempts && !shouldStop()) {
+                attempt++
+                conn?.disconnect()
+                conn = null
+                activeConn = null
+                try {
+                    conn = openConnection(endpoint, config)
+                    activeConn = conn
+                    applyHeaders(conn, config)
+                    conn.outputStream.use {
+                        it.write(body.toString().toByteArray(StandardCharsets.UTF_8))
+                    }
+                    code = conn.responseCode
+                    if (code in 200..299) {
+                        established = true
+                        break
+                    }
+                    lastErrBody = readError(conn)
+                    lastKind = classifyFailure(code, lastErrBody)
+                } catch (e: Exception) {
+                    if (shouldStop()) break
+                    lastKind = LlmFailureKind.NETWORK
+                    lastErrBody = e.message ?: ""
+                    code = -1
+                }
+                // 可重试类别且还有次数 → 退避后重连；退避等待可被 shouldStop 分段打断。
+                if (!established && lastKind.retryable && attempt < retryCfg.maxAttempts && !shouldStop()) {
+                    val backoff = backoffMs(attempt, retryCfg)
+                    onEvent(StreamEvent.Retry(attempt, retryCfg.maxAttempts, lastKind, backoff))
+                    var waited = 0L
+                    while (waited < backoff && !shouldStop()) {
+                        val step = minOf(100L, backoff - waited)
+                        delay(step)
+                        waited += step
+                    }
+                }
             }
-
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                val err = readError(conn)
-                onEvent(StreamEvent.Error(describeHttpError(code, err)))
+            if (shouldStop()) { onEvent(StreamEvent.Error(t("已停止生成"))); return@withContext }
+            if (!established) {
+                val msg = if (code in 100..599) describeHttpError(code, lastErrBody)
+                          else lastErrBody.take(300).ifBlank { t("网络请求失败") }
+                onEvent(StreamEvent.Error(msg, lastKind))
+                return@withContext
+            }
+            val readyConn: HttpURLConnection = conn ?: run {
+                onEvent(StreamEvent.Error(t("网络请求失败")))
                 return@withContext
             }
 
@@ -100,7 +204,7 @@ object LlmClient {
             var sawDataLine = false
             val rawBuffer = StringBuilder()
             BufferedReader(
-                InputStreamReader(conn.inputStream, StandardCharsets.UTF_8)
+                InputStreamReader(readyConn.inputStream, StandardCharsets.UTF_8)
             ).use { reader ->
                 var line: String? = null
                 while (!shouldStop() && reader.readLine().also { line = it } != null) {
