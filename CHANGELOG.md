@@ -3,6 +3,14 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（调试器增强构建，版本号不变）
+
+- **修复预览进程闪退**：定位到内置 `librenpython.so`（Ren'Py 官方 SDL 3.2.x）与 Java 层模板（SDL 3.4.23）的版本硬校验误判，导致游戏窗口一闪而过；改为信任 native 自报版本，不再因版本字符串不同拒绝启动
+- **预览进程异常捕捉 + 日志系统**：新增 logcat 实时抓取（按 PID 过滤，记录 native abort / Python traceback）、Java 全局崩溃钩子、日志落盘到 `Android/data/<包名>/files/preview-logs/`，native 层闪退不再无迹可寻
+- **全功能调试器面板**（预览窗口右下角「调试」按钮，可开关）：实时日志（分色/复制/清空）、环境诊断（ABI/so/SDL 版本/路径/环境变量）、截图、`FPS/内存/CPU` 监控、清档重启、Ren'Py 控制台（读 `game/debug_cmd.txt` 执行表达式）
+- **预览并入编译流程**：打包页点「编译并预览 / 打包」，编译完成后弹窗二选一——预览走真实引擎独立进程 + 调试器，打包走现有 APK 构建；新增「预览调试器」开关控制是否挂载调试面板
+- AI 工具 `ide_preview_game` 增加 `debug` 参数（1=带调试器，默认；0=纯净预览）
+
 ## v0.15.0
 
 - **移除 App 内全部 WorkBuddy 相关功能**——删除 WorkBuddy 额度模式、文本指令桥、AI 助手界面替换及设置入口，AI 助手恢复为标准服务商模式（OpenAI / Claude / Gemini），插件系统的 Host 能力桥不再暴露 workbuddy.* 能力

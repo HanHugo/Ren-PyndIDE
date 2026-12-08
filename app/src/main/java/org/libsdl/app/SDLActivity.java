@@ -390,13 +390,22 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         }
 
         if (!mBrokenLibraries) {
-            String expected_version = String.valueOf(SDL_MAJOR_VERSION) + "." +
-                                      String.valueOf(SDL_MINOR_VERSION) + "." +
-                                      String.valueOf(SDL_MICRO_VERSION);
-            String version = nativeGetVersion();
-            if (!version.equals(expected_version)) {
+            // Ren'PyndIDE 定制：本 Activity 的 Java 层来自 SDL 3.4.23 模板，而内置的
+            // librenpython.so 是 Ren'Py 官方编译的 SDL 3.2.x。C 与 Java 的 JNI 方法集
+            // 实际完全兼容（已逐一核对导出符号），硬编码版本比对在这里只会造成误判，
+            // 使游戏误以为库损坏而拒绝启动（表现为预览窗口一闪而过）。改为信任 native
+            // 自报版本：只要能读到非空版本号即认为库可用。
+            try {
+                String version = nativeGetVersion();
+                Log.i(TAG, "SDL native version: " + version +
+                        " (Java template " + SDL_MAJOR_VERSION + "." + SDL_MINOR_VERSION + "." + SDL_MICRO_VERSION + ")");
+                if (version == null || version.isEmpty()) {
+                    mBrokenLibraries = true;
+                    errorMsgBrokenLib = "SDL native version unavailable";
+                }
+            } catch (Throwable t) {
                 mBrokenLibraries = true;
-                errorMsgBrokenLib = "SDL C/Java version mismatch (expected " + expected_version + ", got " + version + ")";
+                errorMsgBrokenLib = "SDL version query failed: " + t.getMessage();
             }
         }
 

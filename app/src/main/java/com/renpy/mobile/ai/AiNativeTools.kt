@@ -174,9 +174,10 @@ object AiNativeTools {
                 "path" to str(t("项目内 .rpy 相对路径，如 game/script.rpy")),
                 "text" to str(t("或直接传脚本文本（与 path 二选一）")),
             ), emptyList()),
-        fn(PREVIEW_GAME, t("【真实游戏画面预览】用真正的 Ren'Py 引擎在独立进程里跑起当前项目，把游戏画面显示在一个可交互窗口里（能点击、选择、看动画转场，是 100% 真实游戏画面，不是示意图）。写完/改完脚本想「预览游戏效果/跑起来看看/给我看画面」时用。会先自动编译项目（确保脚本生效），然后启动游戏窗口。用户可直接在窗口里操作游戏，关闭窗口即结束预览。注意：仅 arm64 设备且已安装 Ren'Py SDK 时可用；首次启动稍慢。"),
+        fn(PREVIEW_GAME, t("【真实游戏画面预览】用真正的 Ren'Py 引擎在独立进程里跑起当前项目，把游戏画面显示在一个可交互窗口里（能点击、选择、看动画转场，是 100% 真实游戏画面，不是示意图）。写完/改完脚本想「预览游戏效果/跑起来看看/给我看画面」时用。会先自动编译项目（确保脚本生效），然后启动游戏窗口。用户可直接在窗口里操作游戏，关闭窗口即结束预览。窗口右下角有调试器面板（日志/诊断/截图/性能/控制台），出现黑屏或闪退时可展开查看。注意：仅 arm64 设备且已安装 Ren'Py SDK 时可用；首次启动稍慢。"),
             obj(
                 "skip_compile" to num(t("可选：1=跳过编译直接用上次编译结果（改了资源或想快速重开时用），默认 0=先编译")),
+                "debug" to num(t("可选：1=启用调试器面板（默认 1，含日志/诊断/控制台）；0=关闭调试器纯净预览")),
             ), emptyList()),
     )
 
@@ -775,22 +776,17 @@ object AiNativeTools {
      * 先在 :compiler 进程编译脚本（保证改动生效），再启动 :game 进程的 SDLActivity。
      */
     private suspend fun previewGame(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
-        // 引擎 so 只有 arm64
+        // 引擎 so 只有 arm64（快速失败，避免无谓编译）
         val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull() ?: ""
         if (!abi.contains("arm64"))
             return ToolOutcome(false, "预览不可用：仅支持 arm64 设备",
                 "librenpython.so 只有 arm64-v8a，当前设备主 ABI=$abi。")
-        val sdkBase = EngineBridge.sdkBase(context)
-            ?: return ToolOutcome(false, "预览失败：SDK 未安装",
-                "请先在设置里安装 Ren'Py SDK 核心（含 renpy.py / renpy/ / lib/）。")
-        if (!File(sdkBase, "renpy.py").isFile)
-            return ToolOutcome(false, "预览失败：SDK 结构不完整",
-                "SDK 目录缺少 renpy.py：${sdkBase.absolutePath}")
-        if (!File(projectRoot, "game").isDirectory)
-            return ToolOutcome(false, "预览失败：项目无 game 目录", "项目根目录不含 game/：$projectRoot")
 
-        // 按需先编译
+        // 按需先编译（注入调试钩子需在编译前完成，故先由 PreviewLauncher 注入）
         val skip = args.optInt("skip_compile", 0) == 1
+        val debug = args.optInt("debug", 1) == 1
+        if (debug) com.renpy.mobile.engine.PreviewLauncher.injectDebugHook(projectRoot)
+
         if (!skip) {
             val compileResult = compile(context, projectRoot)
             if (!compileResult.ok)
@@ -798,24 +794,10 @@ object AiNativeTools {
                     "${compileResult.detail}\n请先修复脚本错误再预览。")
         }
 
-        return try {
-            val intent = android.content.Intent(context, Class.forName("org.renpy.android.PythonSDLActivity"))
-            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            intent.putExtra("project_path", projectRoot)
-            intent.putExtra("sdk_path", sdkBase.absolutePath)
-            context.startActivity(intent)
-            ToolOutcome(true, "游戏预览已启动",
-                buildString {
-                    appendLine("已在新窗口启动真实 Ren'Py 游戏（独立进程 :game）。")
-                    appendLine("项目：$projectRoot")
-                    appendLine("SDK：$sdkBase")
-                    appendLine("你可以在游戏窗口里直接点击、选择、看动画转场；关闭窗口即结束预览。")
-                    if (skip) appendLine("（本次跳过编译，显示的是上次编译结果）")
-                    appendLine("若窗口黑屏或闪退，把错误发我——真机渲染需在设备上验证。")
-                })
-        } catch (e: Exception) {
-            ToolOutcome(false, "启动预览失败：${e.message}",
-                "start preview activity error: ${e.message}")
-        }
+        val r = com.renpy.mobile.engine.PreviewLauncher.launch(context, projectRoot, debug, skip)
+        return ToolOutcome(r.ok, r.message, buildString {
+            appendLine(r.detail)
+            if (skip) appendLine("（本次跳过编译，显示的是上次编译结果）")
+        })
     }
 }
