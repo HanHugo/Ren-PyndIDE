@@ -3,6 +3,13 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（调试器 MD3 + 全进程日志捕捉，版本号不变）
+
+- **调试器改用 Material Design 3 视觉**：底部弹层 28dp 圆角、拖拽指示条、MD3 深色色调容器配色（surfaceContainer / primaryContainer / onSurface）、20dp 药丸形 tonal/filled 按钮、排版层级（20sp 粗标题 + 14sp 分区 + 等宽日志）。仍为纯 Android View 叠加，不与 SDL 的 setContentView 冲突
+- **主进程全局异常 + 日志捕捉**：新增 `AppLogger`，在 `MainActivity.onCreate` 最早期安装 Java 未捕获异常钩子 + logcat 抓取，落盘到 `Android/data/<包名>/files/app-logs/`；此前只有 :game 预览进程有日志，主界面/编译/插件/AI 崩溃无迹可寻
+- **日志目录显式打印**：预览与 App 日志启动时都把完整目录/文件路径写入日志与诊断面板
+- 说明：本次「过一秒后闪退」为 Ren'Py 脚本启动后的运行阶段崩溃，需新日志定位；main.py 启动脚本修复已生效（脚本确已开始执行）
+
 ## v0.6.0（调试器增强构建，版本号不变）
 
 - **闪退真凶②（main.py 启动脚本，关键）**：真机日志抓到 `NameError: name 'renpy' is not defined` —— CPython 把 `ANDROID_PRIVATE/main.py` 当作 `__main__` **源码执行**，而上一版误把它写成一行 `renpy.py` 指针，被当表达式求值直接报错，Ren'Py 脚本从未启动。已改为把 `renpy.py`（顶层入口，末尾 `if __name__ == "__main__": main()`）**完整复制为 main.py**，与 APK 打包流程（`ApkBuilder`）一致，并清理旧 `.pyc` 缓存

@@ -212,6 +212,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // ★ 必须先于一切初始化：主进程全局异常/日志捕捉，闪退也能留下栈与 logcat ★
+        org.renpy.android.AppLogger.get(this).install()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         // 冷启动时若由分享拉起，intent 里就带着 SDK zip，直接处理

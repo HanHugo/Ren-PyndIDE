@@ -50,6 +50,8 @@ public final class PreviewLogger {
         String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
         logFile = new File(dir, "preview-" + stamp + ".log");
         log("I", TAG, "=== 预览会话开始 " + stamp + " ===");
+        log("I", TAG, "日志目录: " + dir.getAbsolutePath());
+        log("I", TAG, "日志文件: " + logFile.getAbsolutePath());
         log("I", TAG, "设备: " + Build.MANUFACTURER + " " + Build.MODEL +
                 " | Android " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")");
         String abis = android.os.Build.SUPPORTED_ABIS.length > 0
