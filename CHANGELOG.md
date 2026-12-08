@@ -39,6 +39,14 @@
 
 - 插件界面重做——修复卡片布局重叠，颜色改用主题色角色（适配深色/动态取色），官方筛选芯片、规范化顶栏与操作菜单、卡片错峰入场动效；编辑器表单分组
 
+## v0.6.0
+
+- **真实游戏画面预览（实验版）**——新增独立 `:game` 进程跑真正的 Ren'Py 引擎（`librenpython.so` 内的 `SDL_main` + SDL3 + CPython 3.12），把游戏画面渲染到 Activity 的 SurfaceView，可点击/选择/看动画转场，是 100% 真实游戏画面而非示意图
+- （AI）：新增 `ide_preview_game`——写完/改完脚本说「预览游戏/跑起来看看」时，自动编译后在独立进程启动游戏窗口；提示词同步更新
+- （native）：引入 SDL3 官方 Java 层（SDLActivity/SDLSurface/SDLControllerManager/HIDDeviceManager 等 11 类），新增 `org.renpy.android.PythonSDLActivity`（override getLibraries/getMainSharedObject，实现 `preparePython()` 设置 ANDROID_PRIVATE/PUBLIC/PYTHONHOME 等环境变量）；Manifest 声明 `:game` 进程隔离图形栈
+- （合规）：SDL3 Java 层遵循 SDL 的 zlib 许可证
+- （验证）：编译通过、DEX/Manifest/签名静态验证通过；**真机渲染与触摸需实测**，仅 arm64 设备可用——这是首个未能在本环境做运行时验证的版本
+
 ## v0.5.9
 
 - **节点式可视化脚本内核**——移植 [NeMoWister RenPy Visual Editor](https://github.com/NeMoWister/RenPy-Visual-Editor)（MIT）的纯逻辑 core，剥离 PyQt6 UI 层，保留 14 个核心模块（models/code_generator/rpy_script_import 等）打进 assets，用内置 CPython 独立进程执行，零联网、零 pip、不依赖 Termux
