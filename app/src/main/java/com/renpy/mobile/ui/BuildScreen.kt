@@ -149,7 +149,8 @@ fun BuildScreen(
     var showCompleteDialog by remember { mutableStateOf(false) }
     // 预览调试器开关 + 编译完成后弹出的「预览 / 打包」二选一对话框
     var previewDebug by remember { mutableStateOf(true) }
-    var showAfterCompileDialog by remember { mutableStateOf(false) }
+    // 编译完成待选择：直接在页面显示「预览 / 打包」两个按钮，不依赖弹窗
+    var compiledReady by remember { mutableStateOf(false) }
 
     fun addLog(s: String) {
         logs.add(s)
@@ -620,6 +621,47 @@ fun BuildScreen(
                     }
                 }
 
+                compiledReady -> {
+                    // 编译完成待选择：两个大按钮直接显示，用户一眼就能看到预览/打包选项
+                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = roundedShape(14.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                t("✓ 脚本已编译到最新，选择下一步："),
+                                modifier = Modifier.padding(14.dp),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Button(
+                            onClick = { compiledReady = false; doPreview() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(8.dp)); Text(t("预览游戏（真实引擎 + 调试器）"))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { compiledReady = false; doBuild() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Icons.Filled.Android, contentDescription = null)
+                            Spacer(Modifier.width(8.dp)); Text(t("打包 APK"))
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        TextButton(onClick = { compiledReady = false }, modifier = Modifier.fillMaxWidth()) {
+                            Text(t("返回"))
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        LogBox(logs, title = t("编译日志"))
+                        Spacer(Modifier.height(24.dp))
+                    }
+                }
+
                 !bootstrapInstalled || !toolReady -> {
                     Column(modifier = Modifier.padding(horizontal = 20.dp)) {
                         if (toolState.phase == BuildToolchainInstaller.Phase.INSTALLING) {
@@ -691,6 +733,8 @@ fun BuildScreen(
                                 scope.launch {
                                     building = true
                                     logs.clear(); stage = t("编译最新脚本…"); progress = 0f
+                                    // 若开启调试器，编译前先注入 Ren'Py 控制台钩子（需被编译进 rpyc）
+                                    if (previewDebug) PreviewLauncher.injectDebugHook(project.path)
                                     addLog(t("检查并编译最新脚本…"))
                                     val compiled = onEnsureCompiled(
                                         { msg -> scope.launch(Dispatchers.Main) { addLog(msg) } },
@@ -703,7 +747,8 @@ fun BuildScreen(
                                     )
                                     building = false
                                     if (compiled) {
-                                        showAfterCompileDialog = true
+                                        // 直接在页面显示「预览/打包」两个按钮，不依赖弹窗
+                                        compiledReady = true
                                     } else {
                                         withContext(Dispatchers.Main) {
                                             messenger.show(t("编译失败，无法继续"), MessageTone.ERROR)
@@ -714,51 +759,27 @@ fun BuildScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                            Spacer(Modifier.width(8.dp)); Text(t("编译并预览 / 打包"))
+                            Spacer(Modifier.width(8.dp)); Text(t("编译脚本"))
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            t("先编译脚本，编译完成后可选择「预览游戏」或「打包 APK」"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         Spacer(Modifier.height(8.dp))
                         OutlinedButton(
                             onClick = { doBuild() },
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Icon(Icons.Filled.Android, contentDescription = null)
-                            Spacer(Modifier.width(8.dp)); Text(t("直接打包 APK"))
+                            Spacer(Modifier.width(8.dp)); Text(t("直接打包 APK（含编译）"))
                         }
                         Spacer(Modifier.height(24.dp))
                     }
                 }
             }
         }
-    }
-
-    // ── 编译完成后：预览 / 打包 二选一 ──
-    if (showAfterCompileDialog) {
-        AlertDialog(
-            onDismissRequest = { showAfterCompileDialog = false },
-            title = { Text(t("编译完成")) },
-            text = {
-                Text(t("脚本已编译到最新。接下来要做什么？\n\n· 预览：在真实 Ren'Py 引擎里跑起游戏，可交互、可开调试器\n· 打包：生成可安装的 APK"))
-            },
-            confirmButton = {
-                Button(onClick = {
-                    showAfterCompileDialog = false
-                    doPreview()
-                }) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp)); Text(t("预览游戏"))
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        showAfterCompileDialog = false
-                        doBuild()
-                    }) { Text(t("打包 APK")) }
-                    Spacer(Modifier.width(4.dp))
-                    TextButton(onClick = { showAfterCompileDialog = false }) { Text(t("取消")) }
-                }
-            },
-        )
     }
 
     // ── 打包完成庆祝弹窗（MD3 Expressive）──

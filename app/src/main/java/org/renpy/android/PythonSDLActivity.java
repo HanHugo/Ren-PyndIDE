@@ -39,51 +39,76 @@ public class PythonSDLActivity extends SDLActivity {
     private String sdkPath;
     private PreviewLogger logger;
 
-    /** 由 native SDL_main 通过 JNI 调用（无参、实例方法），在 Py_InitializeFromConfig 之前。 */
+    /**
+     * 由 native SDL_main 通过 JNI 调用（无参、实例方法），在 Py_InitializeFromConfig 之前。
+     *
+     * 严格遵循 Ren'Py 官方 RAPT 的 PythonSDLActivity.preparePython 契约：
+     *  - ANDROID_PRIVATE = 含 CPython 标准库(lib/python3.12) 与 renpy.py 的目录
+     *  - ANDROID_ARGUMENT = 游戏项目根目录（renpy.py 从这里找 game/）
+     *  - main.py 内容是一行 "renpy.py"：start.c 读它决定执行哪个脚本（不是复制 renpy.py 本体！）
+     *  - PYTHONHOME/PYTHONPATH 必须含 lib/python3.12，否则 CPython 找不到 encodings → 直接 abort 闪退
+     */
     public void preparePython() {
         logger.log("I", TAG, "preparePython() 被 native 调用");
-        File privateDir = new File(sdkPath != null ? sdkPath : getFilesDir().getAbsolutePath());
-        File publicDir = new File(projectPath != null ? projectPath : getFilesDir().getAbsolutePath());
 
-        logger.log("I", TAG, "privateDir=" + privateDir + " exists=" + privateDir.exists());
-        logger.log("I", TAG, "publicDir=" + publicDir + " exists=" + publicDir.exists());
+        // SDK 根：含 renpy.py / renpy/ / lib/python3.12
+        File sdkBase = (sdkPath != null && new File(sdkPath).isDirectory())
+                ? new File(sdkPath) : getFilesDir();
+        // 游戏项目根：含 game/ 与 saves/
+        File gameRoot = (projectPath != null && new File(projectPath).isDirectory())
+                ? new File(projectPath) : getExternalFilesDir(null);
 
-        // Ren'Py 的 SDL_main 会 chdir(ANDROID_PRIVATE) 并运行 <private>/main.py。
-        // 确保 private 目录里有 main.py（从 SDK 的 renpy.py 复制）。
-        File mainPy = new File(privateDir, "main.py");
-        if (!mainPy.exists()) {
-            File renpyPy = new File(privateDir, "renpy.py");
-            logger.log("I", TAG, "main.py 缺失，尝试从 renpy.py 复制（存在=" + renpyPy.exists() + ")");
-            if (renpyPy.exists()) {
-                copyFile(renpyPy, mainPy);
-                logger.log("I", TAG, "main.py 已生成 exists=" + mainPy.exists());
-            } else {
-                logger.log("E", TAG, "致命：renpy.py 不存在，无法生成 main.py");
-            }
-        } else {
-            logger.log("I", TAG, "main.py 已存在");
+        File stdlib = new File(sdkBase, "lib/python3.12");
+        File renpyPy = new File(sdkBase, "renpy.py");
+        logger.log("I", TAG, "sdkBase=" + sdkBase + " exists=" + sdkBase.exists());
+        logger.log("I", TAG, "gameRoot=" + gameRoot + " exists=" + (gameRoot != null && gameRoot.exists()));
+        logger.log("I", TAG, "stdlib=" + stdlib + " encodings=" + new File(stdlib, "encodings").isDirectory());
+        logger.log("I", TAG, "renpy.py=" + renpyPy + " exists=" + renpyPy.exists());
+
+        // 关键：start.c 从 ANDROID_PRIVATE 读 main.py，取其内容作为要执行的脚本名。
+        // 官方 main.py 内容就是 "renpy.py"（一行指针）。之前错误地复制了 renpy.py 本体，
+        // 导致 start.c 拿到整个 renpy 源码当文件名 → 启动失败。
+        File mainPy = new File(sdkBase, "main.py");
+        try {
+            FileOutputStream mf = new FileOutputStream(mainPy, false);
+            mf.write("renpy.py\n".getBytes("UTF-8"));
+            mf.close();
+            logger.log("I", TAG, "main.py 已写入指针: renpy.py");
+        } catch (Exception e) {
+            logger.log("E", TAG, "写 main.py 失败: " + e.getMessage());
+        }
+        new File(sdkBase, "main.pyo").delete();
+
+        // saves 目录必须可写，否则 Ren'Py 创建 security_keys.txt 失败
+        if (gameRoot != null) {
+            File saves = new File(gameRoot, "saves");
+            if (!saves.exists()) saves.mkdirs();
         }
 
-        // saves 目录必须可写，否则 Ren'Py 创建 security_keys.txt 失败。
-        File saves = new File(publicDir, "saves");
-        if (!saves.exists()) saves.mkdirs();
+        String privatePath = sdkBase.getAbsolutePath();
+        String publicPath = gameRoot != null ? gameRoot.getAbsolutePath() : getFilesDir().getAbsolutePath();
+        String pyLib = new File(sdkBase, "lib").getAbsolutePath();
+        String stdlibPath = stdlib.getAbsolutePath();
 
-        nativeSetEnv("ANDROID_PRIVATE", privateDir.getAbsolutePath());
-        nativeSetEnv("ANDROID_PUBLIC", publicDir.getAbsolutePath());
-        nativeSetEnv("ANDROID_OLD_PUBLIC", publicDir.getAbsolutePath());
-        nativeSetEnv("ANDROID_ARGUMENT", publicDir.getAbsolutePath());
+        // 官方契约的环境变量全集
+        nativeSetEnv("ANDROID_ARGUMENT", publicPath);   // 游戏目录（renpy.py 从这找 game/）
+        nativeSetEnv("ANDROID_PRIVATE", privatePath);   // CPython 运行时 + renpy.py
+        nativeSetEnv("ANDROID_PUBLIC", publicPath);
+        nativeSetEnv("ANDROID_OLD_PUBLIC", publicPath);
         nativeSetEnv("ANDROID_APK", getApplicationInfo().sourceDir);
-        nativeSetEnv("PYTHONHOME", privateDir.getAbsolutePath());
-        nativeSetEnv("PYTHONPATH", privateDir.getAbsolutePath() + ":" +
-                new File(privateDir, "lib").getAbsolutePath());
+
+        // ★ 致命点：PYTHONHOME/PYTHONPATH 必须含 lib/python3.12（CPython 标准库）★
+        nativeSetEnv("PYTHONHOME", privatePath);
+        nativeSetEnv("PYTHONPATH", stdlibPath + ":" + pyLib + ":" + privatePath);
         nativeSetEnv("PYTHONOPTIMIZE", "2");
+        nativeSetEnv("PYTHONFAULTHANDLER", "1");        // native 崩溃时打 Python 栈到 logcat
+        nativeSetEnv("PYTHONDONTWRITEBYTECODE", "1");
         nativeSetEnv("RENPY_PLATFORM", "android-arm64_v8a");
 
-        // 启用 Python faulthandler：native 崩溃时把 Python 栈打到 stderr（logcat 可抓到）
-        nativeSetEnv("PYTHONFAULTHANDLER", "1");
-
-        logger.log("I", TAG, "preparePython 环境变量设置完成");
-        logger.log("I", TAG, "PYPATH=" + privateDir.getAbsolutePath() + ":" + new File(privateDir, "lib").getAbsolutePath());
+        logger.log("I", TAG, "=== 环境变量设置完成 ===");
+        logger.log("I", TAG, "ANDROID_PRIVATE=" + privatePath);
+        logger.log("I", TAG, "ANDROID_ARGUMENT=" + publicPath);
+        logger.log("I", TAG, "PYTHONPATH=" + stdlibPath + ":" + pyLib + ":" + privatePath);
     }
 
     private static void copyFile(File src, File dst) {
