@@ -6,7 +6,7 @@
 ## v0.6.0（调试器增强构建，版本号不变）
 
 - **闪退再修复（关键）**：按 Ren'Py 官方 RAPT 契约重写 `preparePython`——`main.py` 写入「renpy.py」指针（此前错误地复制了 renpy.py 本体），`PYTHONPATH` 补全 `lib/python3.12` 标准库路径（此前漏掉导致 CPython 找不到 encodings 而 abort）、`ANDROID_ARGUMENT`/`ANDROID_PRIVATE` 指向正确目录
-- **编译后选项改为页面直显**：编译完成后直接在页面显示「预览游戏 / 打包 APK」两个大按钮，不再依赖弹窗；编译前自动注入调试钩子；打包页按钮文案更清晰
+- **编译后选项改为弹窗**：编译完成后弹出「预览游戏 / 打包 APK」二选一对话框（确认=预览，取消行=打包/取消）；编译前自动注入调试钩子；打包页按钮文案更清晰
 - **修复预览进程闪退**：定位到内置 `librenpython.so`（Ren'Py 官方 SDL 3.2.x）与 Java 层模板（SDL 3.4.23）的版本硬校验误判，导致游戏窗口一闪而过；改为信任 native 自报版本，不再因版本字符串不同拒绝启动
 - **预览进程异常捕捉 + 日志系统**：新增 logcat 实时抓取（按 PID 过滤，记录 native abort / Python traceback）、Java 全局崩溃钩子、日志落盘到 `Android/data/<包名>/files/preview-logs/`，native 层闪退不再无迹可寻
 - **全功能调试器面板**（预览窗口右下角「调试」按钮，可开关）：实时日志（分色/复制/清空）、环境诊断（ABI/so/SDL 版本/路径/环境变量）、截图、`FPS/内存/CPU` 监控、清档重启、Ren'Py 控制台（读 `game/debug_cmd.txt` 执行表达式）
