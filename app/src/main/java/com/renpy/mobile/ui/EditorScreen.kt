@@ -24,6 +24,7 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
@@ -105,6 +106,7 @@ fun EditorScreen(
     var showExitDialog by remember { mutableStateOf(false) }
     var showQuickTools by remember { mutableStateOf(false) }
     var showLayoutAssistant by remember { mutableStateOf(false) }
+    var showCompileActions by remember { mutableStateOf(false) }
     var compiling by remember { mutableStateOf(false) }
     // 编译进度：(已编译数, 总数, 当前脚本, 阶段)
     var compileDone by remember { mutableIntStateOf(0) }
@@ -271,6 +273,30 @@ fun EditorScreen(
                 onBack()
             },
             projectName = project.name,
+        )
+    }
+
+    // 编译成功后：预览 / 打包 二选一（M3 Expressive 选择卡）
+    if (showCompileActions) {
+        CompileActionsDialog(
+            onDismiss = { showCompileActions = false },
+            onPreview = {
+                showCompileActions = false
+                scope.launch {
+                    // 默认带调试器，方便预览异常时抓取日志定位问题
+                    val r = com.renpy.mobile.engine.PreviewLauncher.launch(context, project.path, debugEnabled = true)
+                    withContext(Dispatchers.Main) {
+                        messenger.show(r.message, if (r.ok) MessageTone.SUCCESS else MessageTone.ERROR,
+                            duration = SnackbarDuration.Long)
+                        if (r.detail.isNotBlank()) addLog(LogLevel.INFO, r.detail)
+                    }
+                }
+            },
+            onBuild = {
+                showCompileActions = false
+                saveAll()
+                onNavigateToBuild()
+            },
         )
     }
 
@@ -448,6 +474,8 @@ fun EditorScreen(
                                 if (result.success) MessageTone.SUCCESS else MessageTone.ERROR,
                             )
                             compiling = false
+                            // 编译成功：弹出「预览 / 打包」选择卡
+                            if (result.success) showCompileActions = true
                         }
                     },
                 )
