@@ -8,6 +8,7 @@ import com.renpy.mobile.engine.ApkAssets
 import com.renpy.mobile.engine.ApkBuilder
 import com.renpy.mobile.engine.CompileService
 import com.renpy.mobile.engine.EngineBridge
+import com.renpy.mobile.engine.NvCoreBridge
 import com.renpy.mobile.model.LogLevel
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.termux.TermuxBootstrap
@@ -51,11 +52,15 @@ object AiNativeTools {
     const val WEB_VIEW = "ide_webview"
     const val GAME_DEBUG_WRITE = "ide_game_debug_write"
     const val GAME_DEBUG_INFO = "ide_game_debug_info"
+    const val VISUAL_INFO = "ide_visual_info"
+    const val VISUAL_GEN = "ide_visual_gen"
+    const val VISUAL_PARSE = "ide_visual_parse"
 
     val ALL = setOf(
         WRITE_FILE, READ_FILE, DELETE_FILE, LIST_FILES, COMPILE, BUILD_APK, BUILD_LOG, TERMINAL,
         LIST_ATTACHMENTS, IMPORT_ATTACHMENT, SET_BUILD_CONFIG, GAME_CARD, DRAW_IMAGE, GENERATE_AUDIO,
         BROWSE, WEB_SEARCH, WEB_VIEW, GAME_DEBUG_WRITE, GAME_DEBUG_INFO,
+        VISUAL_INFO, VISUAL_GEN, VISUAL_PARSE,
     )
 
     fun handles(name: String) = name in ALL
@@ -153,11 +158,28 @@ object AiNativeTools {
                 "path" to str(t("相对 game 目录的路径，如 script.rpy 或 patches/fix.rpy；目录自动创建")),
                 "content" to str(t("写入的完整脚本文本")),
             ), listOf("path", "content")),
+        fn(VISUAL_INFO, t("查询节点式可视化内核（NeMoWister core）是否可用，并列出全部可用节点类型。用它确认 ide_visual_gen 能生成哪些节点。"),
+            obj(), emptyList()),
+        fn(VISUAL_GEN, t("【节点式生成 .rpy】用「场景→节点」的结构化方式生成 Ren'Py 脚本，比手写更不易出错，自带角色定义、场景、对白、菜单、跳转、背景/立绘/音乐等。基于 NeMoWister 开源内核（MIT）。用户说「用节点/可视化方式写一段剧情/场景」或要快速搭剧情骨架时用。生成后可用 ide_compile 验证。节点 type 可用值见 ide_visual_info（也支持中文别名：对白/旁白/背景/立绘/音乐/音效/标签/跳转/菜单/暂停/返回/注释）。"),
+            obj(
+                "title" to str(t("游戏/脚本标题，如「星夜物语」")),
+                "label" to str(t("起始 label 名，默认 start")),
+                "characters" to arr(t("角色数组，每项 {name, variable, color}；variable 是 rpy 里用的变量名")),
+                "scenes" to arr(t("场景数组，每项 {name, nodes:[...]}。节点字段：type(必填), text, character_var, bg_var, cg_var, sprite_var, music_var, sound_var, label_name, jump_target, prompt, choices([[文本,跳转],...]), pause_duration, comment_text, transition")),
+                "out_path" to str(t("可选：相对项目根的输出路径如 game/story.rpy；传了就直接写文件，不传则只在结果里返回脚本文本")),
+            ), listOf("title", "scenes")),
+        fn(VISUAL_PARSE, t("【解析 .rpy 为节点】把现有 Ren'Py 脚本解析成「场景→节点」结构化 JSON（含识别率、未识别行、缺失资源提示）。用于理解现有脚本结构、统计节点、找未识别代码。基于 NeMoWister 开源内核（MIT）。"),
+            obj(
+                "path" to str(t("项目内 .rpy 相对路径，如 game/script.rpy")),
+                "text" to str(t("或直接传脚本文本（与 path 二选一）")),
+            ), emptyList()),
     )
 
     // ── schema 构造小工具 ──
     private fun str(desc: String) = JSONObject().put("type", "string").put("description", desc)
     private fun num(desc: String) = JSONObject().put("type", "number").put("description", desc)
+    private fun arr(desc: String) = JSONObject().put("type", "array").put("description", desc)
+        .put("items", JSONObject().put("type", "object"))
     private fun obj(vararg fields: Pair<String, JSONObject>) = JSONObject().apply {
         put("type", "object")
         put("properties", JSONObject().apply { fields.forEach { (k, v) -> put(k, v) } })
@@ -207,6 +229,9 @@ object AiNativeTools {
             WEB_VIEW -> webViewTool(args)
             GAME_DEBUG_INFO -> gameDebugInfo(context, projectPath)
             GAME_DEBUG_WRITE -> gameDebugWrite(context, projectPath, args)
+            VISUAL_INFO -> visualInfo(context)
+            VISUAL_GEN -> visualGen(context, projectPath, args)
+            VISUAL_PARSE -> visualParse(context, projectPath, args)
             else -> ToolOutcome(false, "未知原生工具：$tool", "unknown tool: $tool")
         }
     }
@@ -637,5 +662,105 @@ object AiNativeTools {
             ToolOutcome(false, "写入失败：${e.message}",
                 "debug write error: ${e.message}。请确认已安装 debug 版游戏、包名一致、且已用 debug 模式打包。")
         }
+    }
+
+    // ── 节点式可视化内核（NeMoWister core, MIT）──
+
+    private suspend fun visualInfo(context: Context): ToolOutcome {
+        if (!NvCoreBridge.isReady(context))
+            return ToolOutcome(false, "可视化内核不可用", "内置引擎或 SDK 标准库未安装，请在设置里安装 Ren'Py SDK 核心。")
+        val res = NvCoreBridge.call(context, JSONObject().put("action", "version"))
+        if (!res.ok)
+            return ToolOutcome(false, "内核查询失败", res.error ?: "unknown error")
+        val types = res.result?.optJSONArray("node_types")
+        val typeList = buildString {
+            if (types != null) for (i in 0 until types.length()) appendLine("  · ${types.optString(i)}")
+        }
+        return ToolOutcome(true, "可视化内核可用", buildString {
+            appendLine(res.result?.optString("kernel") ?: "NeMoWister core")
+            appendLine("可用节点类型：")
+            append(typeList)
+            appendLine("ide_visual_gen 用这些 type 值生成脚本；也支持中文别名（对白/旁白/背景/立绘/音乐/音效/标签/跳转/菜单/暂停/返回/注释）。")
+        })
+    }
+
+    private suspend fun visualGen(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+        if (!NvCoreBridge.isReady(context))
+            return ToolOutcome(false, "可视化内核不可用", "内置引擎或 SDK 标准库未安装。")
+        // out_path 若给了，必须在白名单内，转成绝对路径传给内核
+        val outRaw = args.optString("out_path")
+        val payload = JSONObject().apply {
+            put("action", "generate")
+            put("title", args.optString("title"))
+            put("label", args.optString("label").ifBlank { "start" })
+            args.optJSONArray("characters")?.let { put("characters", it) }
+            args.optJSONArray("scenes")?.let { put("scenes", it) }
+        }
+        var written = ""
+        if (outRaw.isNotBlank()) {
+            val f = resolve(context, projectRoot, outRaw)
+                ?: return ToolOutcome(false, "输出路径不在允许范围", "out_path not allowed: $outRaw")
+            payload.put("out_path", f.absolutePath)
+            written = outRaw
+        }
+        val res = NvCoreBridge.call(context, payload)
+        if (!res.ok)
+            return ToolOutcome(false, "生成失败", res.error ?: "unknown error")
+        val script = res.result?.optString("script") ?: ""
+        val chars = res.result?.optInt("chars", script.length) ?: script.length
+        val scenes = res.result?.optInt("scenes", 0) ?: 0
+        val nodes = res.result?.optInt("nodes", 0) ?: 0
+        val absWritten = res.result?.optString("written").orEmpty()
+        val preview = if (script.length > 1500) script.take(1500) + "\n…（共 $chars 字符）" else script
+        return ToolOutcome(
+            true,
+            if (absWritten.isNotBlank()) "已生成并写入 $written" else "已生成脚本（$chars 字符）",
+            buildString {
+                appendLine("节点式生成成功：${scenes} 个场景 / ${nodes} 个节点 / $chars 字符。")
+                if (absWritten.isNotBlank()) appendLine("已写入文件：$absWritten")
+                else appendLine("未指定 out_path，脚本未落盘。用 ide_write_file 保存或再加 out_path 重跑。")
+                appendLine("生成脚本：")
+                appendLine(preview)
+            },
+            absWritten.ifBlank { null },
+        )
+    }
+
+    private suspend fun visualParse(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+        if (!NvCoreBridge.isReady(context))
+            return ToolOutcome(false, "可视化内核不可用", "内置引擎或 SDK 标准库未安装。")
+        val payload = JSONObject().apply { put("action", "parse") }
+        val pathRaw = args.optString("path")
+        if (pathRaw.isNotBlank()) {
+            val f = resolve(context, projectRoot, pathRaw)
+                ?: return ToolOutcome(false, "路径不在允许范围", "path not allowed: $pathRaw")
+            if (!f.isFile) return ToolOutcome(false, "文件不存在", "file not found: $pathRaw")
+            payload.put("path", f.absolutePath)
+        } else if (args.has("text")) {
+            payload.put("text", args.optString("text"))
+        } else {
+            return ToolOutcome(false, "缺少参数", "需要 path 或 text。")
+        }
+        val res = NvCoreBridge.call(context, payload)
+        if (!res.ok)
+            return ToolOutcome(false, "解析失败", res.error ?: "unknown error")
+        val r = res.result ?: JSONObject()
+        val scenes = r.optJSONArray("scenes")
+        val sb = StringBuilder()
+        sb.appendLine("解析完成：${r.optInt("total_nodes", 0)} 节点 / ${r.optInt("total_lines", 0)} 行，识别率 ${r.optDouble("recognized_pct", 0.0)}%")
+        if (scenes != null) {
+            for (i in 0 until minOf(scenes.length(), 12)) {
+                val sc = scenes.optJSONObject(i) ?: continue
+                val nodes = sc.optJSONArray("nodes")
+                sb.appendLine("场景「${sc.optString("name")}」：${nodes?.length() ?: 0} 节点")
+                if (nodes != null) for (j in 0 until minOf(nodes.length(), 8)) {
+                    val n = nodes.optJSONObject(j) ?: continue
+                    sb.appendLine("  · ${n.optString("node_type")} ${n.optString("text").take(30)}")
+                }
+            }
+        }
+        val detail = sb.toString()
+        return ToolOutcome(true, "解析 ${r.optInt("total_nodes", 0)} 节点（识别率 ${r.optDouble("recognized_pct", 0.0)}%）",
+            if (detail.length > 3000) detail.take(3000) + "\n…（已截断）" else detail)
     }
 }

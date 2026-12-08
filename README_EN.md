@@ -38,7 +38,7 @@ See [I18N_GUIDE.md](I18N_GUIDE.md) (Chinese) for details.
 
 ## Changelog
 
-Full version history: [CHANGELOG.md](CHANGELOG.md). Latest: **v0.5.8** — game Debug/Release modes (AI hot-fix scripts without repackaging), fixes for reasoning-card taps / list scrolling / game card / package-name changes, and long messages auto-converted to TXT.
+Full version history: [CHANGELOG.md](CHANGELOG.md). Latest: **v0.5.9** — node-based visual scripting kernel (ported from NeMoWister MIT core; AI can generate/parse .rpy from structured nodes). Previous v0.5.8: game Debug/Release modes (AI hot-fix scripts without repackaging), fixes for reasoning-card taps / list scrolling / game card / package-name changes, and long messages auto-converted to TXT.
 
 ## 中文
 

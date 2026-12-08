@@ -38,7 +38,7 @@
 
 ## 更新日志
 
-各版本完整更新记录见 [CHANGELOG.md](CHANGELOG.md)。最新版：**v0.5.8** —— 游戏 Debug/Release 双模式（AI 免重打包热修脚本）、修复思考卡点击/列表滑动/游戏卡片/AI 乱改包名、长消息自动转 TXT。
+各版本完整更新记录见 [CHANGELOG.md](CHANGELOG.md)。最新版：**v0.5.9** —— 节点式可视化脚本内核（移植 NeMoWister MIT core，AI 可用节点结构生成/解析 .rpy）；此前 v0.5.8 有游戏 Debug/Release 双模式（AI 免重打包热修脚本）、思考卡点击/列表滑动/游戏卡片/AI 乱改包名修复、长消息自动转 TXT。
 
 ## English
 

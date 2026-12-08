@@ -39,6 +39,13 @@
 
 - 插件界面重做——修复卡片布局重叠，颜色改用主题色角色（适配深色/动态取色），官方筛选芯片、规范化顶栏与操作菜单、卡片错峰入场动效；编辑器表单分组
 
+## v0.5.9
+
+- **节点式可视化脚本内核**——移植 [NeMoWister RenPy Visual Editor](https://github.com/NeMoWister/RenPy-Visual-Editor)（MIT）的纯逻辑 core，剥离 PyQt6 UI 层，保留 14 个核心模块（models/code_generator/rpy_script_import 等）打进 assets，用内置 CPython 独立进程执行，零联网、零 pip、不依赖 Termux
+- （AI）：**新增 3 个原生工具**——ide_visual_gen（场景→节点结构生成 .rpy，自带角色定义/对白/菜单/跳转/背景/立绘/音乐，支持中文节点别名）、ide_visual_parse（.rpy 解析成节点 JSON 含识别率/未识别行/缺失资源）、ide_visual_info（查内核状态与节点类型）；生成结果支持直接写文件或仅返回文本
+- （解析）：复合精灵（sprites.rpy）与 layeredimage 解析能力一并接入；生成脚本的俄语注释已英文化
+- （合规）：保留 NeMoWister 原始 MIT 许可证文件（assets/nvcore/core/LICENSE.NeMoWister）
+
 ## v0.5.8
 
 - **游戏 Debug / Release 双模式**——打包页可切换。Debug 包内置调试目录能力，AI 用 ide_game_debug_write 直接把脚本写进游戏私有 game 文件夹，改 bug 不用重新打包、游戏下次启动即生效；Release 为标准正式包
