@@ -36,6 +36,10 @@
 
 See [I18N_GUIDE.md](I18N_GUIDE.md) (Chinese) for details.
 
+## Changelog
+
+Full version history: [CHANGELOG.md](CHANGELOG.md). Latest: **v0.5.8** — game Debug/Release modes (AI hot-fix scripts without repackaging), fixes for reasoning-card taps / list scrolling / game card / package-name changes, and long messages auto-converted to TXT.
+
 ## 中文
 
 参见 [README.md](README.md)。
