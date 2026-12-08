@@ -128,6 +128,25 @@ public class PythonSDLActivity extends SDLActivity {
         setEnv("PYTHONDONTWRITEBYTECODE", "1");
         setEnv("RENPY_PLATFORM", "android-arm64_v8a");
 
+        // 游戏数据诊断：确认 ANDROID_ARGUMENT/game/ 是否齐全（1 秒闪退常见诱因）
+        if (gameRoot != null) {
+            File gameDir = new File(gameRoot, "game");
+            logger.log("I", TAG, "game/ 目录=" + gameDir.getAbsolutePath() + " exists=" + gameDir.exists());
+            if (gameDir.isDirectory()) {
+                File[] files = gameDir.listFiles();
+                int rpyc = 0, rpy = 0;
+                if (files != null) {
+                    for (File f : files) {
+                        String n = f.getName();
+                        if (n.endsWith(".rpyc")) rpyc++;
+                        else if (n.endsWith(".rpy")) rpy++;
+                    }
+                }
+                logger.log("I", TAG, "game/ 内容：rpyc=" + rpyc + " rpy=" + rpy + " 文件总数=" +
+                        (files != null ? files.length : 0));
+            }
+        }
+
         logger.log("I", TAG, "=== 环境变量设置完成 ===");
         logger.log("I", TAG, "ANDROID_PRIVATE=" + privatePath);
         logger.log("I", TAG, "ANDROID_ARGUMENT=" + publicPath);
@@ -184,8 +203,13 @@ public class PythonSDLActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
-        logger.log("I", TAG, "onDestroy — 预览会话结束");
-        if (logger != null) logger.stopLogcat();
+        logger.log("I", TAG, "onDestroy — 预览会话结束（即将抓取退出前 logcat 全量崩溃栈）");
+        // 脚本层主动 finish 时进程仍活着，同步 dump 一次 logcat -d 把
+        // Python traceback / tombstone 补进主日志，避免 logcat 单独文件被漏发。
+        if (logger != null) {
+            try { logger.dumpLogcatOnExit(); } catch (Throwable ignored) { }
+            logger.stopLogcat();
+        }
         super.onDestroy();
     }
 

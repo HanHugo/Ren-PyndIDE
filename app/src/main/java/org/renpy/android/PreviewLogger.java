@@ -110,13 +110,25 @@ public final class PreviewLogger {
     }
 
     /**
-     * 启动 logcat 抓取：logcat 进程用 -f 直接写文件，不经过 Java 缓冲。
-     * 不做 --pid 过滤，才能抓到 debuggerd 写的 tombstone（native 崩溃栈）。
+     * 启动 logcat 抓取（双路，互为补充）：
+     *  A) logcat -f 直接写独立原始流文件，不经 Java 缓冲、不过滤 PID，
+     *     保证 native abort / debuggerd tombstone 也能实时落盘；
+     *  B) 另起一个管道读 logcat，把崩溃关键行（python/Traceback/FATAL/tombstone…）
+     *     实时合并进主日志 —— 这样用户只需发 preview-xxx.log 一个文件就能看到
+     *     Python traceback，不再依赖他勾选对 logcat-xxx.log。
      */
     public void startLogcat() {
         if (running) return;
         running = true;
-        final int pid = android.os.Process.myPid();
+        startRawLogcat();
+        startMergedLogcat();
+        log("I", TAG, "logcat 双路抓取已启动（原始流 + 关键行合并进主日志）");
+    }
+
+    private Thread logcatThread, mergeThread;
+    private Process mergeProc;
+
+    private void startRawLogcat() {
         logcatThread = new Thread(() -> {
             Process proc = null;
             try {
@@ -124,38 +136,90 @@ public final class PreviewLogger {
                         "-T", "1"};
                 proc = Runtime.getRuntime().exec(cmd);
                 logcatProc = proc;
-                // 等待进程（logcat -f 会一直跑直到被 destroy）
                 proc.waitFor();
             } catch (Exception e) {
-                log("W", TAG, "logcat -f 抓取失败: " + e.getMessage());
-                // 兜底：退化为读管道写文件
-                fallbackLogcat(pid);
+                log("W", TAG, "logcat -f 原始流抓取失败: " + e.getMessage());
             } finally {
                 if (proc != null) proc.destroy();
             }
-        }, "preview-logcat");
+        }, "preview-logcat-raw");
         logcatThread.setDaemon(true);
         logcatThread.start();
-        log("I", TAG, "logcat -f 抓取已启动，直接写 " + logcatFile.getAbsolutePath());
     }
 
-    private Thread logcatThread;
+    /** 管道读 logcat，只把崩溃/Python 关键行合并进主日志。 */
+    private void startMergedLogcat() {
+        mergeThread = new Thread(() -> {
+            Process proc = null;
+            BufferedReader reader = null;
+            try {
+                proc = Runtime.getRuntime().exec(
+                        new String[]{"logcat", "-v", "threadtime", "-T", "400"});
+                mergeProc = proc;
+                reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), "UTF-8"));
+                String line;
+                while (running && (line = reader.readLine()) != null) {
+                    if (isCrashLine(line)) appendMerged("[logcat] " + line);
+                }
+            } catch (Exception e) {
+                log("W", TAG, "logcat 关键行合并失败: " + e.getMessage());
+            } finally {
+                if (reader != null) try { reader.close(); } catch (Exception ignored) { }
+                if (proc != null) proc.destroy();
+            }
+        }, "preview-logcat-merge");
+        mergeThread.setDaemon(true);
+        mergeThread.start();
+    }
 
-    private void fallbackLogcat(int pid) {
+    /** 是否为需要合并进主日志的崩溃/Python 关键行。 */
+    private boolean isCrashLine(String line) {
+        String l = line.toLowerCase(Locale.US);
+        return l.contains("python") || l.contains("traceback") || l.contains("error") ||
+                l.contains("fatal") || l.contains("crash") || l.contains("tombstone") ||
+                l.contains("abort") || l.contains("signal") || l.contains("renpy") ||
+                l.contains("sdl") || l.contains("exception") || l.contains("killed") ||
+                l.contains("debug");
+    }
+
+    /** 只写文件与缓冲，不再 Log.println 回 logcat（避免自我递归放大）。 */
+    private void appendMerged(String line) {
+        String stamped = fmt.format(new Date()) + " " + line;
+        synchronized (lines) {
+            lines.add(stamped);
+            while (lines.size() > MAX_LINES) lines.remove(0);
+        }
+        writeToFile(logFile, stamped);
+        if (!internalLogFile.getAbsolutePath().equals(logFile.getAbsolutePath())) {
+            writeToFile(internalLogFile, stamped);
+        }
+    }
+
+    /**
+     * 退出兜底：Activity onDestroy 时进程通常还活着（脚本层主动 finish），
+     * 此时同步执行 logcat -d 把全量 buffer 里的 Python traceback / tombstone
+     * 一次性补进主日志。这样用户发 preview-xxx.log 单文件就一定能看到崩溃栈。
+     */
+    public void dumpLogcatOnExit() {
         Process proc = null;
+        BufferedReader reader = null;
         try {
-            proc = Runtime.getRuntime().exec(new String[]{"logcat", "-v", "threadtime", "--pid=" + pid});
-            BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream()));
+            proc = Runtime.getRuntime().exec(new String[]{"logcat", "-d", "-v", "threadtime", "-t", "600"});
+            reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), "UTF-8"));
             String line;
-            while (running && (line = reader.readLine()) != null) {
-                char lvl = line.length() > 2 ? line.charAt(0) : ' ';
-                if (lvl == 'E' || lvl == 'F' || lvl == 'W' || line.contains(TAG) ||
-                        line.contains("python") || line.contains(" renpy") || line.contains("DEBUG")) {
-                    append(line);
+            int matched = 0;
+            appendMerged("───── 退出前 logcat 全量抓取（后台线程可能漏掉的崩溃栈）─────");
+            while ((line = reader.readLine()) != null) {
+                if (isCrashLine(line)) {
+                    appendMerged("[exit-logcat] " + line);
+                    matched++;
                 }
             }
-        } catch (Exception ignored) {
+            appendMerged("───── 退出抓取完成，匹配 " + matched + " 行 ─────");
+        } catch (Exception e) {
+            appendMerged("退出 logcat 抓取失败: " + e.getMessage());
         } finally {
+            if (reader != null) try { reader.close(); } catch (Exception ignored) { }
             if (proc != null) proc.destroy();
         }
     }
@@ -164,6 +228,9 @@ public final class PreviewLogger {
         running = false;
         if (logcatProc != null) {
             try { logcatProc.destroy(); } catch (Exception ignored) { }
+        }
+        if (mergeProc != null) {
+            try { mergeProc.destroy(); } catch (Exception ignored) { }
         }
     }
 
