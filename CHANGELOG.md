@@ -5,9 +5,10 @@
 
 ## v0.6.0（调试器增强构建，版本号不变）
 
-- **闪退真凶修复（JNI 签名，关键）**：抓到真机日志定位到 `NoSuchMethodError: HIDDeviceManager.HIDDeviceConnected` —— 内置 `librenpython.so` 是 Ren'Py 修改版 SDL3，其 `RegisterNatives` 期望 `HIDDeviceConnected` 带 14 个参数（`...IIIIZI)V`），而 Java 层按官方 SDL 3.4.23 拷贝的是 13 个参数；`System.loadLibrary` 阶段就抛异常，导致 `:game` 进程一启动即崩，此前改 CPython 环境变量全部无效。已按 so 实际签名对齐（声明 + 3 处调用）
+- **闪退真凶②（main.py 启动脚本，关键）**：真机日志抓到 `NameError: name 'renpy' is not defined` —— CPython 把 `ANDROID_PRIVATE/main.py` 当作 `__main__` **源码执行**，而上一版误把它写成一行 `renpy.py` 指针，被当表达式求值直接报错，Ren'Py 脚本从未启动。已改为把 `renpy.py`（顶层入口，末尾 `if __name__ == "__main__": main()`）**完整复制为 main.py**，与 APK 打包流程（`ApkBuilder`）一致，并清理旧 `.pyc` 缓存
+- **闪退真凶①（JNI 签名，关键）**：抓到真机日志定位到 `NoSuchMethodError: HIDDeviceManager.HIDDeviceConnected` —— 内置 `librenpython.so` 是 Ren'Py 修改版 SDL3，其 `RegisterNatives` 期望 `HIDDeviceConnected` 带 14 个参数（`...IIIIZI)V`），而 Java 层按官方 SDL 3.4.23 拷贝的是 13 个参数；`System.loadLibrary` 阶段就抛异常，导致 `:game` 进程一启动即崩，此前改 CPython 环境变量全部无效。已按 so 实际签名对齐（声明 + 3 处调用）
 - **UI 调整（按反馈）**：预览入口移到**编辑器界面**——点工具栏编译按钮，编译成功后弹出 M3 Expressive 选择卡（预览游戏 / 打包 APK / 稍后再说）；构建页恢复为纯打包界面
-- **闪退再修复**：按 Ren'Py 官方 RAPT 契约重写 `preparePython`——`main.py` 写入「renpy.py」指针（此前错误地复制了 renpy.py 本体），`PYTHONPATH` 补全 `lib/python3.12` 标准库路径（此前漏掉导致 CPython 找不到 encodings 而 abort）、`ANDROID_ARGUMENT`/`ANDROID_PRIVATE` 指向正确目录
+- **CPython 启动路径修复**：按 Ren'Py 官方 RAPT 契约重写 `preparePython`——`PYTHONPATH` 补全 `lib/python3.12` 标准库路径（此前漏掉导致 CPython 找不到 encodings 而 abort）、`ANDROID_ARGUMENT`/`ANDROID_PRIVATE` 指向正确目录（`main.py` 最终确认为 renpy.py 完整副本，见上方真凶②）
 - **编译后选项改为弹窗**：编译完成后弹出「预览游戏 / 打包 APK」二选一对话框（确认=预览，取消行=打包/取消）；编译前自动注入调试钩子；打包页按钮文案更清晰
 - **修复预览进程闪退**：定位到内置 `librenpython.so`（Ren'Py 官方 SDL 3.2.x）与 Java 层模板（SDL 3.4.23）的版本硬校验误判，导致游戏窗口一闪而过；改为信任 native 自报版本，不再因版本字符串不同拒绝启动
 - **预览进程异常捕捉 + 日志系统**：新增 logcat 实时抓取（按 PID 过滤，记录 native abort / Python traceback）、Java 全局崩溃钩子、日志落盘到 `Android/data/<包名>/files/preview-logs/`，native 层闪退不再无迹可寻

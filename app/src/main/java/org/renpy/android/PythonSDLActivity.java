@@ -45,7 +45,7 @@ public class PythonSDLActivity extends SDLActivity {
      * 严格遵循 Ren'Py 官方 RAPT 的 PythonSDLActivity.preparePython 契约：
      *  - ANDROID_PRIVATE = 含 CPython 标准库(lib/python3.12) 与 renpy.py 的目录
      *  - ANDROID_ARGUMENT = 游戏项目根目录（renpy.py 从这里找 game/）
-     *  - main.py 内容是一行 "renpy.py"：start.c 读它决定执行哪个脚本（不是复制 renpy.py 本体！）
+     *  - main.py = renpy.py 的完整副本：CPython 把它当作 __main__ 源码执行（顶层入口在 renpy.py 末尾）
      *  - PYTHONHOME/PYTHONPATH 必须含 lib/python3.12，否则 CPython 找不到 encodings → 直接 abort 闪退
      */
     public void preparePython() {
@@ -65,19 +65,29 @@ public class PythonSDLActivity extends SDLActivity {
         logger.log("I", TAG, "stdlib=" + stdlib + " encodings=" + new File(stdlib, "encodings").isDirectory());
         logger.log("I", TAG, "renpy.py=" + renpyPy + " exists=" + renpyPy.exists());
 
-        // 关键：start.c 从 ANDROID_PRIVATE 读 main.py，取其内容作为要执行的脚本名。
-        // 官方 main.py 内容就是 "renpy.py"（一行指针）。之前错误地复制了 renpy.py 本体，
-        // 导致 start.c 拿到整个 renpy 源码当文件名 → 启动失败。
+        // CPython 嵌入式运行时把 ANDROID_PRIVATE/main.py 当作 __main__ 源码直接执行
+        // （不是读它的内容当脚本名！）。官方 RAPT 与本项目 ApkBuilder 的标准做法：
+        // 把 renpy.py（顶层入口，含 if __name__ == "__main__": main()）原样复制为 main.py。
+        // 上一版误写成一行 "renpy.py" 指针，被 Python 当表达式求值 →
+        // NameError: name 'renpy' is not defined，游戏脚本根本没启动（见真机日志 21:21:42）。
         File mainPy = new File(sdkBase, "main.py");
-        try {
-            FileOutputStream mf = new FileOutputStream(mainPy, false);
-            mf.write("renpy.py\n".getBytes("UTF-8"));
-            mf.close();
-            logger.log("I", TAG, "main.py 已写入指针: renpy.py");
-        } catch (Exception e) {
-            logger.log("E", TAG, "写 main.py 失败: " + e.getMessage());
+        if (renpyPy.exists()) {
+            copyFile(renpyPy, mainPy);
+            logger.log("I", TAG, "main.py 已从 renpy.py 复制 bytes=" + mainPy.length());
+        } else {
+            logger.log("E", TAG, "致命：renpy.py 不存在，无法生成 main.py");
         }
         new File(sdkBase, "main.pyo").delete();
+        // 清掉上一版「一行指针」残留的字节码缓存，避免 .pyc 被优先加载
+        File pycache = new File(sdkBase, "__pycache__");
+        if (pycache.isDirectory()) {
+            File[] cached = pycache.listFiles();
+            if (cached != null) {
+                for (File f : cached) {
+                    if (f.getName().startsWith("main.") && f.getName().endsWith(".pyc")) f.delete();
+                }
+            }
+        }
 
         // saves 目录必须可写，否则 Ren'Py 创建 security_keys.txt 失败
         if (gameRoot != null) {
