@@ -3,6 +3,12 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（Python 层崩溃捕获 · 真凶③，版本号不变）
+
+- **背景**：22:12 真机日志证明两件事——① `game/ 内容：rpyc=6 rpy=6 文件总数=18`，游戏数据齐全，排除脚本缺失；② `退出抓取完成，匹配 0 行`，该 vivo Android 16 设备限制第三方 App 读 logcat（连自身 tag 都读不到），**此前所有 logcat 抓取方案在此设备全部失效**。而 `onDestroy` 在 1.5 秒后被调用（非 native abort），说明是 Python 脚本层异常令 `main()` 提前返回、SDL 主动 finish，Java/native 钩子都抓不到
+- **真凶③修复（Python 层崩溃捕获，绕开 logcat）**：生成 main.py 时从其 `from __future__` 之后注入钩子——`sys.excepthook` 抓未捕获异常、`atexit` 记录退出、`stdout/stderr` 重定向到文件（Ren'Py bootstrap 的 `print(file=sys.stderr)` 错误不经 excepthook、SystemExit 也跳过 excepthook），全部写入 `crash-traceback.txt`，并纳入「分享日志」一起发出。另把 logcat 崩溃关键行合并进主日志、onDestroy 同步 dump 全量（兜底）
+- **诊断增强**：preparePython 打印 `game/` 目录 rpyc/rpy 数量
+
 ## v0.6.0（日志修复 + 亮色调试器 + 分享，版本号不变）
 
 - **日志改用 `logcat -f` 直接落盘**：此前 logcat 经 Java BufferedReader 中转，native/Python 瞬间崩溃时最后几行（含崩溃栈）来不及写盘；改为 logcat 进程用 `-f` 直接写文件，实时落盘，且**不做 --pid 过滤**以抓到 debuggerd 的 tombstone（native 崩溃栈）。另加双目录保底（外部 files + 内部 files），任一不可写仍有副本，日志头部写写入自检结果

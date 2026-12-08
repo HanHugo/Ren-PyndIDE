@@ -7,10 +7,12 @@ import android.util.Log;
 
 import org.libsdl.app.SDLActivity;
 
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -85,8 +87,44 @@ public class PythonSDLActivity extends SDLActivity {
         // NameError: name 'renpy' is not defined，游戏脚本根本没启动（见真机日志 21:21:42）。
         File mainPy = new File(sdkBase, "main.py");
         if (renpyPy.exists()) {
-            copyFile(renpyPy, mainPy);
-            logger.log("I", TAG, "main.py 已从 renpy.py 复制 bytes=" + mainPy.length());
+            // ★ 崩溃捕获（绕开 Android 16 对 logcat 的限制）★
+            // 真机日志证明此设备 logcat 连自身 tag 都读不到（退出抓取匹配 0 行），
+            // 而 native/Java 钩子都抓不到 Python 层异常（脚本异常只让 main() 提前返回、
+            // SDL 主动 finish，不会崩进程）。所以直接在 Python 层装 sys.excepthook +
+            // atexit，把 traceback 写到日志目录文件，随「分享日志」一起发出。
+            String crashPath = new File(logger.getDir(), "crash-traceback.txt").getAbsolutePath();
+            setEnv("RENPYNDIDE_CRASH_LOG", crashPath);
+            String hook =
+                "\n# === RenPyndIDE 崩溃捕获钩子（IDE 注入，勿改）===\n" +
+                "import sys as _rp_sys, traceback as _rp_tb, os as _rp_os, atexit as _rp_atexit\n" +
+                "_RP_CRASH = _rp_os.environ.get('RENPYNDIDE_CRASH_LOG', './crash-traceback.txt')\n" +
+                "def _rp_dump(tag, text):\n" +
+                "    try:\n" +
+                "        f = open(_RP_CRASH, 'a', encoding='utf-8')\n" +
+                "        f.write('=== ' + tag + ' ===\\n' + text + '\\n'); f.flush(); f.close()\n" +
+                "    except Exception:\n" +
+                "        pass\n" +
+                "def _rp_excepthook(t, v, tb):\n" +
+                "    _rp_dump('UNCAUGHT EXCEPTION', ''.join(_rp_tb.format_exception(t, v, tb)))\n" +
+                "    try:\n" +
+                "        _rp_sys.__excepthook__(t, v, tb)\n" +
+                "    except Exception:\n" +
+                "        pass\n" +
+                "_rp_sys.excepthook = _rp_excepthook\n" +
+                "_rp_atexit.register(lambda: _rp_dump('ATEXIT', '解释器退出（正常结束或 sys.exit）'))\n" +
+                "# stdout/stderr 也重定向到文件：Ren'Py bootstrap 的错误多用 print(file=sys.stderr) 输出，\n" +
+                "# 不经 excepthook；SystemExit 也会跳过 excepthook。这是捕获内部报错的关键。\n" +
+                "try:\n" +
+                "    _rp_out = open(_RP_CRASH, 'a', encoding='utf-8', buffering=1)\n" +
+                "    _rp_sys.stdout = _rp_out\n" +
+                "    _rp_sys.stderr = _rp_out\n" +
+                "except Exception:\n" +
+                "    pass\n" +
+                "_rp_dump('PYTHON START', 'Python ' + _rp_sys.version + ' | renpy.py as __main__')\n" +
+                "# === 钩子结束 ===\n";
+            injectHook(renpyPy, mainPy, hook);
+            logger.log("I", TAG, "main.py 已生成（含 Python 崩溃钩子）bytes=" + mainPy.length());
+            logger.log("I", TAG, "Python 崩溃栈文件: " + crashPath);
         } else {
             logger.log("E", TAG, "致命：renpy.py 不存在，无法生成 main.py");
         }
@@ -161,6 +199,39 @@ public class PythonSDLActivity extends SDLActivity {
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
         } catch (Exception e) {
             Log.e(TAG, "copyFile " + src + " -> " + dst + ": " + e.getMessage());
+        }
+    }
+
+    /**
+     * 把崩溃钩子插入 renpy.py 生成 main.py。
+     * 关键：from __future__ 必须是文件第一条语句（docstring 除外），
+     * 所以钩子要插在最后一个 from __future__ 之后、其余代码之前。
+     */
+    private static void injectHook(File renpyPy, File mainPy, String hook) {
+        try {
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(renpyPy), "UTF-8"))) {
+                String line;
+                while ((line = r.readLine()) != null) sb.append(line).append('\n');
+            }
+            String src = sb.toString();
+            int insertAt = -1;
+            // 找最后一行 from __future__ import（含续行），插到它后面
+            int idx = 0;
+            while ((idx = src.indexOf("from __future__ import", idx)) >= 0) {
+                int eol = src.indexOf('\n', idx);
+                if (eol < 0) eol = src.length();
+                insertAt = eol + 1;
+                idx = eol + 1;
+            }
+            if (insertAt < 0) insertAt = 0; // 没有 future 语句则放最前（renpy.py 一定有）
+            String out = src.substring(0, insertAt) + hook + src.substring(insertAt);
+            try (OutputStream os = new FileOutputStream(mainPy, false)) {
+                os.write(out.getBytes("UTF-8"));
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "injectHook 失败，降级为直接复制: " + e.getMessage());
+            copyFile(renpyPy, mainPy);
         }
     }
 

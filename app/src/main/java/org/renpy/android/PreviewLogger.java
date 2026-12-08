@@ -297,10 +297,11 @@ public final class PreviewLogger {
     public File getLogcatFile() { return logcatFile; }
     public File getDir() { return dir; }
 
-    /** 返回所有存在、可分享的日志文件（结构化 + logcat 原始流 + 内部保底）。 */
+    /** 返回所有存在、可分享的日志文件（结构化 + logcat 原始流 + 内部保底 + Python 崩溃栈）。 */
     public File[] getShareFiles() {
         List<File> out = new ArrayList<>();
-        for (File f : new File[]{logFile, logcatFile, internalLogFile}) {
+        File pyCrash = new File(dir, "crash-traceback.txt");
+        for (File f : new File[]{logFile, logcatFile, internalLogFile, pyCrash}) {
             if (f != null && f.exists() && f.length() > 0 && !out.contains(f)) {
                 out.add(f);
             }
