@@ -58,7 +58,7 @@ object ApkCache {
             config.orientation, config.iconName,
             config.signingMode, config.keyAlias,
             config.storePassword, config.keyPassword,
-            config.live2dEnabled.toString(),
+            config.live2dEnabled.toString(), config.buildMode,
         ).joinToString("\u001f"),
         icon = fileHash(config.iconPath),
         splash = fileHash(config.splashPath),

@@ -7,15 +7,23 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -53,6 +61,10 @@ fun MarkdownText(
     fontSizeScale: Float = 1f,
     color: Color = MaterialTheme.colorScheme.onSurface,
     onLinkClick: (String) -> Unit = {},
+    /** 表格「全屏查看」按钮回调；为 null 时不显示按钮。 */
+    onTableFullscreen: ((List<String>, List<List<String>>) -> Unit)? = null,
+    /** 表格「下载」按钮回调；为 null 时不显示按钮。 */
+    onTableDownload: ((List<String>, List<List<String>>) -> Unit)? = null,
 ) {
     val base = MaterialTheme.typography.bodyMedium.fontSize * fontSizeScale
     val blocks = remember(text) { parseMarkdown(text) }
@@ -62,7 +74,8 @@ fun MarkdownText(
                 is MdBlock.Heading -> MdHeading(block, base, color, onLinkClick)
                 is MdBlock.Paragraph -> MdParagraph(block, base, color, onLinkClick)
                 is MdBlock.Code -> MdCode(block, base)
-                is MdBlock.Table -> MdTable(block, base, color, onLinkClick)
+                is MdBlock.Table -> MdTable(block, base, color, onLinkClick,
+                    onTableFullscreen, onTableDownload)
                 is MdBlock.Quote -> MdQuote(block, base, color, onLinkClick)
                 is MdBlock.ListBlock -> MdList(block, base, color, onLinkClick)
                 is MdBlock.Divider -> HorizontalDivider(
@@ -329,12 +342,44 @@ private fun MdCode(c: MdBlock.Code, base: TextUnit) {
 }
 
 @Composable
-private fun MdTable(t: MdBlock.Table, base: TextUnit, color: Color, onLinkClick: (String) -> Unit) {
+private fun MdTable(
+    t: MdBlock.Table,
+    base: TextUnit,
+    color: Color,
+    onLinkClick: (String) -> Unit,
+    onTableFullscreen: ((List<String>, List<List<String>>) -> Unit)?,
+    onTableDownload: ((List<String>, List<List<String>>) -> Unit)?,
+) {
     if (t.headers.isEmpty()) return
     val cols = t.headers.size
     val borderColor = MaterialTheme.colorScheme.outlineVariant
     val headerBg = MaterialTheme.colorScheme.secondaryContainer
     val scroll = rememberScrollState()
+    // 表格操作条：全屏查看 / 下载（CSV 与 Markdown）。仅在调用方提供回调时显示。
+    if (onTableFullscreen != null || onTableDownload != null) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = base.value.dp * 0.3f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Text(
+                com.renpy.mobile.i18n.t("表格（${t.rows.size} 行）"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            if (onTableFullscreen != null) {
+                IconButton(onClick = { onTableFullscreen(t.headers, t.rows) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.Fullscreen, com.renpy.mobile.i18n.t("全屏查看表格"), Modifier.size(16.dp))
+                }
+            }
+            if (onTableDownload != null) {
+                IconButton(onClick = { onTableDownload(t.headers, t.rows) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.Download, com.renpy.mobile.i18n.t("下载表格"), Modifier.size(16.dp))
+                }
+            }
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()

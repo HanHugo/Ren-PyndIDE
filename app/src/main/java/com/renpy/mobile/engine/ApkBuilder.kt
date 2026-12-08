@@ -1,6 +1,7 @@
 package com.renpy.mobile.engine
 
 import android.content.Context
+import android.util.Base64
 import com.renpy.mobile.installer.BuildToolchainInstaller
 import com.renpy.mobile.installer.Live2dManager
 import com.renpy.mobile.project.ProjectInfo
@@ -54,6 +55,8 @@ object ApkBuilder {
         val keyPassword: String = "android",
         /** 是否注入 Live2D Cubism Core 原生库（需用户已导入 SDK）。 */
         val live2dEnabled: Boolean = true,
+        /** 构建模式：debug 会在生成的游戏 APK 内注入 DebugGameProvider（暴露私有 game 目录），release 不注入。 */
+        val buildMode: String = "release",
     )
 
     data class BuildResult(
@@ -344,6 +347,180 @@ object ApkBuilder {
     }
 
     /**
+     * debug 模式注入到生成游戏工程里的 DocumentsProvider 源码。
+     *
+     * 作用：把游戏私有目录下的 game 文件夹（Ren'Py 调试脚本目录）通过存储访问框架暴露，
+     * 让 AI 助手（ide_game_debug_write）能直接把 .rpy 脚本写进去——游戏下次启动即加载新脚本，
+     * 无需重新打包 APK。仅在 debug 模式注入，release 模式完全不含此类。
+     *
+     * [pkg] 为游戏包名，同时作为 provider 的 authority（${pkg}.debuggame）。
+     */
+    private fun debugProviderJava(pkg: String): String = """
+package $pkg;
+
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.os.CancellationSignal;
+import android.os.ParcelFileDescriptor;
+import android.provider.BaseColumns;
+import android.provider.DocumentsContract;
+import android.provider.DocumentsProvider;
+import java.io.File;
+
+/**
+ * 暴露 Ren'Py 游戏私有调试目录（filesDir/game）给存储访问框架。
+ * 由 RenPyndIDE 的 AI 助手通过 SAF 直接写脚本，实现免重打包热修复。
+ */
+public class DebugGameProvider extends DocumentsProvider {
+    public static final String AUTHORITY = "$pkg.debuggame";
+    private static final String ROOT_ID = "game";
+    private static final String[] ROOT_COLS = {
+        DocumentsContract.Root.COLUMN_ROOT_ID,
+        DocumentsContract.Root.COLUMN_FLAGS,
+        DocumentsContract.Root.COLUMN_TITLE,
+        DocumentsContract.Root.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Root.COLUMN_MIME_TYPES,
+        DocumentsContract.Root.COLUMN_ICON,
+    };
+    private static final String[] DOC_COLS = {
+        BaseColumns._ID,
+        DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+        DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+        DocumentsContract.Document.COLUMN_MIME_TYPE,
+        DocumentsContract.Document.COLUMN_FLAGS,
+        DocumentsContract.Document.COLUMN_SIZE,
+        DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+    };
+
+    @Override public boolean onCreate() { return true; }
+
+    /** Ren'Py 私有 game 目录：filesDir/game，不存在时回退到 filesDir。 */
+    private File rootDir() {
+        File g = new File(getContext().getFilesDir(), "game");
+        if (!g.exists()) g.mkdirs();
+        return g.isDirectory() ? g : getContext().getFilesDir();
+    }
+
+    /** documentId 为相对根目录的斜杠路径；game 表示根本身。 */
+    private File resolve(String id) {
+        if (id == null || id.isEmpty() || id.equals(ROOT_ID)) return rootDir();
+        File base = rootDir();
+        File f = new File(base, id);
+        try {
+            String bp = base.getCanonicalPath();
+            String fp = f.getCanonicalPath();
+            if (!fp.equals(bp) && !fp.startsWith(bp + File.separator)) return null;
+        } catch (Exception e) { return null; }
+        return f;
+    }
+
+    private String docId(File f) {
+        String rel = f.getAbsolutePath().replace(rootDir().getAbsolutePath(), "")
+            .replace(File.separatorChar, '/').replaceAll("^/+", "");
+        return rel.isEmpty() ? ROOT_ID : rel;
+    }
+
+    private String mime(String name) {
+        String ext = name.contains(".") ? name.substring(name.lastIndexOf('.') + 1).toLowerCase() : "";
+        switch (ext) {
+            case "rpy": case "txt": case "rpyc": case "py": return "text/plain";
+            case "png": return "image/png";
+            case "jpg": case "jpeg": return "image/jpeg";
+            case "webp": return "image/webp";
+            case "ogg": case "wav": case "mp3": return "audio/*";
+            default: return "application/octet-stream";
+        }
+    }
+
+    @Override public Cursor queryRoots(String[] projection) {
+        MatrixCursor c = new MatrixCursor(projection == null ? ROOT_COLS : projection);
+        c.newRow()
+            .add(DocumentsContract.Root.COLUMN_ROOT_ID, ROOT_ID)
+            .add(DocumentsContract.Root.COLUMN_FLAGS, DocumentsContract.Root.FLAG_SUPPORTS_CREATE)
+            .add(DocumentsContract.Root.COLUMN_TITLE, "Ren'Py 游戏脚本")
+            .add(DocumentsContract.Root.COLUMN_DOCUMENT_ID, ROOT_ID)
+            .add(DocumentsContract.Root.COLUMN_MIME_TYPES, "*/*");
+        return c;
+    }
+
+    private void addRow(MatrixCursor c, File f) {
+        boolean dir = f.isDirectory();
+        c.newRow()
+            .add(BaseColumns._ID, docId(f).hashCode())
+            .add(DocumentsContract.Document.COLUMN_DOCUMENT_ID, docId(f))
+            .add(DocumentsContract.Document.COLUMN_DISPLAY_NAME, f.getName())
+            .add(DocumentsContract.Document.COLUMN_MIME_TYPE, dir ? DocumentsContract.Document.MIME_TYPE_DIR : mime(f.getName()))
+            .add(DocumentsContract.Document.COLUMN_FLAGS, dir
+                ? DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE
+                : DocumentsContract.Document.FLAG_SUPPORTS_WRITE
+                    | DocumentsContract.Document.FLAG_SUPPORTS_DELETE
+                    | DocumentsContract.Document.FLAG_SUPPORTS_RENAME)
+            .add(DocumentsContract.Document.COLUMN_SIZE, dir ? 0L : f.length())
+            .add(DocumentsContract.Document.COLUMN_LAST_MODIFIED, f.lastModified());
+    }
+
+    @Override public Cursor queryDocument(String documentId, String[] projection) {
+        MatrixCursor c = new MatrixCursor(projection == null ? DOC_COLS : projection);
+        File f = resolve(documentId);
+        if (f != null) addRow(c, f);
+        return c;
+    }
+
+    @Override public Cursor queryChildDocuments(String parentId, String[] projection, String sortOrder) {
+        MatrixCursor c = new MatrixCursor(projection == null ? DOC_COLS : projection);
+        File d = resolve(parentId);
+        if (d != null && d.isDirectory()) {
+            File[] fs = d.listFiles();
+            if (fs != null) for (File f : fs) addRow(c, f);
+        }
+        return c;
+    }
+
+    @Override public String getDocumentType(String documentId) {
+        File f = resolve(documentId);
+        if (f == null) return "application/octet-stream";
+        return f.isDirectory() ? DocumentsContract.Document.MIME_TYPE_DIR : mime(f.getName());
+    }
+
+    @Override public ParcelFileDescriptor openDocument(String documentId, String mode, CancellationSignal signal) throws java.io.FileNotFoundException {
+        File f = resolve(documentId);
+        if (f == null) throw new java.io.FileNotFoundException(documentId);
+        int m = ParcelFileDescriptor.MODE_READ_ONLY;
+        if (mode != null && (mode.contains("w") || mode.contains("t")))
+            m = ParcelFileDescriptor.MODE_READ_WRITE | ParcelFileDescriptor.MODE_CREATE | ParcelFileDescriptor.MODE_TRUNCATE;
+        return ParcelFileDescriptor.open(f, m);
+    }
+
+    @Override public String createDocument(String parentId, String mimeType, String displayName) {
+        File d = resolve(parentId);
+        if (d == null || !d.isDirectory()) return null;
+        File f = new File(d, displayName);
+        try {
+            if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) { if (!f.mkdirs()) return null; }
+            else { if (!f.createNewFile()) return null; }
+        } catch (Exception e) { return null; }
+        return docId(f);
+    }
+
+    @Override public void deleteDocument(String documentId) {
+        File f = resolve(documentId);
+        if (f != null) deleteRec(f);
+    }
+    private void deleteRec(File f) {
+        if (f.isDirectory()) { File[] fs = f.listFiles(); if (fs != null) for (File c : fs) deleteRec(c); }
+        f.delete();
+    }
+
+    @Override public String renameDocument(String documentId, String displayName) {
+        File f = resolve(documentId);
+        if (f == null || f.getParentFile() == null) return null;
+        File t = new File(f.getParentFile(), displayName);
+        return f.renameTo(t) ? docId(t) : null;
+    }
+}
+""".trimIndent()
+
+    /**
      * 生成 Termux Python 驱动脚本。
      *
      * 关键适配：
@@ -391,6 +568,13 @@ object ApkBuilder {
         val storePass = if (customSign) config.storePassword else "android"
         val keyPass = if (customSign) config.keyPassword else "android"
 
+        // debug 模式：把生成的 DebugGameProvider.java 以 base64 注入驱动脚本，
+        // 由 _patch_gradle 在工程生成后写入 src/main/java 并改 AndroidManifest。
+        val debugMode = config.buildMode == "debug"
+        val debugProviderB64 = if (debugMode)
+            Base64.encodeToString(debugProviderJava(config.packageName).toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        else ""
+
         // 用 Python 单引号字符串注入路径（Android 路径无单引号，转义反斜杠即可）。
         fun pyq(s: String) = "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
         return """
@@ -424,6 +608,9 @@ KEY_PASS     = __KEY_PASS__
 CUSTOM_SIGN  = __CUSTOM_SIGN__
 LIVE2D_CORE_DIR = __LIVE2D_CORE_DIR__
 LIVE2D_ENABLED  = __LIVE2D_ENABLED__
+DEBUG_MODE      = __DEBUG_MODE__
+DEBUG_PROVIDER_B64 = __DEBUG_PROVIDER_B64__
+GAME_PKG        = __GAME_PKG__
 
 os.environ["JAVA_HOME"] = JAVA_HOME
 os.environ["ANDROID_HOME"] = ANDROID_SDK
@@ -657,6 +844,38 @@ class BuilderInterface(riface.Interface):
         subprocess.check_call(args, cwd=plat.RAPT_PATH)
     def _patch_gradle(self):
         proj = plat.path("project")
+        # ===== debug 模式：注入 DebugGameProvider =====
+        # 把游戏私有 game 目录通过 SAF 暴露，AI 可直接写脚本免重打包。
+        # 全部包在 try 里：任何结构差异都只警告，绝不让 debug 注入拖垮正常打包。
+        if DEBUG_MODE and DEBUG_PROVIDER_B64:
+            try:
+                import base64
+                java_src = base64.b64decode(DEBUG_PROVIDER_B64).decode("utf-8")
+                pkg_dir = os.path.join(proj, "app", "src", "main", "java", GAME_PKG.replace(".", "/"))
+                os.makedirs(pkg_dir, exist_ok=True)
+                with open(os.path.join(pkg_dir, "DebugGameProvider.java"), "w", encoding="utf-8") as jf:
+                    jf.write(java_src)
+                log("debug: injected DebugGameProvider.java")
+                # AndroidManifest.xml 注册 provider（在 </application> 前插入）
+                mf = os.path.join(proj, "app", "src", "main", "AndroidManifest.xml")
+                if os.path.isfile(mf):
+                    mtxt = open(mf, encoding="utf-8").read()
+                    if "DebugGameProvider" not in mtxt:
+                        # 不设 MANAGE_DOCUMENTS（系统签名权限）——否则 IDE 自身用 ContentResolver
+                        # 直接写 document URI 会被权限拦截，AI 热修就失败了。exported=true 即可。
+                        prov = ('<provider android:name=".DebugGameProvider" '
+                                'android:authorities="' + GAME_PKG + '.debuggame" '
+                                'android:exported="true" '
+                                'android:grantUriPermissions="true">'
+                                '<intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" />'
+                                '</intent-filter></provider>')
+                        mtxt = mtxt.replace("</application>", prov + "</application>")
+                        open(mf, "w", encoding="utf-8").write(mtxt)
+                        log("debug: registered DebugGameProvider in manifest")
+                else:
+                    log("WARN debug: AndroidManifest.xml not found at " + mf)
+            except Exception as e:
+                log("WARN debug provider injection failed: " + str(e)[:200])
         gp = os.path.join(proj, "gradle.properties")
         lp = os.path.join(proj, "local.properties")
         with open(gp, "a") as f:
@@ -904,6 +1123,9 @@ log("DONE")
             .replace("__CUSTOM_SIGN__", if (customSign) "True" else "False")
             .replace("__LIVE2D_CORE_DIR__", pyq(live2dCoreDir))
             .replace("__LIVE2D_ENABLED__", if (live2dEnabled) "True" else "False")
+            .replace("__DEBUG_MODE__", if (debugMode) "True" else "False")
+            .replace("__DEBUG_PROVIDER_B64__", pyq(debugProviderB64))
+            .replace("__GAME_PKG__", pyq(config.packageName))
     }
 
     /** 定位 RAPT 目录：filesDir/sdk/8.6.1/rapt/。 */

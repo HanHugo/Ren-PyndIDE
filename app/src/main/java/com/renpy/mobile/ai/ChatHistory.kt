@@ -23,6 +23,8 @@ object ChatHistory {
         val ts: Long = System.currentTimeMillis(),
         /** 思考卡片累计耗时（毫秒），随消息持久化。 */
         val thinkMs: Long = 0L,
+        /** 随该消息发送的图片/音频/文件（本地路径快照，可长期预览）。 */
+        val attachments: List<ChatAttachment> = emptyList(),
     )
 
     data class Session(
@@ -52,12 +54,19 @@ object ChatHistory {
                         val m = ma.getJSONObject(j)
                         val kind = runCatching { Kind.valueOf(m.optString("kind")) }
                             .getOrDefault(Kind.ASSISTANT)
+                        val atts = mutableListOf<ChatAttachment>()
+                        m.optJSONArray("attachments")?.let { aa ->
+                            for (k in 0 until aa.length()) {
+                                aa.optJSONObject(k)?.let { ChatAttachment.fromJson(it) }?.let { atts += it }
+                            }
+                        }
                         msgs += Msg(
                             kind = kind,
                             text = m.optString("text"),
                             quote = m.optString("quote").takeIf { it.isNotEmpty() },
                             ts = m.optLong("ts"),
                             thinkMs = m.optLong("thinkMs"),
+                            attachments = atts,
                         )
                     }
                 }
@@ -83,6 +92,11 @@ object ChatHistory {
                     if (!m.quote.isNullOrEmpty()) put("quote", m.quote)
                     put("ts", m.ts)
                     if (m.thinkMs > 0) put("thinkMs", m.thinkMs)
+                    if (m.attachments.isNotEmpty()) {
+                        put("attachments", JSONArray().apply {
+                            for (a in m.attachments) put(ChatAttachment.toJson(a))
+                        })
+                    }
                 })
             }
             arr.put(JSONObject().apply {

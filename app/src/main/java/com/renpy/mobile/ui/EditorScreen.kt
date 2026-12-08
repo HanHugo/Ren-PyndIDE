@@ -489,6 +489,11 @@ fun EditorScreen(
                                     fileName = currentTab.fileName,
                                     modifier = Modifier.fillMaxSize(),
                                 )
+                                FileKind.KEYSTORE -> KeystoreViewer(
+                                    path = currentTab.path,
+                                    fileName = currentTab.fileName,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                                 else -> CodeEditor(
                                     code = currentTab.content,
                                     onCodeChange = { newText ->

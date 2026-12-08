@@ -10,8 +10,19 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import androidx.core.content.FileProvider
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,13 +46,23 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.InstallMobile
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.SnackbarDuration
+import com.renpy.mobile.ui.theme.LocalMessenger
+import com.renpy.mobile.ui.theme.MessageTone
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.History
@@ -49,6 +70,10 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Reply
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
@@ -71,7 +96,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -89,7 +116,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -98,14 +127,22 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.renpy.mobile.ai.AgentLoop
+import com.renpy.mobile.ai.AiAttachment
+import com.renpy.mobile.ai.ChatAttachment
 import com.renpy.mobile.ai.AiConfig
 import com.renpy.mobile.ai.AiPrefs
 import com.renpy.mobile.ai.ChatHistory
+import com.renpy.mobile.ai.LlmClient
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.ui.theme.reduceMotion
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import android.widget.Toast
 import com.renpy.mobile.i18n.t
 import com.renpy.mobile.ui.theme.roundedShape
 
@@ -133,6 +170,7 @@ fun AiAssistantPanel(
     var working by remember { mutableStateOf(false) }
     var input by remember { mutableStateOf("") }
     var pendingQuestion by remember { mutableStateOf<Pair<String, List<String>>?>(null) }
+    var customAnswer by remember { mutableStateOf("") }
     var pendingAnswer by remember { mutableStateOf<kotlinx.coroutines.CompletableDeferred<String>?>(null) }
     var agentRef by remember { mutableStateOf<AgentLoop?>(null) }
     var currentTurn by remember { mutableStateOf(-1) }
@@ -158,6 +196,55 @@ fun AiAssistantPanel(
     var clearAllConfirm by remember { mutableStateOf(false) }
     var linkTarget by remember { mutableStateOf<String?>(null) }
 
+    // ── 多模态附件（图片/音频/文件）──
+    val pendingAttachments = remember { mutableStateListOf<AiAttachment>() }
+    var showAttachMenu by remember { mutableStateOf(false) }
+    // 点击已发送附件后弹出的全屏预览目标（图片显示原图 / 音频播放）。
+    var previewAttachment by remember { mutableStateOf<ChatAttachment?>(null) }
+    // 表格全屏查看：headers + rows；下载：导出内容 + 建议文件名
+    var fullscreenTable by remember { mutableStateOf<Pair<List<String>, List<List<String>>>?>(null) }
+    var tableDownload by remember { mutableStateOf<Pair<String, String>?>(null) } // content to fileName
+    // 长文本全文查看：title + 完整正文（AI/用户消息截断后点「全文」打开）
+    var fullscreenText by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // 应用内浏览器：AI 通过 ide_webview 打开，用户也可从工具栏按钮自己打开
+    var webViewTarget by remember { mutableStateOf<String?>(null) }
+    val saveTableLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/*")
+    ) { uri ->
+        if (uri != null) {
+            tableDownload?.let { (content, _) ->
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) }
+                    Toast.makeText(context, t("表格已保存"), Toast.LENGTH_SHORT).show()
+                }.onFailure { Toast.makeText(context, t("保存失败：{0}", it.message ?: ""), Toast.LENGTH_SHORT).show() }
+            }
+        }
+        tableDownload = null
+    }
+
+    fun addPickedUri(uri: android.net.Uri) {
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { AiAttachment.fromUri(context, uri) }
+            }
+            result.onSuccess { pendingAttachments.add(it) }
+                .onFailure { e ->
+                    Toast.makeText(context, e.message ?: t("无法读取该文件"), Toast.LENGTH_SHORT).show()
+                }
+        }
+    }
+
+    // 系统选择器：图片 / 音频 / 任意文件（可多选）
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris?.forEach(::addPickedUri)
+    }
+    val pickAudio = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris?.forEach(::addPickedUri)
+    }
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris?.forEach(::addPickedUri)
+    }
+
     val listState = rememberLazyListState()
     // 自动跟随底部：只由「是否真的贴在底部」这一几何事实决定，不依赖手势类型。
     // 底部微调不打断、上翻才暂停、滑回底部自动恢复——全程无需任何按钮。
@@ -177,7 +264,10 @@ fun AiAssistantPanel(
         val session = sessions.firstOrNull { it.id == id } ?: return
         session.msgs.clear()
         messages.filter { it.kind.keepInHistory() }.forEach {
-            session.msgs += ChatHistory.Msg(it.kind.toHistory(), it.text, it.quote, it.ts, it.thinkMs)
+            session.msgs += ChatHistory.Msg(
+                kind = it.kind.toHistory(), text = it.text, quote = it.quote,
+                ts = it.ts, thinkMs = it.thinkMs, attachments = it.attachments,
+            )
         }
         session.updatedAt = System.currentTimeMillis()
         if (session.msgs.isNotEmpty() && session.title == "新会话") {
@@ -197,7 +287,20 @@ fun AiAssistantPanel(
         pendingAnswer?.complete("")
         pendingAnswer = null
         pendingQuestion = null
+        customAnswer = ""
         working = false
+    }
+
+    // 离开项目/销毁面板时：若 AI 仍在输出，先把当前已生成的正文/思考落盘，避免中途退出丢失内容。
+    // 注意面板切换（文件树<->AI）不销毁组合，不会触发这里；只有真正离开编辑器才触发。
+    DisposableEffect(Unit) {
+        onDispose {
+            if (working) {
+                agentRef?.cancel()
+                agentRef = null
+                persistCurrent()
+            }
+        }
     }
 
     fun loadSession(id: String?) {
@@ -211,7 +314,8 @@ fun AiAssistantPanel(
         stickToBottom = true
         if (target != null) {
             target.msgs.forEach {
-                messages += ChatMessage(it.kind.fromHistory(), it.text, quote = it.quote, ts = it.ts, thinkMs = it.thinkMs)
+                messages += ChatMessage(it.kind.fromHistory(), it.text, quote = it.quote,
+                    ts = it.ts, thinkMs = it.thinkMs, attachments = it.attachments)
             }
         }
     }
@@ -236,7 +340,8 @@ fun AiAssistantPanel(
             val target = sessions.firstOrNull { it.id == activeSessionId } ?: sessions.first()
             activeSessionId = target.id
             target.msgs.forEach {
-                messages += ChatMessage(it.kind.fromHistory(), it.text, quote = it.quote, ts = it.ts, thinkMs = it.thinkMs)
+                messages += ChatMessage(it.kind.fromHistory(), it.text, quote = it.quote,
+                    ts = it.ts, thinkMs = it.thinkMs, attachments = it.attachments)
             }
         }
     }
@@ -244,36 +349,60 @@ fun AiAssistantPanel(
     // 每次回到面板时刷新配置状态
     LaunchedEffect(Unit) { configured = AiConfig.isConfigured(context) }
 
+    // 用户手指正按在消息列表上：此时暂停自动滚动，避免滚动动画抢占手势——
+    // 这是「AI 思考时思考卡点不动 / 有时整个列表滑不动」的根因：thinkMs 每 0.5s 变化
+    // 触发 animateScrollToItem 动画，动画期间的用户点击/拖动会被滚动消费掉。
+    var listInteracting by remember { mutableStateOf(false) }
+
     // 跟随状态完全由几何位置驱动：滑离底部→暂停，滑回底部→自动恢复。
     // 用 distinctUntilChanged 去重，避免滚动过程中的重复发射频繁重组。
     LaunchedEffect(Unit) {
         snapshotFlow { atBottom }
             .distinctUntilChanged()
             .collect { bottom ->
-                if (!autoScrolling.get()) stickToBottom = bottom
+                if (!autoScrolling.get() && !listInteracting) stickToBottom = bottom
             }
     }
-    // 内容指纹：文本长度 + 思考时长（按 0.5s 粒度）都算进去，这样思考卡片实时增长也会跟随。
-    val scrollFingerprint = messages.fold(0L) { acc, m -> acc + m.text.length + m.thinkMs / 500 }
-    // 新内容/思考增长时自动下滑到底部（含思考），仅当用户确实离开了底部才不跟随。
+    // 内容指纹只算「正文」文本长度：思考卡折叠时高度不变，把 thinkMs 算进来会每 0.5 秒
+    // 触发一次滚动动画，正好抢走用户的点击/滑动手势。正文增量才需要跟随到底部。
+    val scrollFingerprint = messages.fold(0L) { acc, m ->
+        acc + if (m.kind == ChatKind.ASSISTANT || m.kind == ChatKind.USER) m.text.length else 0
+    }
+    // 新正文增长时自动下滑到底部：用瞬时 scrollToItem 而非动画，且用户正在触摸时完全不抢手势。
     LaunchedEffect(messages.size, scrollFingerprint) {
-        if (stickToBottom && messages.isNotEmpty()) {
+        if (stickToBottom && !listInteracting && messages.isNotEmpty()) {
             autoScrolling.set(true)
             try {
-                runCatching { listState.animateScrollToItem(messages.lastIndex) }
+                runCatching { listState.scrollToItem(messages.lastIndex) }
             } finally {
                 autoScrolling.set(false)
             }
         }
     }
+    // 结果卡片（APK）强制展示请求：卡片是"结果"，无论用户此前滑到哪里都必须滚到底部呈现。
+    // 过去只靠 messages.size 触发滚动，但 force 卡片是 removeAt+add（size 不变），
+    // 导致卡片加好了却滚不过去，用户以为「AI 没发卡片」。用独立计数器彻底解决。
+    var revealCardRequest by remember { mutableStateOf(0) }
+    LaunchedEffect(revealCardRequest) {
+        if (revealCardRequest > 0 && messages.isNotEmpty()) {
+            stickToBottom = true
+            runCatching { listState.scrollToItem(messages.lastIndex) }
+        }
+    }
 
-    fun ensureAgent(ownerSession: String?): AgentLoop {
+    fun ensureAgent(
+        ownerSession: String?,
+        initialHistory: List<LlmClient.Message> = emptyList(),
+        turnOffset: Int = 0,
+    ): AgentLoop {
         agentRef?.let { return it }
         // 捕获本 agent 所属会话 ID：事件回调据此过滤，切会话后旧 agent 的在途事件一律丢弃。
         val boundSession = ownerSession
         val a = AgentLoop(
             context = context,
             projectPath = project.path,
+            initialHistory = initialHistory,
+            turnOffset = turnOffset,
             onEvent = { ev ->
                 // 串台防护：若当前会话已不是本 agent 所属会话，丢弃在途事件。
                 if (boundSession != activeSessionId) return@AgentLoop
@@ -326,14 +455,56 @@ fun AiAssistantPanel(
                         if (ev.tool != AgentLoop.ASK_USER)
                             messages.add(ChatMessage(ChatKind.TOOL_DONE, "${ev.tool}: ${ev.summary.take(80)}"))
                     }
+                    is AgentLoop.AgentEvent.ApkBuilt -> {
+                        // AI 打包成功 / 主动展示 → 生成可安装/分享的游戏卡片。
+                        // 去重键统一用「名称+版本+包名」：同一游戏的打包卡与主动展示卡能匹配到同一张，
+                        // 否则打包卡用 apkPath、展示卡用 name|version|pkg，永远匹配不上 → 刷出两张且展示卡无 APK。
+                        val dedupKey = "${ev.appName}|${ev.version}|${ev.packageName}"
+                        val sameKey: (ChatMessage) -> Boolean = { m ->
+                            m.kind == ChatKind.APK && m.apkInfo?.let { i ->
+                                "${i.appName}|${i.version}|${i.packageName}" == dedupKey
+                            } == true
+                        }
+                        val existing = messages.indexOfLast(sameKey)
+                        // 关键修复：主动要卡片时若本轮没解析到 APK（游戏卡片工具查不到 apk-out），
+                        // 不能把已打包卡片的 apkPath 抹成空——否则明明打包成功却显示「尚未打包」。
+                        // 合并策略：新事件缺的字段从旧卡片继承，只更新非空的字段。
+                        val inherited = if (existing >= 0) messages[existing].apkInfo else null
+                        val merged = ApkCardInfo(
+                            apkPath = ev.apkPath.ifBlank { inherited?.apkPath ?: "" },
+                            appName = ev.appName.ifBlank { inherited?.appName ?: "" },
+                            version = ev.version.ifBlank { inherited?.version ?: "" },
+                            packageName = ev.packageName.ifBlank { inherited?.packageName ?: "" },
+                            iconPath = ev.iconPath.ifBlank { inherited?.iconPath ?: "" },
+                            sizeBytes = if (ev.sizeBytes > 0) ev.sizeBytes else inherited?.sizeBytes ?: 0L,
+                        )
+                        val fresh = ChatMessage(ChatKind.APK, "${merged.appName} v${merged.version}", apkInfo = merged)
+                        if (existing >= 0) {
+                            // 用户主动要卡片（force）：刷新已有卡片并移到最新位置，确保这次一定看得到。
+                            // 打包成功附带的重复（force=false）：直接跳过，避免同一次打包刷出多张。
+                            if (ev.force) {
+                                messages.removeAt(existing)
+                                messages.add(fresh)
+                                revealCardRequest++
+                            }
+                        } else {
+                            messages.add(fresh)
+                            // 首次生成的卡片也要强制滚到可见区（用户可能正上滑看旧消息）。
+                            revealCardRequest++
+                        }
+                    }
+                    is AgentLoop.AgentEvent.WebViewRequested -> {
+                        webViewTarget = ev.url
+                    }
                     is AgentLoop.AgentEvent.AskUser -> {
                         pendingQuestion = ev.question to ev.options
+                        customAnswer = ""
                         pendingAnswer = kotlinx.coroutines.CompletableDeferred()
                     }
                     is AgentLoop.AgentEvent.Error -> {
                         // 「已停止生成」是主动取消，不作为错误气泡展示。
                         if (ev.message != "已停止生成")
-                            messages.add(ChatMessage(ChatKind.ERROR, ev.message))
+                            messages.add(ChatMessage(ChatKind.ERROR, ev.message, errorKind = ev.kind))
                     }
                     is AgentLoop.AgentEvent.ContextCompressed -> {
                         // 用一个轻量状态条提示用户上下文已压缩（不入库）
@@ -344,14 +515,11 @@ fun AiAssistantPanel(
                     is AgentLoop.AgentEvent.Done -> {
                         val idx = messages.indexOfLast { it.kind == ChatKind.STATUS }
                         if (idx >= 0) messages.removeAt(idx)
-                        // 消息级去重：若当前轮的正文与思考高度重合（中转站把同一段既塞
-                        // reasoning_content 又塞 content），删除思考卡，保留正文答案。
-                        // 逐字流式下片段级去重会漏判，必须在整轮结束后按整段相似度兜底。
-                        dedupeReasonVsBody(currentTurn, messages)
-                        val summary = if (ev.changedFiles.isNotEmpty())
-                            "完成。改动文件：${ev.changedFiles.joinToString()}"
-                        else ev.summary.ifBlank { t("完成") }
-                        messages.add(ChatMessage(ChatKind.DONE, summary))
+                        // 只清理内容完全相同的重复正文气泡；思考卡一律保留。
+                        dedupeDuplicateBodies(messages)
+                        // 不再生成 DONE 完成卡片：它曾把 ev.summary（正文全文）再显示一遍，
+                        // 用户明确要求直接删掉这张「内容完全重复」的卡片。
+                        // 改动文件信息已由每条 TOOL_DONE 卡片逐条展示，无需额外汇总卡。
                     }
                 }
             },
@@ -364,6 +532,7 @@ fun AiAssistantPanel(
                 pendingAnswer?.complete("")
                 pendingAnswer = null
                 pendingQuestion = null
+                customAnswer = ""
                 working = false
             },
         )
@@ -372,7 +541,19 @@ fun AiAssistantPanel(
     }
 
     fun send(text: String, quote: String? = null) {
-        val goal = text.trim()
+        // 快照本轮附件：发送后清空 UI 暂存，但本轮 agent 与消息展示继续持有。
+        val thisAttachments = pendingAttachments.toMutableList()
+        var goal = text.trim()
+        // 长消息（≥500 字）自动转成 TXT 文件随消息发给 AI：
+        // 正文用一句引导语，完整内容放进 TXT 附件（LlmClient 会把文本附件正文读给模型），
+        // 这样既不让超长文本撑满聊天气泡，模型又能拿到全文。
+        if (goal.length >= LONG_MESSAGE_TO_TXT) {
+            val fileName = "长消息_${java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.getDefault()).format(java.util.Date())}.txt"
+            thisAttachments += AiAttachment.fromText(fileName, goal)
+            goal = t("我把一段 {0} 字的内容存成了 TXT 文件（附件 {1}），请读取该文件的完整内容并按其中的要求处理。", goal.length, fileName)
+        }
+        // 仅附件无文字时，补一句引导语让模型分析附件内容。
+        if (goal.isEmpty() && thisAttachments.isNotEmpty()) goal = t("请分析我附加的文件内容")
         if (goal.isEmpty() || working) return
         if (!AiConfig.isConfigured(context)) {
             configured = false
@@ -380,7 +561,25 @@ fun AiAssistantPanel(
             return
         }
         focus.clearFocus()
-        messages.add(ChatMessage(ChatKind.USER, goal, quote = quote))
+
+        // ── 修复失忆：在追加本轮 USER 之前，把当前会话此前的 USER/ASSISTANT 纯文本
+        // 快照为 LLM 历史，交给新建的 AgentLoop。只保留对话正文，过滤思考/工具/状态/
+        // 错误气泡，避免污染上下文；取最近 30 条，剩余由 AgentLoop 的压缩器兜底。
+        val historySnapshot = messages
+            .filter { it.kind == ChatKind.USER || it.kind == ChatKind.ASSISTANT }
+            .takeLast(30)
+            .map { m ->
+                val content = if (m.kind == ChatKind.USER && !m.quote.isNullOrBlank())
+                    "${t("引用：")}「${m.quote}」\n${m.text}" else m.text
+                LlmClient.Message(
+                    role = if (m.kind == ChatKind.USER) "user" else "assistant",
+                    content = content,
+                )
+            }
+
+        // 落盘附件为可持久化快照（filesDir），历史重载后仍能预览原图/播放音频。
+        val chatAttachments = thisAttachments.map { ChatAttachment.from(it, context) }
+        messages.add(ChatMessage(ChatKind.USER, goal, quote = quote, attachments = chatAttachments))
         // 若在历史里尚无会话，建一个
         if (activeSessionId == null) {
             val s = ChatHistory.newSession()
@@ -390,15 +589,22 @@ fun AiAssistantPanel(
         }
         input = ""
         pendingQuote = null
+        pendingAttachments.clear()
         working = true
         // 捕获本轮会话：事件守卫用它过滤旧 agent 的在途事件；新一轮强制重建 agent 以清空内部 messages。
         val thisRunSession = activeSessionId
+        // 轮次号跨 agent 重建保持全局唯一：取当前会话已有消息的最大 turn + 1。
+        // 否则新 agent 从 turn=1 重新计数，其 TextDelta 会按 turn=1 找到上一轮遗留的
+        // ASSISTANT 气泡并把正文 append 上去，表现为「两次回答粘在一起」。
+        val turnOffset = (messages.filter { it.turn >= 0 }.maxOfOrNull { it.turn } ?: -1) + 1
         agentRef = null
         scope.launch {
-            val agent = ensureAgent(thisRunSession)
-            agent.run(goal)
+            val agent = ensureAgent(thisRunSession, historySnapshot, turnOffset)
+            agent.run(goal, thisAttachments)
             // 仅当仍是本轮会话时才复位与落盘，避免切会话后旧协程误写。
             if (thisRunSession == activeSessionId) {
+                // 兜底清理重复正文气泡（覆盖 error / 主动停止等非常规结束路径）。
+                dedupeDuplicateBodies(messages)
                 working = false
                 persistCurrent()
             }
@@ -416,11 +622,13 @@ fun AiAssistantPanel(
     // 搜索结果定位：点击上一条/下一条时滚动到对应消息
     fun jumpSearch(delta: Int) {
         if (shownMessages.isEmpty()) return
-        val currentId = runCatching { listState.firstVisibleItemIndex }
-            .getOrDefault(0)
-        val currentShown = shownMessages.getOrNull(currentId)?.id
-        val idxInShown = shownMessages.indexOfFirst { it.id == currentShown }
-        var next = (if (idxInShown >= 0) idxInShown else 0) + delta
+        // firstVisibleItemIndex 是「完整列表」索引；先据此拿到可见消息的 id，
+        // 再到「过滤列表」里定位，避免两个列表的索引混用导致跳转错位。
+        val firstVisible = runCatching { listState.firstVisibleItemIndex }.getOrDefault(0)
+        val visibleId = messages.getOrNull(firstVisible)?.id
+        var idxInShown = shownMessages.indexOfFirst { it.id == visibleId }
+        if (idxInShown < 0) idxInShown = 0
+        var next = idxInShown + delta
         next = ((next % searchMatchCount) + searchMatchCount) % searchMatchCount
         val target = shownMessages[next]
         val realIndex = messages.indexOfFirst { it.id == target.id }
@@ -451,6 +659,9 @@ fun AiAssistantPanel(
                         color = if (configured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         maxLines = 1,
                     )
+                }
+                IconButton(onClick = { webViewTarget = "https://www.bing.com" }) {
+                    Icon(Icons.Filled.Public, t("应用内浏览器"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = { showSearch = !showSearch }) {
                     Icon(Icons.Filled.Search, t("搜索聊天记录"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -554,7 +765,18 @@ fun AiAssistantPanel(
             } else {
                 LazyColumn(
                     state = listState,
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    modifier = Modifier.fillMaxWidth().weight(1f)
+                        // 记录用户是否正触摸列表：按下期间暂停自动滚动跟随，松开后恢复。
+                        // 这样滑动/点击卡片时不会被自动滚动动画打断，解决「滑不动 / 点不动」。
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                listInteracting = true
+                                // 直到所有手指抬起/取消才恢复自动跟随
+                                waitForUpOrCancellation()
+                                listInteracting = false
+                            }
+                        },
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -571,10 +793,27 @@ fun AiAssistantPanel(
                             isStreaming = isStreaming,
                             fontSizeScale = fontSizeScale,
                             thinkCardAlpha = thinkCardAlpha,
-                            onQuote = { pendingQuote = it },
+                            onQuote = { pendingQuote = quoteOf(it) },
+                            onReply = { target ->
+                                // 回复：带昵称前缀 + 完整引用内容（含图片/原引用），保证二次引用不丢来源。
+                                val who = if (target.kind == ChatKind.USER) t("你") else t("AI")
+                                pendingQuote = "${t("回复")} $who：${quoteOf(target)}"
+                            },
                             onDelete = { deleteTarget = it },
                             onCopy = { clipboard.setText(AnnotatedString(it)); },
                             onLinkClick = { linkTarget = it },
+                            onOpenSettings = onOpenSettings,
+                            onOpenAttachment = { previewAttachment = it },
+                            onTableFullscreen = { h, r -> fullscreenTable = h to r },
+                            onTableDownload = { h, r ->
+                                val csv = tableToCsv(h, r)
+                                tableDownload = csv to "table_${System.currentTimeMillis()}.csv"
+                                saveTableLauncher.launch("table_${System.currentTimeMillis()}.csv")
+                            },
+                            onOpenFullText = { m ->
+                                val title = if (m.kind == ChatKind.USER) t("你发送的消息") else t("AI 的回复")
+                                fullscreenText = title to m.text
+                            },
                         )
                     }
                 }
@@ -634,6 +873,38 @@ fun AiAssistantPanel(
                                     }
                                 }
                             }
+                            // 常驻自定义输入框：选项都不合适时，用户直接填写自己的答案提交。
+                            Spacer(Modifier.height(10.dp))
+                            Text(t("或直接输入你的回答："), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                OutlinedTextField(
+                                    value = customAnswer,
+                                    onValueChange = { customAnswer = it },
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 96.dp),
+                                    placeholder = { Text(t("输入你的回答…")) },
+                                    maxLines = 3,
+                                    shape = roundedShape(14.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                FilledIconButton(
+                                    onClick = {
+                                        val ans = customAnswer.trim()
+                                        if (ans.isNotEmpty()) {
+                                            pendingAnswer?.complete(ans)
+                                            pendingAnswer = null
+                                            pendingQuestion = null
+                                            customAnswer = ""
+                                        }
+                                    },
+                                    enabled = customAnswer.isNotBlank(),
+                                    shape = roundedShape(16.dp),
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(Icons.Filled.Send, t("发送回答"))
+                                }
+                            }
                         }
                     }
                 }
@@ -662,7 +933,44 @@ fun AiAssistantPanel(
                             }
                         }
                     }
+                    // 待发送附件 chips（可逐个移除）
+                    if (pendingAttachments.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            pendingAttachments.forEach { a ->
+                                PendingAttachmentChip(attachment = a, onRemove = { pendingAttachments.remove(a) })
+                            }
+                        }
+                    }
                     Row(verticalAlignment = Alignment.Bottom) {
+                        // 附件按钮：弹出类型选择（图片 / 音频 / 文件），可多选
+                        Box {
+                            IconButton(onClick = { showAttachMenu = true },
+                                modifier = Modifier.size(48.dp)) {
+                                Icon(Icons.Filled.AttachFile, t("添加附件"))
+                            }
+                            DropdownMenu(expanded = showAttachMenu,
+                                onDismissRequest = { showAttachMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(t("添加图片")) },
+                                    leadingIcon = { Icon(Icons.Filled.Image, null) },
+                                    onClick = { showAttachMenu = false; pickImage.launch("image/*") },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(t("添加音频")) },
+                                    leadingIcon = { Icon(Icons.Filled.AudioFile, null) },
+                                    onClick = { showAttachMenu = false; pickAudio.launch("audio/*") },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(t("添加文件")) },
+                                    leadingIcon = { Icon(Icons.Filled.AttachFile, null) },
+                                    onClick = { showAttachMenu = false; pickFile.launch("*/*") },
+                                )
+                            }
+                        }
                         OutlinedTextField(
                             value = input, onValueChange = { input = it },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 120.dp),
@@ -677,8 +985,8 @@ fun AiAssistantPanel(
                             }
                         } else {
                             FilledIconButton(onClick = { send(input, pendingQuote) },
-                                enabled = input.isNotBlank(), shape = roundedShape(16.dp),
-                                modifier = Modifier.size(48.dp)) {
+                                enabled = input.isNotBlank() || pendingAttachments.isNotEmpty(),
+                                shape = roundedShape(16.dp), modifier = Modifier.size(48.dp)) {
                                 Icon(Icons.Filled.Send, t("发送"))
                             }
                         }
@@ -854,21 +1162,155 @@ fun AiAssistantPanel(
                 text = { Text(url) },
                 confirmButton = {
                     TextButton(onClick = {
-                        runCatching {
-                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                android.net.Uri.parse(url))
-                            context.startActivity(intent)
-                        }
+                        webViewTarget = url
                         linkTarget = null
-                    }) { Text(t("打开")) }
+                    }) { Text(t("应用内打开")) }
                 },
                 dismissButton = {
-                    TextButton(onClick = {
-                        clipboard.setText(AnnotatedString(url))
-                        linkTarget = null
-                    }) { Text(t("复制")) }
+                    Row {
+                        TextButton(onClick = {
+                            runCatching {
+                                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(url))
+                                context.startActivity(intent)
+                            }
+                            linkTarget = null
+                        }) { Text(t("外部打开")) }
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(url))
+                            linkTarget = null
+                        }) { Text(t("复制")) }
+                    }
                 },
             )
+        }
+
+        // ── 附件全屏预览：图片显示原图（可缩放），音频显示播放器 ──
+        previewAttachment?.let { att ->
+            Dialog(
+                onDismissRequest = { previewAttachment = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        when (att.kind) {
+                            AiAttachment.Kind.IMAGE -> ImageViewer(att.path, att.name)
+                            AiAttachment.Kind.AUDIO -> AudioViewer(att.path, att.name)
+                            AiAttachment.Kind.FILE -> Box(Modifier.fillMaxSize(), Alignment.Center) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(24.dp)) {
+                                    Icon(Icons.Filled.AttachFile, null, Modifier.size(56.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(att.name, style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(t("文件类型无法在此预览"), style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                        // 关闭按钮
+                        FilledIconButton(
+                            onClick = { previewAttachment = null },
+                            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).size(44.dp),
+                            shape = CircleShape,
+                        ) {
+                            Icon(Icons.Filled.Close, t("关闭预览"))
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 表格全屏查看 ──
+        fullscreenTable?.let { (headers, rows) ->
+            Dialog(
+                onDismissRequest = { fullscreenTable = null },
+                properties = DialogProperties(usePlatformDefaultWidth = false),
+            ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(t("表格（{0} 行 × {1} 列）", rows.size.toString(), headers.size.toString()),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f))
+                                TextButton(onClick = {
+                                    val csv = tableToCsv(headers, rows)
+                                    tableDownload = csv to "table_${System.currentTimeMillis()}.csv"
+                                    saveTableLauncher.launch("table_${System.currentTimeMillis()}.csv")
+                                }) { Icon(Icons.Filled.Download, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text(t("下载 CSV")) }
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Column(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                                Row {
+                                    headers.forEach { h ->
+                                        Box(Modifier.widthIn(min = 140.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                                            .padding(8.dp)) {
+                                            Text(h, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                        }
+                                    }
+                                }
+                                rows.forEachIndexed { ri, row ->
+                                    Row {
+                                        (0 until headers.size).forEach { ci ->
+                                            Box(Modifier.widthIn(min = 140.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                .background(if (ri % 2 == 0) MaterialTheme.colorScheme.surface
+                                                else MaterialTheme.colorScheme.surfaceContainerLowest)
+                                                .padding(8.dp)) {
+                                                Text(row.getOrNull(ci) ?: "", color = MaterialTheme.colorScheme.onSurface)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        FilledIconButton(
+                            onClick = { fullscreenTable = null },
+                            modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).size(44.dp),
+                            shape = CircleShape,
+                        ) { Icon(Icons.Filled.Close, t("关闭预览")) }
+                    }
+                }
+            }
+        }
+
+        // 长消息全文查看弹层：AI/用户消息超长截断后，点「全文」图标打开这里完整阅读。
+        fullscreenText?.let { (title, fullText) ->
+            AlertDialog(
+                onDismissRequest = { fullscreenText = null },
+                title = { Text(title) },
+                text = {
+                    SelectionContainer {
+                        Text(
+                            fullText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 420.dp)
+                                .verticalScroll(rememberScrollState()),
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(fullText))
+                        fullscreenText = null
+                    }) { Text(t("复制全文")) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { fullscreenText = null }) { Text(t("关闭")) }
+                },
+            )
+        }
+
+        // ── 应用内浏览器：AI ide_webview 打开 / 用户手动打开 ──
+        webViewTarget?.let { url ->
+            WebViewPanel(initialUrl = url, onDismiss = { webViewTarget = null })
         }
     }
 }
@@ -908,21 +1350,19 @@ private fun relativeTime(ts: Long): String {
 }
 
 /**
- * 一轮结束后的消息级去重：某些中转站把同一段正文同时塞进 reasoning_content 与
- * content，导致「思考卡(蓝框)」和「正文气泡」内容重复。逐字流式的片段级去重会漏判，
- * 这里按整段重合度兜底：若本轮正文与思考高度相似，删除思考卡（正文是答案，优先保留）。
- * 只处理当前轮、且两边都有实质内容时，避免误伤正常的推理-回答配对。
+ * 清理内容完全相同的重复正文气泡（跨轮吐同一段总结时保留最早一条）。
+ * 注意：思考卡（REASONING）一律保留 —— 它是推理过程，用户要看到，不再因「与正文
+ * 内容相似」被删除。「正文与另一卡片完全重复」的真正来源是 DONE summary 卡片，
+ * 已在 Done 事件处理里修掉（不再回显正文全文）。
  */
-private fun dedupeReasonVsBody(turn: Int, messages: MutableList<ChatMessage>) {
-    if (turn < 0) return
-    val body = messages.lastOrNull { it.kind == ChatKind.ASSISTANT && it.turn == turn } ?: return
-    val reason = messages.lastOrNull { it.kind == ChatKind.REASONING && it.turn == turn } ?: return
-    val b = body.text.trim()
-    val r = reason.text.trim()
-    if (b.length < 24 || r.length < 24) return
-    if (highOverlap(b, r)) {
-        messages.removeAll { it.kind == ChatKind.REASONING && it.turn == turn }
+private fun dedupeDuplicateBodies(messages: MutableList<ChatMessage>) {
+    val seenBodies = mutableSetOf<String>()
+    val dupBodyIds = mutableSetOf<Long>()
+    messages.filter { it.kind == ChatKind.ASSISTANT }.forEach { m ->
+        val key = m.text.trim()
+        if (key.length >= 8 && !seenBodies.add(key)) dupBodyIds += m.id
     }
+    if (dupBodyIds.isNotEmpty()) messages.removeAll { it.id in dupBodyIds }
 }
 
 /** 判断两段中文文本是否高度重合：按行/句切分，统计短文本中出现在长文本里的比例。 */
@@ -948,7 +1388,12 @@ private fun highOverlap(a: String, b: String): Boolean {
 }
 
 // ── 消息模型与历史映射 ──
-private enum class ChatKind { USER, ASSISTANT, REASONING, TOOL, TOOL_DONE, STATUS, ERROR, DONE }
+/** 超过此字数的消息在气泡里截断为摘要，点「全文」图标打开全屏阅读。 */
+private const val LONG_TEXT_LIMIT = 1200
+/** 用户单次输入达到此字数，自动转 TXT 附件发给 AI（避免超长文本灌爆气泡与请求体）。 */
+private const val LONG_MESSAGE_TO_TXT = 500
+
+private enum class ChatKind { USER, ASSISTANT, REASONING, TOOL, TOOL_DONE, STATUS, ERROR, DONE, APK }
 
 private data class ChatMessage(
     val kind: ChatKind,
@@ -960,7 +1405,56 @@ private data class ChatMessage(
     val turn: Int = -1,
     /** 思考卡片累计耗时（毫秒），随思考片段实时更新，结束后固定。仅 REASONING 使用。 */
     val thinkMs: Long = 0L,
+    /** 错误类别（仅 ERROR 使用）：认证/额度/UA 等可引导用户去配置。 */
+    val errorKind: LlmClient.LlmFailureKind = LlmClient.LlmFailureKind.UNKNOWN,
+    /** 本条 USER 消息随附的文件/图片/音频（本地路径快照，随历史持久化、可预览）。 */
+    val attachments: List<ChatAttachment> = emptyList(),
+    /** APK 卡片数据（仅 ChatKind.APK 使用，不持久化）：apkPath / appName / version / packageName / iconPath / sizeBytes。 */
+    val apkInfo: ApkCardInfo? = null,
 )
+
+private data class ApkCardInfo(
+    val apkPath: String,
+    val appName: String,
+    val version: String,
+    val packageName: String,
+    val iconPath: String,
+    val sizeBytes: Long,
+)
+
+/**
+ * 构造一条消息的可引用文本。修复两个问题：
+ * - 图片/音频/文件消息：CLAUDE/Gemini 里纯附件消息的 text 可能是引导语，正文为空，
+ *   引用时把附件名编进引用（"图片：xx.jpg"），二次引用才不会丢失图片上下文；
+ * - 二次引用：消息自身带 quote 时，把原引用一并保留（"「原引用」\n正文"）。
+ * 历史加载的消息（turn=-1）同样走这里，字段都已持久化，故历史消息引用也可用。
+ */
+private fun quoteOf(msg: ChatMessage): String {
+    val parts = mutableListOf<String>()
+    msg.quote?.takeIf { it.isNotBlank() }?.let { parts += it }
+    val body = msg.text.trim().replace(Regex("\\s+"), " ")
+    if (body.isNotEmpty()) parts += body
+    val attNames = msg.attachments.joinToString("、") { a ->
+        when (a.kind) {
+            AiAttachment.Kind.IMAGE -> "${t("图片")}：${a.name}"
+            AiAttachment.Kind.AUDIO -> "${t("音频")}：${a.name}"
+            AiAttachment.Kind.FILE -> "${t("文件")}：${a.name}"
+        }
+    }
+    if (attNames.isNotEmpty()) parts += "[${attNames}]"
+    return parts.joinToString("\n").take(300)
+}
+
+/** 表格转 CSV（含表头；正确转义逗号、引号、换行）。 */
+private fun tableToCsv(headers: List<String>, rows: List<List<String>>): String {
+    fun esc(s: String) = "\"${s.replace("\"", "\"\"")}\""
+    val sb = StringBuilder()
+    sb.appendLine(headers.joinToString(",") { esc(it) })
+    rows.forEach { row ->
+        sb.appendLine((0 until headers.size).joinToString(",") { i -> esc(row.getOrNull(i) ?: "") })
+    }
+    return sb.toString()
+}
 
 private fun ChatKind.keepInHistory() = when (this) {
     ChatKind.USER, ChatKind.ASSISTANT, ChatKind.REASONING, ChatKind.TOOL,
@@ -986,6 +1480,133 @@ private fun ChatHistory.Kind.fromHistory() = when (this) {
     ChatHistory.Kind.ERROR -> ChatKind.ERROR
 }
 
+/**
+ * 输入框待发送附件的 chip：图片直接显示缩略图（base64 解码、采样），可多张；
+ * 音频/文件显示图标 chip。点击整块即移除该附件。
+ */
+@Composable
+private fun PendingAttachmentChip(attachment: AiAttachment, onRemove: () -> Unit) {
+    if (attachment.kind == AiAttachment.Kind.IMAGE) {
+        val thumb = remember(attachment.base64) {
+            runCatching {
+                val bytes = android.util.Base64.decode(attachment.base64, android.util.Base64.NO_WRAP)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) null else {
+                    val sample = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / 160)
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                        BitmapFactory.Options().apply { inSampleSize = sample })?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        Box(modifier = Modifier.size(64.dp).clip(roundedShape(8.dp))) {
+            if (thumb != null) {
+                Image(thumb, contentDescription = attachment.name, contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(64.dp))
+            } else {
+                Box(Modifier.size(64.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                    Alignment.Center) {
+                    Icon(Icons.Filled.Image, null, Modifier.size(24.dp))
+                }
+            }
+            // 右上角移除按钮
+            Icon(Icons.Filled.Close, t("移除附件"),
+                modifier = Modifier.align(Alignment.TopEnd).size(20.dp)
+                    .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f), CircleShape)
+                    .clip(CircleShape).clickable(onClick = onRemove).padding(2.dp),
+                tint = Color.White)
+        }
+    } else {
+        FilterChip(
+            selected = true,
+            onClick = onRemove,
+            leadingIcon = {
+                Icon(
+                    if (attachment.kind == AiAttachment.Kind.AUDIO) Icons.Filled.AudioFile
+                    else Icons.Filled.AttachFile, null, Modifier.size(16.dp),
+                )
+            },
+            label = { Text(attachment.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            trailingIcon = { Icon(Icons.Filled.Close, t("移除附件"), Modifier.size(14.dp)) },
+        )
+    }
+}
+
+/**
+ * 已发送附件的可点击预览：图片显示缩略图，音频显示带播放图标的条，文件显示图标 chip。
+ * 点击统一交给 [onClick] 打开全屏卡片。
+ */
+@Composable
+private fun AttachmentPreviewChip(
+    attachment: ChatAttachment,
+    isUser: Boolean,
+    onClick: () -> Unit,
+) {
+    val chipBg = if (isUser) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.15f)
+    else MaterialTheme.colorScheme.surfaceContainerHighest
+    val chipFg = if (isUser) MaterialTheme.colorScheme.onPrimary
+    else MaterialTheme.colorScheme.onSurfaceVariant
+
+    if (attachment.kind == AiAttachment.Kind.IMAGE) {
+        // 缩略图：采样解码，限制最大边 240px 防 OOM；解码失败降级为图标 chip。
+        val thumb = remember(attachment.path) {
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(attachment.path, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) null else {
+                    val sample = maxOf(1, maxOf(bounds.outWidth, bounds.outHeight) / 240)
+                    BitmapFactory.decodeFile(
+                        attachment.path,
+                        BitmapFactory.Options().apply { inSampleSize = sample },
+                    )?.asImageBitmap()
+                }
+            }.getOrNull()
+        }
+        Surface(shape = roundedShape(8.dp), color = chipBg, onClick = onClick) {
+            if (thumb != null) {
+                Image(
+                    bitmap = thumb,
+                    contentDescription = attachment.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(width = 96.dp, height = 72.dp).clip(roundedShape(8.dp)),
+                )
+            } else {
+                Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Image, null, Modifier.size(15.dp), tint = chipFg)
+                    Spacer(Modifier.width(4.dp))
+                    Text(attachment.name, style = MaterialTheme.typography.labelSmall,
+                        color = chipFg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    } else {
+        Surface(shape = roundedShape(8.dp), color = chipBg, onClick = onClick) {
+            Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = when (attachment.kind) {
+                        AiAttachment.Kind.AUDIO -> Icons.Filled.AudioFile
+                        else -> Icons.Filled.AttachFile
+                    },
+                    contentDescription = null, modifier = Modifier.size(15.dp), tint = chipFg,
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    attachment.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = chipFg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 140.dp),
+                )
+                if (attachment.kind == AiAttachment.Kind.AUDIO) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(Icons.Filled.PlayArrow, t("播放"), Modifier.size(14.dp), tint = chipFg)
+                }
+            }
+        }
+    }
+}
+
 /** 单条消息气泡。 */
 @Composable
 private fun ChatBubble(
@@ -993,10 +1614,16 @@ private fun ChatBubble(
     isStreaming: Boolean = false,
     fontSizeScale: Float = 1f,
     thinkCardAlpha: Float = 0.5f,
-    onQuote: (String) -> Unit = {},
+    onQuote: (ChatMessage) -> Unit = {},
     onDelete: (ChatMessage) -> Unit = {},
     onCopy: (String) -> Unit = {},
     onLinkClick: (String) -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenAttachment: (ChatAttachment) -> Unit = {},
+    onReply: (ChatMessage) -> Unit = {},
+    onTableFullscreen: ((List<String>, List<List<String>>) -> Unit)? = null,
+    onTableDownload: ((List<String>, List<List<String>>) -> Unit)? = null,
+    onOpenFullText: (ChatMessage) -> Unit = {},
 ) {
     when (msg.kind) {
         ChatKind.STATUS -> {
@@ -1013,12 +1640,23 @@ private fun ChatBubble(
             var expanded by remember { mutableStateOf(false) }
             val cardColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = thinkCardAlpha)
             val onCard = MaterialTheme.colorScheme.onTertiaryContainer
-            Surface(modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp),
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 8.dp)
+                    // 整卡都是点击热区（折叠/展开态都能点）：此前展开态只绑在标题行，
+                    // 手指落在正文区或卡片留白上就没反应。正文区通过 pointerInput 只消费
+                    // 「点击」用于选中文字/点链接，纵向滚动仍交给内层，不误触折叠。
+                    .clickable(onClickLabel = if (expanded) t("折叠思考") else t("展开思考")) {
+                        expanded = !expanded
+                    },
                 shape = roundedShape(12.dp),
                 color = cardColor,
-                onClick = { expanded = !expanded }) {
+            ) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 标题行也是整卡热区的一部分，无需单独 clickable（整卡已绑定，避免双触发）。
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)) {
                         Icon(Icons.Filled.AutoAwesome, null, Modifier.size(15.dp), tint = onCard)
                         Spacer(Modifier.width(6.dp))
                         Text(t("思考过程"), style = MaterialTheme.typography.labelLarge, color = onCard)
@@ -1074,7 +1712,9 @@ private fun ChatBubble(
                                 ) {
                                     MarkdownText(msg.text, fontSizeScale = fontSizeScale * 0.85f,
                                         color = onCard, onLinkClick = onLinkClick,
-                                        modifier = Modifier.verticalScroll(rememberScrollState()))
+                                        modifier = Modifier.verticalScroll(rememberScrollState())
+                                            // 正文区消费点击：选文字/点链接时不冒泡到整卡的折叠切换。
+                                            .pointerInput(Unit) { detectTapGestures {} })
                                 }
                             }
                         }
@@ -1100,6 +1740,12 @@ private fun ChatBubble(
                 }
             }
         }
+        ChatKind.APK -> {
+            val info = msg.apkInfo
+            if (info != null) {
+                ApkResultCard(info = info)
+            }
+        }
         ChatKind.DONE -> {
             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.Center) {
@@ -1111,10 +1757,23 @@ private fun ChatBubble(
             }
         }
         ChatKind.ERROR -> {
+            val actionable = msg.errorKind in setOf(
+                LlmClient.LlmFailureKind.INVALID_CREDENTIAL,
+                LlmClient.LlmFailureKind.QUOTA,
+                LlmClient.LlmFailureKind.RESPONSE_REFUSAL,
+            )
             Surface(modifier = Modifier.fillMaxWidth(), shape = roundedShape(14.dp),
                 color = MaterialTheme.colorScheme.errorContainer) {
-                Text(msg.text, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.padding(12.dp))
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text(msg.text, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer)
+                    if (actionable) {
+                        Spacer(Modifier.height(6.dp))
+                        TextButton(onClick = onOpenSettings) {
+                            Text(t("去配置"), style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
             }
         }
         ChatKind.USER, ChatKind.ASSISTANT -> {
@@ -1161,16 +1820,39 @@ private fun ChatBubble(
                                         }
                                     }
                                 }
+                                // 随附文件：图片显示可点击缩略图，音频显示可点击播放条，点击打开全屏预览。
+                                if (msg.attachments.isNotEmpty()) {
+                                    FlowRow(
+                                        modifier = Modifier.padding(bottom = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        msg.attachments.forEach { a ->
+                                            AttachmentPreviewChip(
+                                                attachment = a,
+                                                isUser = isUser,
+                                                onClick = { onOpenAttachment(a) },
+                                            )
+                                        }
+                                    }
+                                }
                                 Row(verticalAlignment = Alignment.Bottom) {
                                     Box(modifier = Modifier.weight(1f, fill = false)) {
                                         SelectionContainer {
+                                            // 流式时不截断（否则光标追不上）；生成完的超长消息在气泡里显示摘要，
+                                            // 点操作条的「全文」图标打开全屏阅读完整内容。
+                                            val displayText = if (!isStreaming && msg.text.length > LONG_TEXT_LIMIT)
+                                                msg.text.take(LONG_TEXT_LIMIT) + "\n…（点「全文」查看完整内容）"
+                                            else msg.text
                                             if (isUser) {
-                                                Text(msg.text, style = MaterialTheme.typography.bodyMedium,
+                                                Text(displayText, style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onPrimary)
                                             } else {
-                                                MarkdownText(msg.text, fontSizeScale = fontSizeScale,
+                                                MarkdownText(displayText, fontSizeScale = fontSizeScale,
                                                     color = MaterialTheme.colorScheme.onSurface,
-                                                    onLinkClick = onLinkClick)
+                                                    onLinkClick = onLinkClick,
+                                                    onTableFullscreen = onTableFullscreen,
+                                                    onTableDownload = onTableDownload)
                                             }
                                         }
                                     }
@@ -1181,22 +1863,40 @@ private fun ChatBubble(
                                 }
                             }
                         }
-                        // 长按弹出的操作条：引用 / 复制 / 删除
-                        AnimatedVisibility(visible = showActions) {
-                            Row(modifier = Modifier.padding(top = 4.dp),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                IconButton(onClick = { onQuote(msg.text); showActions = false },
+                        // 引用 / 回复常驻显示：不再依赖长按手势（气泡内的 SelectionContainer /
+                        // MarkdownText 会吞掉长按，导致「无法引用/回复」）。复制/删除仍可长按展开。
+                        Row(modifier = Modifier.padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onQuote(msg); showActions = false },
+                                modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Filled.FormatQuote, t("引用"), Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { onReply(msg); showActions = false },
+                                modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Filled.Reply, t("回复"), Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            // 长文本：常驻「全文」入口，点开全屏阅读。
+                            if (msg.text.length > LONG_TEXT_LIMIT) {
+                                IconButton(onClick = { onOpenFullText(msg) },
                                     modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Filled.FormatQuote, t("引用"), Modifier.size(16.dp))
+                                    Icon(Icons.Filled.UnfoldMore, t("查看完整"), Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                IconButton(onClick = { onCopy(msg.text); showActions = false },
-                                    modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Filled.ContentCopy, t("复制"), Modifier.size(16.dp))
-                                }
-                                IconButton(onClick = { onDelete(msg); showActions = false },
-                                    modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Filled.Delete, t("删除"), Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.error)
+                            }
+                            AnimatedVisibility(visible = showActions) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    IconButton(onClick = { onCopy(msg.text); showActions = false },
+                                        modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Filled.ContentCopy, t("复制"), Modifier.size(16.dp))
+                                    }
+                                    IconButton(onClick = { onDelete(msg); showActions = false },
+                                        modifier = Modifier.size(32.dp)) {
+                                        Icon(Icons.Filled.Delete, t("删除"), Modifier.size(16.dp),
+                                            tint = MaterialTheme.colorScheme.error)
+                                    }
                                 }
                             }
                         }
@@ -1245,4 +1945,117 @@ private fun StreamingCaret() {
     val alpha by transition.animateFloat(1f, if (reduced) 1f else 0f, infiniteRepeatable(tween(500), RepeatMode.Reverse), "caretAlpha")
     Box(modifier = Modifier.size(width = 2.dp, height = 15.dp).graphicsLayer { this.alpha = alpha }
         .clip(roundedShape(1.dp)).background(MaterialTheme.colorScheme.primary))
+}
+
+/** AI 打包成功后的游戏卡片：显示图标/名称/版本/大小，提供安装与分享。 */
+@Composable
+private fun ApkResultCard(info: ApkCardInfo) {
+    val context = LocalContext.current
+    val messenger = LocalMessenger.current
+    val onError: (String) -> Unit = { messenger.show(it, MessageTone.ERROR, duration = SnackbarDuration.Long) }
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        shape = roundedShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 1.dp,
+    ) {
+        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 游戏图标（有则显示，无则用默认 Android 图标）
+            val iconBitmap = remember(info.iconPath) {
+                if (info.iconPath.isNotBlank()) runCatching { BitmapFactory.decodeFile(info.iconPath) }.getOrNull()
+                else null
+            }
+            Surface(shape = roundedShape(12.dp), color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(52.dp)) {
+                if (iconBitmap != null) {
+                    Image(bitmap = iconBitmap.asImageBitmap(), contentDescription = null,
+                        modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                } else {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Android, null, Modifier.size(30.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                    }
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(info.appName, style = MaterialTheme.typography.titleSmall, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis)
+                Text("v${info.version}" + if (info.sizeBytes > 0) " · ${info.sizeBytes / 1024 / 1024} MB" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // 包名
+                if (info.packageName.isNotBlank()) {
+                    Text(info.packageName, style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                // 仅当确实有 APK 文件时才显示安装/分享按钮。
+                if (info.apkPath.isNotBlank() && java.io.File(info.apkPath).exists()) {
+                    Row(modifier = Modifier.padding(top = 6.dp)) {
+                        Surface(shape = roundedShape(8.dp), color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { aiInstallApk(context, info.apkPath, onError) }) {
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.InstallMobile, null, Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onPrimary)
+                                Spacer(Modifier.width(4.dp))
+                                Text(t("安装"), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimary)
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(shape = roundedShape(8.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier = Modifier.clickable { aiShareApk(context, info.apkPath, onError) }) {
+                            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Share, null, Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                Spacer(Modifier.width(4.dp))
+                                Text(t("分享"), style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer)
+                            }
+                        }
+                    }
+                } else {
+                    Text(t("尚未打包 · 说「打包游戏」即可生成安装包"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun aiApkUri(context: Context, path: String) =
+    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", java.io.File(path))
+
+private fun aiInstallApk(context: Context, path: String, onError: (String) -> Unit) {
+    try {
+        val uri = aiApkUri(context, path)
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (e: Exception) {
+        onError("${t("安装失败")}：${e.message}")
+    }
+}
+
+private fun aiShareApk(context: Context, path: String, onError: (String) -> Unit) {
+    try {
+        val uri = aiApkUri(context, path)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/vnd.android.package-archive"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, t("分享 APK")))
+    } catch (e: Exception) {
+        onError("${t("分享失败")}：${e.message}")
+    }
 }

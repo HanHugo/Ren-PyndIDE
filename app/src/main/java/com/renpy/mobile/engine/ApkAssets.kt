@@ -45,6 +45,8 @@ object ApkAssets {
         val storePassword: String = "android",
         /** 别名口令。 */
         val keyPassword: String = "android",
+        /** 构建模式：debug（内置 DocumentsProvider 暴露私有 game 目录，AI 可直接改脚本免重打包）/ release。 */
+        val buildMode: String = "release",
     )
 
     /** 配置文件固定放项目根，避免与 RAPT 的 android.json 混淆。 */
@@ -75,6 +77,7 @@ object ApkAssets {
                 keyAlias = str("keyAlias").ifEmpty { "android" },
                 storePassword = str("storePassword").ifEmpty { "android" },
                 keyPassword = str("keyPassword").ifEmpty { "android" },
+                buildMode = if (str("buildMode") == "debug") "debug" else "release",
             )
         } catch (e: Exception) {
             Config()
@@ -95,7 +98,8 @@ object ApkAssets {
             append("  \"keystorePath\": \"${q(config.keystorePath)}\",\n")
             append("  \"keyAlias\": \"${q(config.keyAlias)}\",\n")
             append("  \"storePassword\": \"${q(config.storePassword)}\",\n")
-            append("  \"keyPassword\": \"${q(config.keyPassword)}\"\n")
+            append("  \"keyPassword\": \"${q(config.keyPassword)}\",\n")
+            append("  \"buildMode\": \"${q(config.buildMode)}\"\n")
             append("}\n")
         }
         configFile(projectPath).writeText(json)

@@ -14,7 +14,7 @@ data class FileNode(
 )
 
 /** 文件类型：决定用代码编辑器还是媒体查看器打开。 */
-enum class FileKind { TEXT, IMAGE, AUDIO, UNKNOWN }
+enum class FileKind { TEXT, IMAGE, AUDIO, KEYSTORE, UNKNOWN }
 
 /** 按扩展名识别文件类型。图片/音频不按文本读取，交给对应查看器。 */
 fun kindOf(name: String): FileKind = when {
@@ -24,6 +24,8 @@ fun kindOf(name: String): FileKind = when {
     name.endsWith(".ogg", true) || name.endsWith(".wav", true) ||
         name.endsWith(".mp3", true) || name.endsWith(".m4a", true) ||
         name.endsWith(".flac", true) || name.endsWith(".aac", true) -> FileKind.AUDIO
+    name.endsWith(".keystore", true) || name.endsWith(".jks", true) ||
+        name.endsWith(".bks", true) -> FileKind.KEYSTORE
     name.endsWith(".rpy", true) || name.endsWith(".py", true) ||
         name.endsWith(".txt", true) || name.endsWith(".md", true) ||
         name.endsWith(".rpyi", true) || name.endsWith(".rpym", true) ||

@@ -89,7 +89,7 @@ object ToolGroups {
             appendLine("- $group：${GROUP_DESC[group] ?: ""}（${tools.size} 个）")
         }
         appendLine("提示：core 组默认已加载。需要其他组的工具时，先调用 load_tool_group(group=\"组名\")。")
-        appendLine(t("注意：运行/预览游戏请用 App 底部的运行按钮，打包 APK 请用 App 的打包界面，这两项不通过工具完成。"))
+        appendLine(t("注意：编译/打包/日志/终端/读写删 rpy 文件由 ide_* 原生工具直接完成（已默认加载，无需 load_tool_group）；运行/预览游戏请用 App 底部的运行按钮。"))
     }
 
     /** 供 load_tool_group 返回的文本（列出组内工具名）。 */

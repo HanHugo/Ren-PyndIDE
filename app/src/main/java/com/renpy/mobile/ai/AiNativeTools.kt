@@ -1,0 +1,641 @@
+package com.renpy.mobile.ai
+
+import android.content.Context
+import android.content.ContentResolver
+import android.net.Uri
+import android.provider.DocumentsContract
+import com.renpy.mobile.engine.ApkAssets
+import com.renpy.mobile.engine.ApkBuilder
+import com.renpy.mobile.engine.CompileService
+import com.renpy.mobile.engine.EngineBridge
+import com.renpy.mobile.model.LogLevel
+import com.renpy.mobile.project.ProjectInfo
+import com.renpy.mobile.termux.TermuxBootstrap
+import com.renpy.mobile.termux.TermuxSessionManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import com.renpy.mobile.i18n.t
+
+/**
+ * AI 原生 IDE 工具集：编译 / 打包 / 日志 / 终端 / rpy 文件 CRUD。
+ *
+ * 与 renpy-mcp 的 Python 工具不同，这些工具直接在 App 主进程用 Kotlin 实现，
+ * 由 AgentLoop 本地执行（无需起 Python 子进程、无需 load_tool_group），
+ * 默认全部注入系统，AI 一上来就能"真正动手"：写完整 rpy 脚本、编译、看日志、
+ * 打包 APK、执行终端命令，不再局限于逐条微改工具。
+ *
+ * 文件类工具带路径白名单：只允许项目根 + App filesDir，阻断 ../ 穿越。
+ */
+object AiNativeTools {
+
+    // ── 工具名常量 ──
+    const val WRITE_FILE = "ide_write_file"
+    const val READ_FILE = "ide_read_file"
+    const val DELETE_FILE = "ide_delete_file"
+    const val LIST_FILES = "ide_list_files"
+    const val COMPILE = "ide_compile"
+    const val BUILD_APK = "ide_build_apk"
+    const val BUILD_LOG = "ide_build_log"
+    const val TERMINAL = "ide_terminal"
+    const val LIST_ATTACHMENTS = "ide_list_attachments"
+    const val IMPORT_ATTACHMENT = "ide_import_attachment"
+    const val SET_BUILD_CONFIG = "ide_set_build_config"
+    const val GAME_CARD = "ide_game_card"
+    const val DRAW_IMAGE = "ide_draw_image"
+    const val GENERATE_AUDIO = "ide_generate_audio"
+    const val BROWSE = "ide_browse"
+    const val WEB_SEARCH = "ide_web_search"
+    const val WEB_VIEW = "ide_webview"
+    const val GAME_DEBUG_WRITE = "ide_game_debug_write"
+    const val GAME_DEBUG_INFO = "ide_game_debug_info"
+
+    val ALL = setOf(
+        WRITE_FILE, READ_FILE, DELETE_FILE, LIST_FILES, COMPILE, BUILD_APK, BUILD_LOG, TERMINAL,
+        LIST_ATTACHMENTS, IMPORT_ATTACHMENT, SET_BUILD_CONFIG, GAME_CARD, DRAW_IMAGE, GENERATE_AUDIO,
+        BROWSE, WEB_SEARCH, WEB_VIEW, GAME_DEBUG_WRITE, GAME_DEBUG_INFO,
+    )
+
+    fun handles(name: String) = name in ALL
+
+    /** 供 AgentLoop.ensureTools 注入 schema。 */
+    fun schemas(): List<JSONObject> = listOf(
+        fn(WRITE_FILE, t("创建或完整覆盖写入项目内任意文本文件（.rpy/.py/.txt 等）。用于一次性写完整脚本，不必逐条微改。目录会自动创建。"),
+            obj(
+                "path" to str(t("相对项目根的路径，如 game/script.rpy；也接受绝对路径（须在项目内）")),
+                "content" to str(t("写入的完整文本内容")),
+            ), listOf("path", "content")),
+        fn(READ_FILE, t("读取项目内任意文本文件的完整内容。"),
+            obj(
+                "path" to str(t("相对项目根的路径或绝对路径")),
+                "max_chars" to num(t("最多返回的字符数，默认 30000")),
+            ), listOf("path")),
+        fn(DELETE_FILE, t("删除项目内的一个文件（不可删除目录，禁止删除 .apk-assets 以外的插件元数据）。"),
+            obj("path" to str(t("相对项目根的路径或绝对路径"))), listOf("path")),
+        fn(LIST_FILES, t("列出项目内某个目录下的文件（相对路径）。"),
+            obj(
+                "path" to str(t("相对项目根的目录，默认 game/ 或项目根")),
+                "depth" to num(t("递归深度，默认 2")),
+            ), emptyList()),
+        fn(COMPILE, t("编译当前 Ren'Py 项目（相当于点编译按钮），返回是否成功、错误等级、消息与编译日志。改完脚本后应调用它验证。"),
+            obj(), emptyList()),
+        fn(BUILD_APK, t("把当前项目打包成已签名 APK，返回成功与否、APK 路径与打包日志。需先编译成功、SDK 与工具链已安装。调用前先告诉用户「请耐心等待大约 30 秒」，打包较耗时。注意：包名/应用名/版本一律读取项目已保存的构建配置，不能通过本工具修改；如用户明确要改这些，先用 ide_set_build_config。"),
+            obj(), emptyList()),
+        fn(BUILD_LOG, t("读取最近一次编译/打包的日志输出，用于排查错误。"),
+            obj("lines" to num(t("返回最后 N 行，默认 120")), "source" to str(t("compile 或 apk，默认 compile"))),
+            emptyList()),
+        fn(TERMINAL, t("在内置 Termux 环境执行一条 shell 命令并返回输出。仅在设备装有 Termux 环境时可用；可用来查看文件、运行脚本等。"),
+            obj("script" to str(t("要执行的 shell 脚本/命令")), "timeout_ms" to num(t("超时毫秒，默认 60000"))),
+            listOf("script")),
+        fn(LIST_ATTACHMENTS, t("列出本轮用户随消息发送的图片/音频/文件附件，返回每个附件的序号(index)、文件名(name)、类型(kind)、MIME、大小。要读取或导入用户发的图/音频时，先调用它拿到 index。"),
+            obj(), emptyList()),
+        fn(IMPORT_ATTACHMENT, t("把本轮用户发送的某个图片/音频/文件附件读取出来，可重命名后复制进项目目录（如 game/images/hero.png、game/audio/bgm.mp3）。用于把用户发来的素材直接放进游戏工程。"),
+            obj(
+                "index" to num(t("附件序号，来自 ide_list_attachments，从 0 开始（与 name 二选一）")),
+                "name" to str(t("按文件名匹配附件（与 index 二选一）")),
+                "target_path" to str(t("项目内目标相对路径，如 game/images/bg.png；目录自动创建")),
+            ), listOf("target_path")),
+        fn(SET_BUILD_CONFIG, t("修改游戏的构建配置：应用名称、版本号、包名、图标、加载图、构建模式(debug/release)。只传要改的字段，未传的字段保持不变。图标/加载图可传项目内已有的图片路径（如 game/images/icon.png），也可用「本轮用户发的附件」：传 icon_attachment=序号 自动复制为图标。修改后打包即生效。注意：除非用户明确要求，不要擅自改包名或构建模式。"),
+            obj(
+                "app_name" to str(t("游戏显示名称，如「星夜物语」")),
+                "version" to str(t("版本号，如 1.2.0")),
+                "package_name" to str(t("包名，如 com.me.story；规则：小写字母/数字/点，至少两段。仅当用户明确要求改时才传")),
+                "icon_path" to str(t("图标图片的项目内相对路径，如 game/images/icon.png")),
+                "splash_path" to str(t("加载图（启动画面）的项目内相对路径")),
+                "icon_attachment" to num(t("用本轮用户发送的第 N 个图片附件作为图标（来自 ide_list_attachments 的 index），自动复制到 .apk-assets/icon.png")),
+                "splash_attachment" to num(t("用本轮用户发送的第 N 个图片附件作为加载图")),
+                "build_mode" to str(t("构建模式：debug 或 release。debug 会给游戏注入调试目录能力，让 AI 免重打包热修脚本；普通发布用 release。仅当用户明确要求 debug 时才传")),
+            ), emptyList()),
+        fn(GAME_CARD, t("向用户展示一张游戏卡片（显示图标、游戏名称、版本号、包名，带安装/分享按钮）。当用户问「游戏信息/当前配置/打包了吗」，或你想主动展示游戏成果时用。会读取当前构建配置与已打包的 APK；若尚未打包，卡片仍显示名称/版本/包名但无安装按钮。"),
+            obj(), emptyList()),
+        fn(DRAW_IMAGE, t("用代码画图并生成 PNG 图片保存到项目（如 game/images/bg.png）。三种模式：html（推荐，AI 写 HTML+CSS 用 WebView 渲染成图，能画出复杂排版/渐变/阴影/文字/表格/SVG，表现力最强）、pix（Kotlin Canvas 画渐变背景+几何图形+文字，无需依赖最稳）、code（写 Python+Pillow 代码经 Termux 执行，需设备装 Pillow）。AI 通过写代码「作画」，做背景图/标题图/海报/立绘底图/UI 预览等。"),
+            obj(
+                "path" to str(t("输出图片的项目内相对路径，如 game/images/bg.png（默认 game/images/generated.png）")),
+                "mode" to str(t("html / pix / code，默认 html")),
+                "width" to num(t("像素宽，默认 1280")),
+                "height" to num(t("像素高，默认 720")),
+                "html" to str(t("完整 HTML 文档（含内联 CSS，可含 SVG），html 模式用。渲染时视口固定为 width×height，body margin 建议设为 0。可自由用渐变/阴影/圆角/flex/grid/字体等做复杂画面")),
+                "background" to str(t("背景色，十六进制如 #1A1A2E；渐变用 bg_gradient 字段（pix 模式）")),
+                "bg_gradient" to str(t("渐变背景「起始色,结束色,方向」，方向 v/h/diag，如 #0F2027,#203A43,diag（pix 模式）")),
+                "ops" to str(t("绘制指令 JSON 数组字符串，pix 模式用。每项是一个对象：{\"type\":\"rect|circle|ellipse|line|text|roundrect\",\"x\":..,\"y\":..,\"w\":..,\"h\":..,\"color\":\"#RRGGBB\",\"alpha\":255,\"text\":\"...\",\"size\":48,\"stroke\":2,\"r\":50}")),
+                "code" to str(t("Python 绘图源码，code 模式用。需用 PIL 存到 output 变量指定的路径；可用 Pillow 画任意图")),
+            ), listOf("path")),
+        fn(GENERATE_AUDIO, t("生成音频文件保存到项目（如 game/audio/bgm.wav）。两种模式：synth 用 Kotlin 合成波形（正弦/方波/三角/锯齿/和弦/音符序列），稳定无需联网，适合 BGM/音效；tts 用开源 espeak-ng/Piper 把文字转语音（需设备 Termux 装了 espeak-ng 或 piper，适合角色配音旁白）。生成后可在 rpy 中用相对路径引用。"),
+            obj(
+                "path" to str(t("输出音频的项目内相对路径，如 game/audio/bgm.wav（默认 game/audio/generated.wav）")),
+                "mode" to str(t("synth 或 tts，默认 synth")),
+                "notes" to str(t("synth 模式音符序列 JSON 数组字符串，每项 {\"freq\":440,\"dur\":0.5,\"wave\":\"sine\",\"vol\":0.8}；freq=频率Hz，dur=秒，wave=sine/square/triangle/saw，vol=0~1；留空则生成一段简单示例旋律")),
+                "sample_rate" to num(t("采样率，默认 22050")),
+                "text" to str(t("tts 模式要合成的文字")),
+                "voice" to str(t("tts 音色，如 zh/en；espeak-ng 用 -v 参数，piper 用模型名")),
+                "engine" to str(t("tts 引擎 espeak 或 piper，默认 espeak")),
+            ), listOf("path")),
+        fn(BROWSE, t("联网打开一个网址并读取网页正文（自动去掉脚本/样式/标签，返回标题与正文文本）。用于查文档、查资料、读某个网页内容。需要提供完整 http/https URL。"),
+            obj(
+                "url" to str(t("要访问的完整网址，如 https://www.renpy.org/doc/html/  ")),
+                "max_chars" to num(t("最多返回正文字符数，默认 12000")),
+            ), listOf("url")),
+        fn(WEB_SEARCH, t("联网搜索关键词，返回结果标题、链接与摘要。用于查最新资料、找文档、确认事实。基于公开搜索页解析，无需 API Key。"),
+            obj(
+                "query" to str(t("搜索关键词")),
+                "limit" to num(t("返回条数，默认 6")),
+            ), listOf("query")),
+        fn(WEB_VIEW, t("在 App 内打开一个可交互的网页视图（WebView）并加载指定网址，用户可以直接点击、登录、填表、滚动浏览，也可自行改地址。用于「打开网页给我看/用浏览器打开这个链接/让我自己操作」。注意：本工具只负责打开可视网页，若只需读取正文内容请用 ide_browse。"),
+            obj(
+                "url" to str(t("要打开的完整网址，如 https://www.renpy.org/doc/html/；省略协议时自动补 https://")),
+            ), listOf("url")),
+        fn(GAME_DEBUG_INFO, t("查询当前游戏的调试模式状态：是否为 debug 构建、包名、debug provider 的 authority、游戏私有调试目录路径。修改游戏私有脚本前先调用它确认 debug 已开启。"),
+            obj(), emptyList()),
+        fn(GAME_DEBUG_WRITE, t("【debug 模式专用】直接把一个脚本写进「已安装游戏」的私有调试目录（filesDir/game），无需重新打包 APK——游戏下次启动即加载新脚本。用于不重打包热修 bug：先 ide_game_debug_info 确认 debug 已开启，再用本工具写 .rpy。注意：要用 debug 模式重新打一次包并安装，游戏里才会带这个能力；用户普通打包（release）的游戏不支持。"),
+            obj(
+                "path" to str(t("相对 game 目录的路径，如 script.rpy 或 patches/fix.rpy；目录自动创建")),
+                "content" to str(t("写入的完整脚本文本")),
+            ), listOf("path", "content")),
+    )
+
+    // ── schema 构造小工具 ──
+    private fun str(desc: String) = JSONObject().put("type", "string").put("description", desc)
+    private fun num(desc: String) = JSONObject().put("type", "number").put("description", desc)
+    private fun obj(vararg fields: Pair<String, JSONObject>) = JSONObject().apply {
+        put("type", "object")
+        put("properties", JSONObject().apply { fields.forEach { (k, v) -> put(k, v) } })
+    }
+    private fun fn(name: String, desc: String, params: JSONObject, required: List<String>): JSONObject =
+        JSONObject().apply {
+            put("type", "function")
+            put("function", JSONObject().apply {
+                put("name", name)
+                put("description", desc)
+                put("parameters", params.apply {
+                    if (required.isNotEmpty()) put("required", JSONArray().apply { required.forEach { put(it) } })
+                })
+            })
+        }
+
+    /** 执行结果：summary 给状态条，detail 作为 tool 消息回灌给模型。 */
+    data class ToolOutcome(val ok: Boolean, val summary: String, val detail: String, val changed: String? = null)
+
+    /**
+     * 本地执行一个原生工具。运行在 AgentLoop 的 IO 协程里，可直接 suspend 调编译/打包。
+     */
+    suspend fun execute(
+        context: Context,
+        projectPath: String,
+        tool: String,
+        args: JSONObject,
+        attachments: List<AiAttachment> = emptyList(),
+    ): ToolOutcome = withContext(Dispatchers.IO) {
+        when (tool) {
+            WRITE_FILE -> writeFile(context, projectPath, args)
+            READ_FILE -> readFile(context, projectPath, args)
+            DELETE_FILE -> deleteFile(context, projectPath, args)
+            LIST_FILES -> listFiles(context, projectPath, args)
+            COMPILE -> compile(context, projectPath)
+            BUILD_APK -> buildApk(context, projectPath, args)
+            BUILD_LOG -> buildLog(context, args)
+            TERMINAL -> terminal(context, args)
+            LIST_ATTACHMENTS -> listAttachments(attachments)
+            IMPORT_ATTACHMENT -> importAttachment(context, projectPath, args, attachments)
+            SET_BUILD_CONFIG -> setBuildConfig(context, projectPath, args, attachments)
+            GAME_CARD -> gameCardInfo(context, projectPath)
+            DRAW_IMAGE -> AiMediaTools.drawImage(context, projectPath, args)
+            GENERATE_AUDIO -> AiMediaTools.generateAudio(context, projectPath, args)
+            BROWSE -> AiBrowserTools.browse(args)
+            WEB_SEARCH -> AiBrowserTools.webSearch(args)
+            WEB_VIEW -> webViewTool(args)
+            GAME_DEBUG_INFO -> gameDebugInfo(context, projectPath)
+            GAME_DEBUG_WRITE -> gameDebugWrite(context, projectPath, args)
+            else -> ToolOutcome(false, "未知原生工具：$tool", "unknown tool: $tool")
+        }
+    }
+
+    /**
+     * 打开应用内 WebView：把目标网址写进 detail（webview_url=...），
+     * 由 AgentLoop 解析成 WebViewRequested 事件通知 UI 真正打开面板。
+     */
+    private fun webViewTool(args: JSONObject): ToolOutcome {
+        val raw = args.optString("url").trim()
+        if (raw.isBlank()) return ToolOutcome(false, t("缺少网址"), "url is required")
+        val url = if (raw.startsWith("http://", true) || raw.startsWith("https://", true))
+            raw else "https://$raw"
+        return ToolOutcome(true, t("已在应用内打开网页"), "webview_url=$url")
+    }
+
+    /** 路径白名单：项目根 + App filesDir；阻断 ../ 穿越。 */
+    private fun resolve(context: Context, projectRoot: String, raw: String): File? {
+        if (raw.isBlank()) return null
+        val f = if (File(raw).isAbsolute) File(raw) else File(projectRoot, raw)
+        val canon = f.canonicalPath
+        val roots = listOfNotNull(
+            projectRoot.takeIf { it.isNotBlank() },
+            context.filesDir.absolutePath,
+        ).map { runCatching { File(it).canonicalPath }.getOrNull() }
+        val inside = roots.any { r -> r != null && (canon == r || canon.startsWith(r + File.separator)) }
+        return if (inside) f else null
+    }
+
+    private fun writeFile(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+        val raw = args.optString("path")
+        val f = resolve(context, projectRoot, raw)
+            ?: return ToolOutcome(false, "写入失败：路径不在允许范围", "path not allowed: $raw")
+        if (f.isDirectory) return ToolOutcome(false, "写入失败：目标是目录", "target is a directory")
+        if (f.name == "manifest.json" || f.name == ".api_version")
+            return ToolOutcome(false, "不允许改写插件元数据文件", "metadata file protected")
+        return try {
+            f.parentFile?.mkdirs()
+            val content = args.optString("content")
+            f.writeText(content, Charsets.UTF_8)
+            ToolOutcome(true, "已写入 ${f.name}", "written ${f.relativeTo(File(projectRoot))} (${content.length} chars)",
+                changed = f.absolutePath)
+        } catch (e: Exception) {
+            ToolOutcome(false, "写入失败：${e.message}", "write error: ${e.message}")
+        }
+    }
+
+    private fun readFile(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+        val raw = args.optString("path")
+        val f = resolve(context, projectRoot, raw)
+            ?: return ToolOutcome(false, "读取失败：路径不在允许范围", "path not allowed: $raw")
+        if (!f.isFile) return ToolOutcome(false, "文件不存在：${f.name}", "not a file: $raw")
+        val max = args.optInt("max_chars", 30000)
+        return try {
+            val text = f.readText(Charsets.UTF_8)
+            val shown = if (text.length > max) text.take(max) + "\n…(已截断，共 ${text.length} 字符)" else text
+            ToolOutcome(true, "已读取 ${f.name}", shown)
+        } catch (e: Exception) {
+            ToolOutcome(false, "读取失败：${e.message}", "read error: ${e.message}")
+        }
+    }
+
+    private fun deleteFile(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+        val raw = args.optString("path")
+        val f = resolve(context, projectRoot, raw)
+            ?: return ToolOutcome(false, "删除失败：路径不在允许范围", "path not allowed: $raw")
+        if (!f.isFile) return ToolOutcome(false, "文件不存在或不是文件：${f.name}", "not a file: $raw")
+        return try {
+            val rel = runCatching { f.relativeTo(File(projectRoot)).path }.getOrDefault(f.name)
+            f.delete()
+            ToolOutcome(true, "已删除 ${f.name}", "deleted $rel", changed = f.absolutePath)
+        } catch (e: Exception) {
+            ToolOutcome(false, "删除失败：${e.message}", "delete error: ${e.message}")
+        }
+    }
+
+    private fun listFiles(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+        val raw = args.optString("path").ifBlank { "game" }
+        val dir = resolve(context, projectRoot, raw)
+            ?: return ToolOutcome(false, "路径不在允许范围", "path not allowed: $raw")
+        if (!dir.isDirectory) return ToolOutcome(false, "不是目录：${dir.name}", "not a directory: $raw")
+        val depth = args.optInt("depth", 2)
+        val list = dir.walkTopDown().maxDepth(depth).filter { it.isFile }
+            .map { runCatching { it.relativeTo(File(projectRoot)).path }.getOrDefault(it.name) }
+            .sorted().toList()
+        return ToolOutcome(true, "列出 ${list.size} 个文件", list.joinToString("\n").ifEmpty { "(空目录)" })
+    }
+
+    private suspend fun compile(context: Context, projectRoot: String): ToolOutcome {
+        if (EngineBridge.engineSoPath(context) == null || EngineBridge.sdkBase(context) == null)
+            return ToolOutcome(false, "编译失败：SDK/引擎未安装", "SDK or engine not installed")
+        val project = ProjectInfo(name = File(projectRoot).name, path = projectRoot, template = "", createdAt = 0L)
+        val logs = StringBuilder()
+        val result = EngineBridge.compile(context, project,
+            onLog = { _, msg -> if (logs.length < 8000) logs.appendLine(msg) },
+            onProgress = { _, _, _, _ -> })
+        val detail = buildString {
+            appendLine("success=${result.success} level=${result.level} rpyc=${result.rpycCount}")
+            appendLine(result.message)
+            if (logs.isNotBlank()) appendLine("--- 编译日志(尾) ---\n${logs.toString().takeLast(4000)}")
+        }
+        return ToolOutcome(result.success,
+            if (result.success) "编译成功（${result.rpycCount} 个脚本）" else "编译失败：${result.message}",
+            detail)
+    }
+
+    private suspend fun buildApk(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+        if (!com.renpy.mobile.installer.BuildToolchainInstaller.isInstalled())
+            return ToolOutcome(false, "打包失败：工具链未安装", "build toolchain not installed")
+        if (!TermuxBootstrap.isInstalled(context))
+            return ToolOutcome(false, "打包失败：Termux 环境未安装", "termux not installed")
+        val project = ProjectInfo(name = File(projectRoot).name, path = projectRoot, template = "", createdAt = 0L)
+        // 包名/名称/版本一律读取项目已保存的构建配置，绝不采用 AI 传参：
+        // 此前 AI 打包时习惯性传 package_name=com.renpy.game，覆盖了用户配置，表现为「总改包名」。
+        // 用户确实要改这些字段时，应显式调用 ide_set_build_config（写回配置）后再打包。
+        val saved = ApkAssets.load(projectRoot)
+        val cfg = ApkBuilder.BuildConfig(
+            packageName = saved.packageName.ifBlank { "com.renpy.game" },
+            appName = saved.appName.ifBlank { File(projectRoot).name },
+            version = saved.version.ifBlank { "1.0" },
+            orientation = saved.orientation.ifBlank { "sensorLandscape" },
+            iconPath = saved.iconPath,
+            splashPath = saved.splashPath,
+            signingMode = saved.signingMode.ifBlank { "auto" },
+            keystorePath = saved.keystorePath,
+            keyAlias = saved.keyAlias.ifBlank { "android" },
+            storePassword = saved.storePassword.ifBlank { "android" },
+            keyPassword = saved.keyPassword.ifBlank { "android" },
+            buildMode = saved.buildMode.ifBlank { "release" },
+        )
+        val logs = StringBuilder()
+        val result = ApkBuilder.build(context, project, cfg,
+            onLog = { if (logs.length < 8000) logs.appendLine(it) },
+            onProgress = { _, _ -> })
+        val detail = buildString {
+            appendLine("success=${result.success}")
+            appendLine(result.message)
+            result.apkPath?.let { appendLine("apk=$it") }
+            if (logs.isNotBlank()) appendLine("--- 打包日志(尾) ---\n${logs.toString().takeLast(4000)}")
+        }
+        return ToolOutcome(result.success,
+            if (result.success) "打包成功：${result.apkPath ?: ""}" else "打包失败：${result.message}",
+            detail)
+    }
+
+    private fun buildLog(context: Context, args: JSONObject): ToolOutcome {
+        val source = args.optString("source").ifBlank { "compile" }
+        val lines = args.optInt("lines", 120)
+        val dir = if (source == "apk") com.renpy.mobile.engine.ApkBuilder.workDir(context)
+        else CompileService.workDir(context)
+        val fileName = if (source == "apk") "build.log" else CompileService.F_LOG
+        val file = File(dir, fileName)
+        if (!file.exists()) return ToolOutcome(false, "没有找到日志", "no log file: ${file.absolutePath}")
+        val text = file.readText(Charsets.UTF_8).lineSequence().toList().takeLast(lines).joinToString("\n")
+        return ToolOutcome(true, "已读取 $fileName", text.ifBlank { "(日志为空)" })
+    }
+
+    private fun terminal(context: Context, args: JSONObject): ToolOutcome {
+        if (!TermuxBootstrap.isInstalled(context))
+            return ToolOutcome(false, "终端不可用：Termux 环境未安装", "termux not installed")
+        val script = args.optString("script")
+        if (script.isBlank()) return ToolOutcome(false, "命令不能为空", "empty script")
+        val log = File(context.cacheDir, "ai-native-terminal.log")
+        if (log.exists()) log.delete()
+        val code = try {
+            TermuxSessionManager(context).execBackground(script, log)
+        } catch (e: Exception) {
+            return ToolOutcome(false, "终端执行失败：${e.message}", "terminal error: ${e.message}")
+        }
+        val output = if (log.exists()) {
+            val txt = log.readText(Charsets.UTF_8)
+            if (txt.length > 8000) txt.takeLast(8000) else txt
+        } else ""
+        return ToolOutcome(code == 0, "终端退出码 $code", "exit=$code\n$output".ifBlank { "exit=$code" })
+    }
+
+    /** 列出本轮用户随消息发送的图片/音频/文件附件，供 AI 按 index 或 name 取用。 */
+    private fun listAttachments(attachments: List<AiAttachment>): ToolOutcome {
+        if (attachments.isEmpty()) {
+            return ToolOutcome(true, "本轮没有附件", "当前这轮用户没有发送任何附件。")
+        }
+        val sb = StringBuilder("本轮共 ${attachments.size} 个附件：\n")
+        attachments.forEachIndexed { i, a ->
+            val kindZh = when (a.kind) {
+                AiAttachment.Kind.IMAGE -> "图片"
+                AiAttachment.Kind.AUDIO -> "音频"
+                AiAttachment.Kind.FILE -> "文件"
+            }
+            sb.appendLine("[$i] name=${a.name} kind=$kindZh mime=${a.mime} size=${a.sizeBytes}B")
+        }
+        sb.appendLine("用 ide_import_attachment(index 或 name, target_path) 可重命名并复制进项目。")
+        return ToolOutcome(true, "本轮 ${attachments.size} 个附件", sb.toString())
+    }
+
+    /**
+     * 把本轮某个附件按 index/name 取出，写入项目内 target_path（可重命名）。
+     * 二进制原样复制（图片/音频不解码成文本），目录自动创建，路径受白名单保护。
+     */
+    private fun importAttachment(
+        context: Context,
+        projectRoot: String,
+        args: JSONObject,
+        attachments: List<AiAttachment>,
+    ): ToolOutcome {
+        if (attachments.isEmpty())
+            return ToolOutcome(false, "本轮没有附件", "当前这轮用户没有发送任何附件。")
+        val targetRaw = args.optString("target_path")
+        if (targetRaw.isBlank())
+            return ToolOutcome(false, "缺少目标路径", "target_path is required")
+        // 按 index 或 name 定位附件
+        val byIndex = if (args.has("index")) args.optInt("index", -1) else -1
+        val byName = args.optString("name")
+        val attachment = when {
+            byIndex in attachments.indices -> attachments[byIndex]
+            byName.isNotBlank() -> attachments.firstOrNull {
+                it.name.equals(byName, true) || it.name.contains(byName, true)
+            }
+            else -> null
+        } ?: return ToolOutcome(
+            false, "未找到附件",
+            "找不到指定附件。可用 index=$byIndex name=$byName；先调用 ide_list_attachments 查看。"
+        )
+
+        val target = resolve(context, projectRoot, targetRaw)
+            ?: return ToolOutcome(false, "目标路径不在允许范围", "target_path not allowed: $targetRaw")
+        return try {
+            target.parentFile?.mkdirs()
+            target.writeBytes(attachment.decodeBytes())
+            val rel = runCatching { target.relativeTo(File(projectRoot)).path }.getOrDefault(target.name)
+            ToolOutcome(
+                true,
+                "已导入 ${attachment.name} → $rel",
+                "附件「${attachment.name}」(${attachment.kind}) 已复制为 $rel（${target.length()} 字节）。" +
+                    "若这是图片/音频，可在 rpy 中用相对路径引用，例如 image bg = \"$rel\"。",
+                rel,
+            )
+        } catch (e: Exception) {
+            ToolOutcome(false, "导入失败：${e.message}", "import attachment error: ${e.message}")
+        }
+    }
+
+    /**
+     * 修改游戏构建配置（名称/版本/包名/图标/加载图）。
+     * 只覆盖本轮明确传入的字段；图标/加载图若来自本轮附件，先复制进项目 .apk-assets/ 再引用。
+     */
+    private fun setBuildConfig(
+        context: Context,
+        projectRoot: String,
+        args: JSONObject,
+        attachments: List<AiAttachment>,
+    ): ToolOutcome {
+        return try {
+            val cfg = ApkAssets.load(projectRoot)
+            var appName = cfg.appName
+            var version = cfg.version
+            var packageName = cfg.packageName
+            var iconPath = cfg.iconPath
+            var splashPath = cfg.splashPath
+            var buildMode = cfg.buildMode
+            val changes = mutableListOf<String>()
+
+            if (args.has("app_name") && args.optString("app_name").isNotBlank()) {
+                appName = args.optString("app_name").trim(); changes += "名称=$appName"
+            }
+            if (args.has("version") && args.optString("version").isNotBlank()) {
+                version = args.optString("version").trim(); changes += "版本=$version"
+            }
+            if (args.has("package_name") && args.optString("package_name").isNotBlank()) {
+                val pkg = args.optString("package_name").trim()
+                if (!Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(pkg))
+                    return ToolOutcome(false, "包名格式不合法", "invalid package name: $pkg（需小写字母/数字/点，至少两段，每段以小写字母开头）")
+                packageName = pkg; changes += "包名=$pkg"
+            }
+            if (args.has("build_mode") && args.optString("build_mode").isNotBlank()) {
+                val mode = args.optString("build_mode").trim()
+                if (mode != "debug" && mode != "release")
+                    return ToolOutcome(false, "构建模式不合法", "invalid build_mode: $mode（只能 debug 或 release）")
+                buildMode = mode; changes += "构建模式=$mode"
+            }
+
+            // 图标/加载图：优先附件，其次项目内路径
+            val assetsDir = File(projectRoot, ".apk-assets").apply { mkdirs() }
+            fun fromAttachment(idxKey: String, destName: String): String? {
+                if (!args.has(idxKey)) return null
+                val idx = args.optInt(idxKey, -1)
+                if (idx !in attachments.indices) return null
+                val a = attachments[idx]
+                val dest = File(assetsDir, destName)
+                dest.writeBytes(a.decodeBytes())
+                return dest.absolutePath
+            }
+            fromAttachment("icon_attachment", "icon.png")?.let {
+                iconPath = it; changes += "图标=用户图片"
+            }
+            fromAttachment("splash_attachment", "splash.png")?.let {
+                splashPath = it; changes += "加载图=用户图片"
+            }
+            if (args.has("icon_path") && args.optString("icon_path").isNotBlank()) {
+                val raw = args.optString("icon_path")
+                val f = if (File(raw).isAbsolute) File(raw) else File(projectRoot, raw)
+                if (!f.isFile) return ToolOutcome(false, "图标文件不存在", "icon not found: $raw")
+                iconPath = f.absolutePath; changes += "图标=$raw"
+            }
+            if (args.has("splash_path") && args.optString("splash_path").isNotBlank()) {
+                val raw = args.optString("splash_path")
+                val f = if (File(raw).isAbsolute) File(raw) else File(projectRoot, raw)
+                if (!f.isFile) return ToolOutcome(false, "加载图文件不存在", "splash not found: $raw")
+                splashPath = f.absolutePath; changes += "加载图=$raw"
+            }
+
+            if (changes.isEmpty())
+                return ToolOutcome(false, "没有指定要修改的字段", "no fields to change")
+
+            ApkAssets.save(projectRoot, cfg.copy(
+                appName = appName, version = version, packageName = packageName,
+                iconPath = iconPath, splashPath = splashPath, buildMode = buildMode,
+            ))
+            val detail = buildString {
+                appendLine("构建配置已更新：${changes.joinToString("、")}")
+                appendLine("appName=$appName")
+                appendLine("version=$version")
+                appendLine("packageName=$packageName")
+                appendLine("iconPath=$iconPath")
+                appendLine("splashPath=$splashPath")
+                appendLine("buildMode=$buildMode")
+                appendLine("提示：调用 ide_build_apk 打包即可让新配置生效（不传参数会读取这里的配置）。")
+            }
+            ToolOutcome(true, "已修改：${changes.joinToString("、")}", detail, projectRoot)
+        } catch (e: Exception) {
+            ToolOutcome(false, "修改配置失败：${e.message}", "set build config error: ${e.message}")
+        }
+    }
+
+    /** 读取当前构建配置，供 ide_game_card 生成卡片数据（detail 里的 key=value 由 AgentLoop 解析）。 */
+    private fun gameCardInfo(context: Context, projectRoot: String): ToolOutcome {
+        val cfg = ApkAssets.load(projectRoot)
+        val appName = cfg.appName.ifBlank { File(projectRoot).name }
+        val version = cfg.version.ifBlank { "1.0" }
+        val packageName = cfg.packageName.ifBlank { "com.renpy.game" }
+        val icon = File(projectRoot, ".apk-assets/icon.png").let { if (it.exists()) it.absolutePath else cfg.iconPath }
+        // 找已打包 APK（apk-out 目录下最新的一个）
+        val apk = File(projectRoot, "apk-out").walkTopDown().filter { it.isFile && it.name.endsWith(".apk", true) }
+            .maxByOrNull { it.lastModified() }
+        val detail = buildString {
+            appendLine("card_appName=$appName")
+            appendLine("card_version=$version")
+            appendLine("card_packageName=$packageName")
+            appendLine("card_iconPath=$icon")
+            apk?.let { appendLine("card_apkPath=${it.absolutePath}"); appendLine("card_sizeBytes=${it.length()}") }
+        }
+        return ToolOutcome(true, "游戏卡片信息已生成", detail)
+    }
+
+    /** 查询 debug 模式状态，供 AI 在写私有脚本前确认游戏是否具备该能力。 */
+    private fun gameDebugInfo(context: Context, projectRoot: String): ToolOutcome {
+        val cfg = ApkAssets.load(projectRoot)
+        val debug = cfg.buildMode == "debug"
+        val pkg = cfg.packageName.ifBlank { "com.renpy.game" }
+        val authority = "$pkg.debuggame"
+        val detail = buildString {
+            appendLine("debugMode=$debug")
+            appendLine("packageName=$pkg")
+            appendLine("authority=$authority")
+            appendLine("privateDir=/data/data/$pkg/files/game")
+            if (debug) {
+                appendLine("已开启 debug 构建：可用 ide_game_debug_write 直接写脚本到游戏私有 game 目录，游戏下次启动即生效，无需重打包。")
+                appendLine("前提：设备上已安装用 debug 模式打包的同包名游戏；若未安装，先 ide_build_apk 打包并安装。")
+            } else {
+                appendLine("当前为 release 构建，游戏不含 DebugGameProvider。要启用免重打包热修：先 ide_set_build_config(build_mode=\"debug\")，再 ide_build_apk 打包安装一次。")
+            }
+        }
+        return ToolOutcome(true, if (debug) "debug 模式已开启" else "当前 release 模式", detail)
+    }
+
+    /**
+     * 通过 SAF 直接写脚本到已安装 debug 游戏的私有 game 目录，免重打包。
+     * documentId 为相对 game 目录的路径，ROOT_ID="game"；逐段确保父目录存在后写入。
+     */
+    private fun gameDebugWrite(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+        val cfg = ApkAssets.load(projectRoot)
+        if (cfg.buildMode != "debug")
+            return ToolOutcome(false, "当前非 debug 模式",
+                "游戏不是 debug 构建，无法写私有目录。先 ide_set_build_config(build_mode=\"debug\") 并重新打包安装。")
+        val pkg = cfg.packageName.ifBlank { "com.renpy.game" }
+        val authority = "$pkg.debuggame"
+        val rel = args.optString("path").trim().trimStart('/')
+        if (rel.isBlank() || rel.split('/').any { it == ".." || it.isBlank() })
+            return ToolOutcome(false, "路径不合法", "path 不能为空，也不能包含空段或 ..")
+        val content = args.optString("content")
+        val cr = context.contentResolver
+
+        fun docExists(docId: String): Boolean = try {
+            cr.query(DocumentsContract.buildDocumentUri(authority, docId),
+                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.count > 0 } ?: false
+        } catch (e: Exception) { false }
+
+        return try {
+            val parts = rel.split('/')
+            var parentDocId = "game" // Java provider 的 ROOT_ID
+            // 逐段确保父目录存在
+            for (seg in parts.dropLast(1)) {
+                val childDocId = if (parentDocId == "game") seg else "$parentDocId/$seg"
+                if (docExists(childDocId)) {
+                    parentDocId = childDocId
+                } else {
+                    val created = DocumentsContract.createDocument(cr,
+                        DocumentsContract.buildDocumentUri(authority, parentDocId),
+                        DocumentsContract.Document.MIME_TYPE_DIR, seg)
+                        ?: return ToolOutcome(false, "创建目录失败", "无法创建目录 $seg；请确认已安装 debug 游戏且 provider 可访问")
+                    parentDocId = DocumentsContract.getDocumentId(created)
+                }
+            }
+            val fileName = parts.last()
+            val fileDocId = if (parentDocId == "game") fileName else "$parentDocId/$fileName"
+            val target = if (docExists(fileDocId))
+                DocumentsContract.buildDocumentUri(authority, fileDocId)
+            else
+                DocumentsContract.createDocument(cr,
+                    DocumentsContract.buildDocumentUri(authority, parentDocId), "text/plain", fileName)
+                    ?: return ToolOutcome(false, "创建文件失败", "无法创建文件 $fileName")
+            cr.openOutputStream(target, "wt")?.use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+            } ?: return ToolOutcome(false, "打开文件失败",
+                "openOutputStream 返回 null：游戏可能未安装 debug 版、包名不一致，或 provider 未授权。")
+            ToolOutcome(true, "已写入 $rel",
+                "已写入游戏私有目录：$rel（${content.length} 字符）。游戏下次启动会加载新脚本，无需重打包。", projectRoot)
+        } catch (e: Exception) {
+            ToolOutcome(false, "写入失败：${e.message}",
+                "debug write error: ${e.message}。请确认已安装 debug 版游戏、包名一致、且已用 debug 模式打包。")
+        }
+    }
+}

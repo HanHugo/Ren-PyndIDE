@@ -44,6 +44,8 @@ object LlmClient {
         val toolCalls: JSONArray? = null,
         val toolCallId: String? = null,
         val name: String? = null,
+        /** 多模态附件（图片/音频/文件），仅 user 消息携带；各协议构造函数分别编码。 */
+        val attachments: List<AiAttachment> = emptyList(),
     )
 
     data class ToolCall(val index: Int, val id: String, val name: String, val arguments: String)
@@ -364,11 +366,59 @@ object LlmClient {
     // 请求构造
     // ------------------------------------------------------------------
 
+    /** OpenAI 风格 content parts：文本 + 多模态附件。 */
+    private fun openAiParts(m: Message): JSONArray {
+        val parts = JSONArray()
+        m.content?.takeIf { it.isNotBlank() }?.let {
+            parts.put(JSONObject().put("type", "text").put("text", it))
+        }
+        for (a in m.attachments) {
+            when (a.kind) {
+                AiAttachment.Kind.IMAGE -> parts.put(JSONObject()
+                    .put("type", "image_url")
+                    .put("image_url", JSONObject().put("url", "data:${a.mime};base64,${a.base64}")))
+                AiAttachment.Kind.AUDIO -> {
+                    // 音频用标准 input_audio part；多数中转站不支持，失败由重试/错误分类兜底。
+                    val fmt = audioFormat(a.mime, a.name)
+                    parts.put(JSONObject().put("type", "input_audio")
+                        .put("input_audio", JSONObject().put("data", a.base64).put("format", fmt)))
+                }
+                AiAttachment.Kind.FILE -> {
+                    val body = a.textContent
+                    if (!body.isNullOrBlank()) {
+                        parts.put(JSONObject().put("type", "text")
+                            .put("text", "[文件 ${a.name} 内容]\n$body\n[文件结束]"))
+                    } else {
+                        // 二进制文件：多数模型读不了裸 base64，明确告知名称与体积，避免浪费 token。
+                        parts.put(JSONObject().put("type", "text")
+                            .put("text", "[附件文件 ${a.name}（${a.mime}，${a.sizeBytes / 1024}KB，二进制内容已省略）]"))
+                    }
+                }
+            }
+        }
+        return parts
+    }
+
+    /** 由 MIME 或扩展名推断 OpenAI input_audio 的 format。 */
+    private fun audioFormat(mime: String, name: String): String = when {
+        mime.contains("mpeg") || mime.contains("mp3") || name.endsWith(".mp3", true) -> "mp3"
+        mime.contains("wav") || name.endsWith(".wav", true) -> "wav"
+        mime.contains("ogg") || name.endsWith(".ogg", true) -> "ogg"
+        mime.contains("flac") || name.endsWith(".flac", true) -> "flac"
+        mime.contains("mp4") || mime.contains("m4a") || name.endsWith(".m4a", true) -> "m4a"
+        else -> "wav"
+    }
+
     private fun openAiBody(config: AiConfig.Config, messages: List<Message>, tools: List<JSONObject>): JSONObject {
         val msgArr = JSONArray()
         for (m in messages) {
             val o = JSONObject().put("role", m.role)
-            if (m.content != null) o.put("content", m.content)
+            if (m.attachments.isEmpty()) {
+                if (m.content != null) o.put("content", m.content)
+            } else {
+                // OpenAI 多模态：content 为 part 数组（文本 + 图片 data URL / 音频 / 文件正文）。
+                o.put("content", openAiParts(m))
+            }
             if (m.toolCalls != null) o.put("tool_calls", m.toolCalls)
             if (m.toolCallId != null) o.put("tool_call_id", m.toolCallId)
             if (m.name != null) o.put("name", m.name)
@@ -384,6 +434,40 @@ object LlmClient {
             // OpenAI o 系列原生支持；DeepSeek / 多数中转站会忽略该字段，不影响普通模型。
             config.reasoningEffort.openAiValue?.let { put("reasoning_effort", it) }
         }
+    }
+
+    /** Anthropic 风格 content blocks：文本 + image/base64 + 文件正文。 */
+    private fun anthropicParts(m: Message): JSONArray {
+        val parts = JSONArray()
+        m.content?.takeIf { it.isNotBlank() }?.let {
+            parts.put(JSONObject().put("type", "text").put("text", it))
+        }
+        for (a in m.attachments) {
+            when (a.kind) {
+                AiAttachment.Kind.IMAGE -> parts.put(JSONObject()
+                    .put("type", "image")
+                    .put("source", JSONObject()
+                        .put("type", "base64")
+                        .put("media_type", if (a.mime.startsWith("image/")) a.mime else "image/jpeg")
+                        .put("data", a.base64)))
+                AiAttachment.Kind.AUDIO -> {
+                    // Claude 音频输入支持有限，降级为文本说明，避免 400 破坏整轮对话。
+                    parts.put(JSONObject().put("type", "text")
+                        .put("text", "[音频附件 ${a.name}（${a.mime}），当前模型不支持直接解析音频]"))
+                }
+                AiAttachment.Kind.FILE -> {
+                    val body = a.textContent
+                    if (!body.isNullOrBlank()) {
+                        parts.put(JSONObject().put("type", "text")
+                            .put("text", "[文件 ${a.name} 内容]\n$body\n[文件结束]"))
+                    } else {
+                        parts.put(JSONObject().put("type", "text")
+                            .put("text", "[附件文件 ${a.name}（${a.mime}，${a.sizeBytes / 1024}KB，二进制内容已省略）]"))
+                    }
+                }
+            }
+        }
+        return parts
     }
 
     private fun anthropicBody(config: AiConfig.Config, messages: List<Message>, tools: List<JSONObject>): JSONObject {
@@ -418,6 +502,13 @@ object LlmClient {
                     }
                     msgArr.put(JSONObject().put("role", "assistant").put("content", contentArr))
                 }
+                "user" -> {
+                    if (m.attachments.isEmpty()) {
+                        msgArr.put(JSONObject().put("role", "user").put("content", m.content ?: ""))
+                    } else {
+                        msgArr.put(JSONObject().put("role", "user").put("content", anthropicParts(m)))
+                    }
+                }
                 else -> msgArr.put(JSONObject().put("role", "user").put("content", m.content ?: ""))
             }
         }
@@ -449,6 +540,30 @@ object LlmClient {
         }
     }
 
+    /** Gemini 风格 parts：文本 + inline_data（图片/音频）+ 文件正文。 */
+    private fun googleParts(m: Message): JSONArray {
+        val parts = JSONArray()
+        m.content?.takeIf { it.isNotBlank() }?.let { parts.put(JSONObject().put("text", it)) }
+        for (a in m.attachments) {
+            when (a.kind) {
+                AiAttachment.Kind.IMAGE, AiAttachment.Kind.AUDIO -> parts.put(JSONObject()
+                    .put("inline_data", JSONObject()
+                        .put("mime_type", a.mime)
+                        .put("data", a.base64)))
+                AiAttachment.Kind.FILE -> {
+                    val body = a.textContent
+                    if (!body.isNullOrBlank()) {
+                        parts.put(JSONObject().put("text", "[文件 ${a.name} 内容]\n$body\n[文件结束]"))
+                    } else {
+                        parts.put(JSONObject().put("text",
+                            "[附件文件 ${a.name}（${a.mime}，${a.sizeBytes / 1024}KB，二进制内容已省略）]"))
+                    }
+                }
+            }
+        }
+        return parts
+    }
+
     private fun googleBody(config: AiConfig.Config, messages: List<Message>, tools: List<JSONObject>): JSONObject {
         val system = StringBuilder()
         val contents = JSONArray()
@@ -473,6 +588,14 @@ object LlmClient {
                         }
                     }
                     if (parts.length() > 0) contents.put(JSONObject().put("role", "model").put("parts", parts))
+                }
+                "user" -> {
+                    if (m.attachments.isEmpty()) {
+                        contents.put(JSONObject().put("role", "user")
+                            .put("parts", JSONArray().put(JSONObject().put("text", m.content ?: ""))))
+                    } else {
+                        contents.put(JSONObject().put("role", "user").put("parts", googleParts(m)))
+                    }
                 }
                 else -> contents.put(JSONObject().put("role", "user")
                     .put("parts", JSONArray().put(JSONObject().put("text", m.content ?: ""))))

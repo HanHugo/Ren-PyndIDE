@@ -114,21 +114,24 @@ fun BuildScreen(
     LaunchedEffect(Unit) { BuildToolchainInstaller.bind(context) }
     val toolState by BuildToolchainInstaller.state.collectAsState()
 
-    // 从项目配置回显
-    val saved = remember { ApkAssets.load(project.path) }
-    var appName by remember { mutableStateOf(if (saved.appName.isNotBlank()) saved.appName else project.name) }
-    var packageName by remember { mutableStateOf(if (saved.packageName.isNotBlank()) saved.packageName else suggestPackage(project.name)) }
-    var version by remember { mutableStateOf(saved.version.ifEmpty { "1.0" }) }
-    var orientation by remember { mutableStateOf(saved.orientation.ifEmpty { "sensorLandscape" }) }
-    var iconPath by remember { mutableStateOf(saved.iconPath) }
-    var splashPath by remember { mutableStateOf(saved.splashPath) }
+    // 从项目配置回显。所有 remember 以 project.path 为 key：切换项目时强制重新读取当前项目配置，
+    // 否则会沿用上一个游戏的图标/启动图/签名等设置（未选图标时应回退到默认图标）。
+    val saved = remember(project.path) { ApkAssets.load(project.path) }
+    var appName by remember(project.path) { mutableStateOf(if (saved.appName.isNotBlank()) saved.appName else project.name) }
+    var packageName by remember(project.path) { mutableStateOf(if (saved.packageName.isNotBlank()) saved.packageName else suggestPackage(project.name)) }
+    var version by remember(project.path) { mutableStateOf(saved.version.ifEmpty { "1.0" }) }
+    var orientation by remember(project.path) { mutableStateOf(saved.orientation.ifEmpty { "sensorLandscape" }) }
+    var iconPath by remember(project.path) { mutableStateOf(saved.iconPath) }
+    var splashPath by remember(project.path) { mutableStateOf(saved.splashPath) }
 
     // 签名配置（回显，密钥存公共文档目录，卸载不丢）
-    var signingMode by remember { mutableStateOf(if (saved.signingMode == "custom") "custom" else "auto") }
-    var keystorePath by remember { mutableStateOf(saved.keystorePath) }
-    var keyAlias by remember { mutableStateOf(saved.keyAlias.ifEmpty { "android" }) }
-    var storePassword by remember { mutableStateOf(saved.storePassword.ifEmpty { "android" }) }
-    var keyPassword by remember { mutableStateOf(saved.keyPassword.ifEmpty { "android" }) }
+    var signingMode by remember(project.path) { mutableStateOf(if (saved.signingMode == "custom") "custom" else "auto") }
+    var keystorePath by remember(project.path) { mutableStateOf(saved.keystorePath) }
+    var keyAlias by remember(project.path) { mutableStateOf(saved.keyAlias.ifEmpty { "android" }) }
+    var storePassword by remember(project.path) { mutableStateOf(saved.storePassword.ifEmpty { "android" }) }
+    var keyPassword by remember(project.path) { mutableStateOf(saved.keyPassword.ifEmpty { "android" }) }
+    // 构建模式：debug 会给游戏注入 DocumentsProvider，AI 可免重打包直接改私有 game 目录脚本。
+    var buildMode by remember(project.path) { mutableStateOf(if (saved.buildMode == "debug") "debug" else "release") }
     var showGenKeyDialog by remember { mutableStateOf(false) }
     var showPickPublicKeyDialog by remember { mutableStateOf(false) }
 
@@ -154,7 +157,7 @@ fun BuildScreen(
             // 立即持久化，避免选了图还没保存就退出
             ApkAssets.save(project.path, ApkAssets.Config(
                 appName, packageName, version, orientation, iconPath, splashPath,
-                signingMode, keystorePath, keyAlias, storePassword, keyPassword,
+                signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
             ))
             withContext(Dispatchers.Main) {
                 messenger.show(if (target == "icon") t("图标已设置") else t("启动图已设置"), MessageTone.SUCCESS)
@@ -175,7 +178,7 @@ fun BuildScreen(
                 // 尝试从文件名猜别名提示，默认 android
                 ApkAssets.save(project.path, ApkAssets.Config(
                     appName, packageName, version, orientation, iconPath, splashPath,
-                    signingMode, keystorePath, keyAlias, storePassword, keyPassword,
+                    signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
                 ))
                 withContext(Dispatchers.Main) {
                     messenger.show(t("签名密钥已导入：{0}", File(path).name), MessageTone.SUCCESS)
@@ -299,6 +302,34 @@ fun BuildScreen(
                         Spacer(Modifier.width(8.dp))
                     }
                 }
+            }
+
+            // ── 构建模式：debug 注入 DocumentsProvider 供 AI 免重打包热修 ──
+            SectionLabel(t("构建模式"), Modifier.padding(start = 20.dp, top = 8.dp))
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    FilterChip(
+                        selected = buildMode == "release",
+                        onClick = { buildMode = "release" },
+                        label = { Text(t("Release（正式发布）")) },
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    FilterChip(
+                        selected = buildMode == "debug",
+                        onClick = { buildMode = "debug" },
+                        label = { Text(t("Debug（AI 热修）")) },
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (buildMode == "debug")
+                        t("Debug 模式会给游戏内置调试目录：AI 可直接把脚本写进游戏的私有 game 文件夹，改 bug 无需重新打包，游戏下次启动即生效。适合开发调试。")
+                    else
+                        t("Release 为标准正式包，不含调试能力。发布给玩家请用此模式。"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (buildMode == "debug") MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             // ── 签名：默认密钥在公共目录；可自制 / 导入 / 选择已有密钥 ──
@@ -558,7 +589,7 @@ fun BuildScreen(
                                 ApkAssets.save(project.path, ApkAssets.Config(
                                     appName.trim(), packageName.trim(), version.trim().ifEmpty { "1.0" },
                                     orientation, iconPath, splashPath,
-                                    signingMode, keystorePath, keyAlias, storePassword, keyPassword,
+                                    signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
                                 ))
                                 building = true
                                 logs.clear(); apkPath = null
@@ -593,6 +624,7 @@ fun BuildScreen(
                                         keyAlias = keyAlias,
                                         storePassword = storePassword,
                                         keyPassword = keyPassword,
+                                        buildMode = buildMode,
                                     )
                                     val result = ApkBuilder.build(
                                         context = context, project = project, config = cfg,
@@ -654,7 +686,7 @@ fun BuildScreen(
                         keyPassword = spec.keyPassword
                         ApkAssets.save(project.path, ApkAssets.Config(
                             appName, packageName, version, orientation, iconPath, splashPath,
-                            signingMode, keystorePath, keyAlias, storePassword, keyPassword,
+                            signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
                         ))
                         showGenKeyDialog = false
                         messenger.show(t("密钥已生成：{0}", File(path).name), MessageTone.SUCCESS)
