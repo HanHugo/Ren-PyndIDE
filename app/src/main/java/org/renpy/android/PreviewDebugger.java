@@ -4,8 +4,8 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
-import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.PixelCopy;
@@ -13,7 +13,6 @@ import android.os.Build;
 import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
@@ -38,32 +37,33 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 预览进程调试器面板（全功能版，Material Design 3 视觉）。
+ * 预览进程调试器面板（全功能版，Material Design 3 亮色主题）。
  *
  * 以纯 Android View 叠加在 SDLActivity 的 Surface 之上——不使用 Compose，
- * 避免与 SDL 的 setContentView 冲突；但配色/圆角/药丸按钮/排版层级严格遵循 MD3。
- * 所有子功能通过开关独立启用。
+ * 避免与 SDL 的 setContentView 冲突；但配色/圆角/药丸按钮/排版层级遵循 MD3 亮色。
  *
- * 功能：实时日志、环境诊断、截图、强制重启、清档重启、FPS/内存/CPU、Ren'Py 控制台。
+ * 功能（一项不删）：实时日志、环境诊断、截图、强制重启、清档重启、
+ * FPS/内存/CPU、Ren'Py 控制台、分享日志（绕开 Android/data 访问限制）。
  * 仅在 :game 进程、debug_enabled=true 时由 PythonSDLActivity 挂载。
  */
 public final class PreviewDebugger {
 
     private static final String TAG = "RenPyPreview";
 
-    // ── MD3 深色配色（dynamic-color 近似基线） ──
+    // ── MD3 亮色配色（Light color scheme） ──
     private static final int PRIMARY              = 0xFF6750A4;
     private static final int ON_PRIMARY           = 0xFFFFFFFF;
     private static final int PRIMARY_CONTAINER    = 0xFFEADDFF;
     private static final int ON_PRIMARY_CONTAINER = 0xFF21005D;
-    private static final int SURFACE              = 0xFF141218;
-    private static final int SURFACE_CONTAINER     = 0xFF211F26;
-    private static final int SURFACE_CONTAINER_HI  = 0xFF2B2930;
-    private static final int ON_SURFACE            = 0xFFE6E1E5;
-    private static final int ON_SURFACE_VAR        = 0xFFCAC4D0;
-    private static final int OUTLINE               = 0xFF49454F;
-    private static final int TERTIARY              = 0xFF4DB6AC;
-    private static final int ERROR_TINT            = 0xFFFFB4AB;
+    private static final int SURFACE              = 0xFFFFFBFE;   // 主表面（近白）
+    private static final int SURFACE_CONTAINER     = 0xFFF3EDF7;   // 浅紫灰容器
+    private static final int SURFACE_CONTAINER_HI  = 0xFFE7E0EC;   // 稍深容器（tonal 按钮底）
+    private static final int ON_SURFACE            = 0xFF1D1B20;   // 主文字（近黑）
+    private static final int ON_SURFACE_VAR        = 0xFF49454F;   // 次要文字
+    private static final int OUTLINE               = 0xFFCAC4D0;   // 描边/拖拽条
+    private static final int LOG_BG                = 0xFFECE6F0;   // 日志区底
+    private static final int LOG_TEXT              = 0xFF1D1B20;   // 日志字
+    private static final int SECTION_TINT          = 0xFF6750A4;   // 分区标题
 
     private final Activity activity;
     private final PreviewLogger logger;
@@ -98,7 +98,7 @@ public final class PreviewDebugger {
     public PreviewDebugger(Activity activity, PreviewLogger logger) {
         this.activity = activity;
         this.logger = logger;
-        android.content.Intent i = activity.getIntent();
+        Intent i = activity.getIntent();
         this.onLogcat = i == null || i.getBooleanExtra("dbg_logcat", true);
         this.onDiag = i == null || i.getBooleanExtra("dbg_diag", true);
         this.onPerf = i == null || i.getBooleanExtra("dbg_perf", true);
@@ -127,14 +127,14 @@ public final class PreviewDebugger {
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ── MD3 FAB：primaryContainer 底 + onPrimaryContainer 字，16dp 圆角 ──
+        // ── MD3 FAB：primary 底 + onPrimary 字，16dp 圆角 ──
         TextView fab = new TextView(activity);
         fab.setText("调 试");
-        fab.setTextColor(ON_PRIMARY_CONTAINER);
+        fab.setTextColor(ON_PRIMARY);
         fab.setTextSize(14);
         fab.setTypeface(null, Typeface.BOLD);
         fab.setGravity(Gravity.CENTER);
-        fab.setBackground(rounded(PRIMARY_CONTAINER, 16));
+        fab.setBackground(rounded(PRIMARY, 16));
         fab.setPadding(dp(28), dp(20), dp(28), dp(20));
         fab.setElevation(dp(6));
         FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(
@@ -145,10 +145,10 @@ public final class PreviewDebugger {
         fab.setOnClickListener(v -> toggle());
         root.addView(fab);
 
-        // ── MD3 底部面板：表面容器 + 顶部 28dp 圆角 ──
+        // ── MD3 亮色底部面板：表面 + 顶部 28dp 圆角 ──
         panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(topRounded(SURFACE_CONTAINER, 28));
+        panel.setBackground(topRounded(SURFACE, 28));
         panel.setElevation(dp(12));
         FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -168,10 +168,9 @@ public final class PreviewDebugger {
         Choreographer.getInstance().postFrameCallback(fpsCallback);
         ui.post(perfTick);
         ui.post(logTick);
-        logger.log("I", TAG, "调试器面板已挂载（MD3 风格，子开关 logcat/diag/perf/console/control/screenshot）");
+        logger.log("I", TAG, "调试器面板已挂载（MD3 亮色，功能完整）");
     }
 
-    /** MD3 底部弹层顶部的拖拽指示条。 */
     private View buildDragHandle() {
         View handle = new View(activity);
         handle.setBackground(rounded(OUTLINE, 4));
@@ -220,6 +219,18 @@ public final class PreviewDebugger {
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(24), dp(8), dp(24), dp(28));
         scroll.addView(box);
+
+        // ── 分享日志（置顶，最重要，绕开 Android/data 访问限制）──
+        box.addView(sectionTitle("日志导出"));
+        Button share = filledButton("分享日志（发给开发者排查闪退）");
+        share.setOnClickListener(v -> shareLogs());
+        box.addView(share);
+        TextView hint = new TextView(activity);
+        hint.setText("点击后选择微信/QQ/文件管理等，把日志发出即可");
+        hint.setTextColor(ON_SURFACE_VAR);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        hint.setPadding(0, dp(6), 0, 0);
+        box.addView(hint);
 
         // ── 环境诊断 ──
         if (onDiag) {
@@ -356,10 +367,9 @@ public final class PreviewDebugger {
         return b;
     }
 
-    /** 等值宽字体日志/诊断文本框，包一层 MD3 表面容器卡片。 */
     private TextView monoTextView() {
         TextView tv = new TextView(activity);
-        tv.setTextColor(0xFFC8E6C9);
+        tv.setTextColor(LOG_TEXT);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         tv.setTypeface(Typeface.MONOSPACE);
         tv.setTextIsSelectable(true);
@@ -368,7 +378,7 @@ public final class PreviewDebugger {
 
     private View cardWrap(TextView tv) {
         FrameLayout card = new FrameLayout(activity);
-        card.setBackground(rounded(SURFACE, 16));
+        card.setBackground(rounded(LOG_BG, 16));
         tv.setPadding(dp(16), dp(14), dp(16), dp(14));
         card.addView(tv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -382,7 +392,7 @@ public final class PreviewDebugger {
     private TextView sectionTitle(String s) {
         TextView tv = new TextView(activity);
         tv.setText(s);
-        tv.setTextColor(PRIMARY_CONTAINER);
+        tv.setTextColor(SECTION_TINT);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         tv.setTypeface(null, Typeface.BOLD);
         tv.setPadding(0, dp(18), 0, dp(2));
@@ -395,7 +405,7 @@ public final class PreviewDebugger {
         if (shown) { refreshLog(); updatePerf(); }
     }
 
-    // ── 环境诊断 ──
+    // ── 环境诊断（真实值，不读 /proc 假数据）──
     private void refreshDiag() {
         if (diagView == null) return;
         StringBuilder sb = new StringBuilder();
@@ -405,7 +415,6 @@ public final class PreviewDebugger {
             sb.append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n");
             String so = new File(activity.getApplicationInfo().nativeLibraryDir, "librenpython.so").getAbsolutePath();
             sb.append("引擎 so: ").append(new File(so).exists() ? "存在" : "缺失").append("\n");
-            sb.append("  ").append(so).append("\n");
 
             try {
                 String v = SDLActivity.nativeGetVersion();
@@ -416,17 +425,26 @@ public final class PreviewDebugger {
 
             String project = activity.getIntent().getStringExtra("project_path");
             String sdk = activity.getIntent().getStringExtra("sdk_path");
-            sb.append("项目目录: ").append(project).append(" ").append(exists(project) ? "[OK]" : "[缺失]").append("\n");
+            sb.append("项目目录: ").append(exists(project) ? "存在" : "缺失").append("  ").append(project).append("\n");
             sb.append("  game/: ").append(exists(project + "/game") ? "存在" : "缺失").append("\n");
-            sb.append("SDK 目录: ").append(sdk).append(" ").append(exists(sdk) ? "[OK]" : "[缺失]").append("\n");
+            sb.append("SDK 目录: ").append(exists(sdk) ? "存在" : "缺失").append("\n");
             sb.append("  renpy.py: ").append(exists(sdk + "/renpy.py") ? "存在" : "缺失").append("\n");
+            sb.append("  main.py: ").append(exists(sdk + "/main.py") ? "存在" : "缺失").append("\n");
 
-            for (String k : new String[]{"ANDROID_PRIVATE", "ANDROID_PUBLIC", "PYTHONHOME", "PYTHONPATH", "RENPY_PLATFORM"}) {
-                String val = getenv(k);
-                sb.append(k).append(" = ").append(val == null ? "(未设置)" : val).append("\n");
+            // ★ 真实环境变量：读 Java 层下发给 native 的缓存值，不再读 /proc/self/environ（那是快照，全是未设置）★
+            sb.append("── 环境变量（native setenv 真实值）──\n");
+            for (String k : new String[]{"ANDROID_PRIVATE", "ANDROID_PUBLIC", "ANDROID_ARGUMENT",
+                    "PYTHONHOME", "PYTHONPATH", "RENPY_PLATFORM"}) {
+                String val = PythonSDLActivity.env(k);
+                sb.append(k).append(" = ").append(val == null ? "(尚未设置)" : val).append("\n");
             }
-            sb.append("日志目录: ").append(logger.getLogFile().getParentFile().getAbsolutePath()).append("\n");
-            sb.append("日志文件: ").append(logger.getLogFile().getName()).append("\n");
+
+            sb.append("── 日志（点上方「分享日志」导出）──\n");
+            sb.append("结构化日志: ").append(exists(logger.getLogFile().getAbsolutePath()) ? "已生成" : "未生成").append("\n");
+            sb.append("  外部: ").append(logger.getLogFile().getAbsolutePath()).append("\n");
+            sb.append("  内部保底: ").append(logger.getInternalLogFile().getAbsolutePath()).append("\n");
+            sb.append("logcat 原始流: ").append(exists(logger.getLogcatFile().getAbsolutePath()) ? "已生成" : "未生成").append("\n");
+            sb.append("  ").append(logger.getLogcatFile().getAbsolutePath()).append("\n");
         } catch (Throwable e) {
             sb.append("诊断异常: ").append(e.getMessage()).append("\n");
         }
@@ -434,20 +452,6 @@ public final class PreviewDebugger {
     }
 
     private boolean exists(String p) { return p != null && new File(p).exists(); }
-
-    private String getenv(String key) {
-        try {
-            BufferedReader r = new BufferedReader(new FileReader("/proc/self/environ"));
-            StringBuilder all = new StringBuilder();
-            int c;
-            while ((c = r.read()) != -1) all.append((char) c);
-            r.close();
-            for (String part : all.toString().split("\0")) {
-                if (part.startsWith(key + "=")) return part.substring(key.length() + 1);
-            }
-            return null;
-        } catch (Throwable e) { return null; }
-    }
 
     // ── 性能 ──
     private void updatePerf() {
@@ -478,14 +482,23 @@ public final class PreviewDebugger {
         try {
             ClipboardManager cm = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("preview-log", logger.snapshotText()));
-            toast("日志已复制，文件: " + logger.getLogFile().getAbsolutePath());
+            toast("日志已复制；文件: " + logger.getLogFile().getAbsolutePath());
         } catch (Throwable e) { toast("复制失败: " + e.getMessage()); }
+    }
+
+    private void shareLogs() {
+        try {
+            Intent send = PreviewLogger.shareIntent(activity);
+            if (send == null) { toast("暂无日志文件"); return; }
+            activity.startActivity(send);
+        } catch (Throwable e) {
+            toast("分享失败: " + e.getMessage());
+        }
     }
 
     // ── 截图 ──
     private void screenshot() {
-        android.view.SurfaceView surface = findSurfaceView(
-                activity.findViewById(android.R.id.content));
+        android.view.SurfaceView surface = findSurfaceView(activity.findViewById(android.R.id.content));
         if (surface == null || surface.getWidth() <= 0) { toast("Surface 尚未就绪"); return; }
         final Bitmap bmp = Bitmap.createBitmap(surface.getWidth(), surface.getHeight(), Bitmap.Config.ARGB_8888);
         try {
@@ -534,10 +547,10 @@ public final class PreviewDebugger {
                 logger.log("W", TAG, "已清空存档目录: " + project + "/saves");
             }
         }
-        android.content.Intent i = activity.getIntent();
-        android.content.Intent next = new android.content.Intent(activity, activity.getClass());
+        Intent i = activity.getIntent();
+        Intent next = new Intent(activity, activity.getClass());
         next.putExtras(i);
-        next.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         activity.startActivity(next);
         android.os.Process.killProcess(android.os.Process.myPid());
     }

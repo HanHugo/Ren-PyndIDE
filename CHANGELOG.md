@@ -3,6 +3,14 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（日志修复 + 亮色调试器 + 分享，版本号不变）
+
+- **日志改用 `logcat -f` 直接落盘**：此前 logcat 经 Java BufferedReader 中转，native/Python 瞬间崩溃时最后几行（含崩溃栈）来不及写盘；改为 logcat 进程用 `-f` 直接写文件，实时落盘，且**不做 --pid 过滤**以抓到 debuggerd 的 tombstone（native 崩溃栈）。另加双目录保底（外部 files + 内部 files），任一不可写仍有副本，日志头部写写入自检结果
+- **修复假诊断**：环境变量此前从 `/proc/self/environ` 读，native `setenv()` 不写回该快照，全部显示「未设置」是假的；改为 Java 层 `ENV_CACHE` 记录实际下发给 native 的真实值，诊断面板读它
+- **调试器改 MD3 亮色主题**：SURFACE 近白 / onSurface 近黑 / primaryContainer 等 MD3 亮色配色，功能一项不删（实时日志/诊断/截图/FPS 内存 CPU/清档重启/Ren'Py 控制台）
+- **新增「分享日志」按钮**：用 FileProvider 把结构化日志 + logcat 原始流 + 内部保底日志一起分享出去，绕开 Android 16 无法访问其他 App `Android/data` 的限制——用户无需找目录，点一下即可导出
+- 说明：用户此前发来的 18:23 日志为旧版（JNI 签名修复前）；最新「过一秒后闪退」需新日志定位
+
 ## v0.6.0（调试器 MD3 + 全进程日志捕捉，版本号不变）
 
 - **调试器改用 Material Design 3 视觉**：底部弹层 28dp 圆角、拖拽指示条、MD3 深色色调容器配色（surfaceContainer / primaryContainer / onSurface）、20dp 药丸形 tonal/filled 按钮、排版层级（20sp 粗标题 + 14sp 分区 + 等宽日志）。仍为纯 Android View 叠加，不与 SDL 的 setContentView 冲突

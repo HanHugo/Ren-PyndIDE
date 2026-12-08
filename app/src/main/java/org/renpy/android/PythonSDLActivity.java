@@ -12,6 +12,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Ren'Py 游戏预览 Activity（运行在独立进程 :game）。
@@ -34,6 +36,17 @@ import java.io.OutputStream;
 public class PythonSDLActivity extends SDLActivity {
 
     private static final String TAG = "RenPyPreview";
+
+    /**
+     * 真实环境变量缓存：native setenv() 不会写回 /proc/self/environ，
+     * 从那里读全是「未设置」（假诊断）。这里记录 Java 层实际下发给 native 的值，
+     * 供调试器面板显示真实配置。仅本进程可见。
+     */
+    public static final Map<String, String> ENV_CACHE = new ConcurrentHashMap<>();
+
+    public static String env(String key) {
+        return ENV_CACHE.get(key);
+    }
 
     private String projectPath;
     private String sdkPath;
@@ -100,20 +113,20 @@ public class PythonSDLActivity extends SDLActivity {
         String pyLib = new File(sdkBase, "lib").getAbsolutePath();
         String stdlibPath = stdlib.getAbsolutePath();
 
-        // 官方契约的环境变量全集
-        nativeSetEnv("ANDROID_ARGUMENT", publicPath);   // 游戏目录（renpy.py 从这找 game/）
-        nativeSetEnv("ANDROID_PRIVATE", privatePath);   // CPython 运行时 + renpy.py
-        nativeSetEnv("ANDROID_PUBLIC", publicPath);
-        nativeSetEnv("ANDROID_OLD_PUBLIC", publicPath);
-        nativeSetEnv("ANDROID_APK", getApplicationInfo().sourceDir);
+        // 官方契约的环境变量全集（统一走 setEnv：先缓存真实值，再下发给 native）
+        setEnv("ANDROID_ARGUMENT", publicPath);   // 游戏目录（renpy.py 从这找 game/）
+        setEnv("ANDROID_PRIVATE", privatePath);   // CPython 运行时 + renpy.py
+        setEnv("ANDROID_PUBLIC", publicPath);
+        setEnv("ANDROID_OLD_PUBLIC", publicPath);
+        setEnv("ANDROID_APK", getApplicationInfo().sourceDir);
 
         // ★ 致命点：PYTHONHOME/PYTHONPATH 必须含 lib/python3.12（CPython 标准库）★
-        nativeSetEnv("PYTHONHOME", privatePath);
-        nativeSetEnv("PYTHONPATH", stdlibPath + ":" + pyLib + ":" + privatePath);
-        nativeSetEnv("PYTHONOPTIMIZE", "2");
-        nativeSetEnv("PYTHONFAULTHANDLER", "1");        // native 崩溃时打 Python 栈到 logcat
-        nativeSetEnv("PYTHONDONTWRITEBYTECODE", "1");
-        nativeSetEnv("RENPY_PLATFORM", "android-arm64_v8a");
+        setEnv("PYTHONHOME", privatePath);
+        setEnv("PYTHONPATH", stdlibPath + ":" + pyLib + ":" + privatePath);
+        setEnv("PYTHONOPTIMIZE", "2");
+        setEnv("PYTHONFAULTHANDLER", "1");        // native 崩溃时打 Python 栈到 logcat
+        setEnv("PYTHONDONTWRITEBYTECODE", "1");
+        setEnv("RENPY_PLATFORM", "android-arm64_v8a");
 
         logger.log("I", TAG, "=== 环境变量设置完成 ===");
         logger.log("I", TAG, "ANDROID_PRIVATE=" + privatePath);
@@ -130,6 +143,12 @@ public class PythonSDLActivity extends SDLActivity {
         } catch (Exception e) {
             Log.e(TAG, "copyFile " + src + " -> " + dst + ": " + e.getMessage());
         }
+    }
+
+    /** 先记录真实值到缓存，再下发给 native。调试器诊断面板读缓存，杜绝 /proc 假「未设置」。 */
+    private void setEnv(String key, String value) {
+        ENV_CACHE.put(key, value);
+        nativeSetEnv(key, value);
     }
 
     /** nativeSetEnv 由 librenpython.so 导出（Java_org_renpy_android_PythonSDLActivity_nativeSetEnv）。 */
