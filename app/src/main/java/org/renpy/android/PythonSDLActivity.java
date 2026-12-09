@@ -50,6 +50,17 @@ public class PythonSDLActivity extends SDLActivity {
         return ENV_CACHE.get(key);
     }
 
+    /**
+     * ★ Ren'Py RAPT 契约字段（真凶④）★
+     * lib/python3.12/android/__init__.py 第 15 行在 choose_variants() 时 import android，
+     * 该模块通过 JNI 直接访问 org.renpy.android.PythonSDLActivity.mActivity / mContext
+     * 读取设备信息（ABI、存储、版本）。官方 RAPT 的 PythonSDLActivity 必须声明这两个
+     * public static 字段并在 onCreate 赋值；我们之前只继承了 SDLActivity 的 mSingleton，
+     * 没有 mActivity，导致 AttributeError → bootstrap 失败 → SystemExit(1) → 1 秒闪退。
+     */
+    public static PythonSDLActivity mActivity;
+    public static android.content.Context mContext;
+
     private String projectPath;
     private String sdkPath;
     private PreviewLogger logger;
@@ -246,6 +257,10 @@ public class PythonSDLActivity extends SDLActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // ★ 必须在 Python android 模块 import 之前赋值（RAPT 契约）★
+        mActivity = this;
+        mContext = this;
+
         Intent i = getIntent();
         if (i != null) {
             projectPath = i.getStringExtra("project_path");
@@ -282,6 +297,8 @@ public class PythonSDLActivity extends SDLActivity {
             logger.stopLogcat();
         }
         super.onDestroy();
+        mActivity = null;
+        mContext = null;
     }
 
     /**

@@ -3,6 +3,12 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（RAPT 契约字段 mActivity · 真凶④，版本号不变）
+
+- **决定性证据**：Python 层崩溃钩子抓到完整 traceback——`choose_variants()` → `import android` → `lib/python3.12/android/__init__.py:15` → `AttributeError: type object 'org.renpy.android.PythonSDLActivity' has no attribute 'mActivity'`。这就是从 debugger4 一路"1 秒闪退"的**真正根因**：Ren'Py 的 android 模块通过 JNI 访问 `PythonSDLActivity.mActivity/mContext` 读取设备信息（ABI/存储/版本）以决定 variant，官方 RAPT 模板必须声明这两个 public static 字段，我们此前只继承了 SDLActivity 的 `mSingleton`
+- **真凶④修复**：`PythonSDLActivity` 新增 `public static PythonSDLActivity mActivity` 与 `public static Context mContext`，在 `onCreate` 最早期赋值、`onDestroy` 清空
+- 至此闪退链条完全打通：JNI 签名①→main.py②→logcat 限制③→mActivity 契约④，逐一修复
+
 ## v0.6.0（Python 层崩溃捕获 · 真凶③，版本号不变）
 
 - **背景**：22:12 真机日志证明两件事——① `game/ 内容：rpyc=6 rpy=6 文件总数=18`，游戏数据齐全，排除脚本缺失；② `退出抓取完成，匹配 0 行`，该 vivo Android 16 设备限制第三方 App 读 logcat（连自身 tag 都读不到），**此前所有 logcat 抓取方案在此设备全部失效**。而 `onDestroy` 在 1.5 秒后被调用（非 native abort），说明是 Python 脚本层异常令 `main()` 提前返回、SDL 主动 finish，Java/native 钩子都抓不到
