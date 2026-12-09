@@ -320,4 +320,88 @@ public class PythonSDLActivity extends SDLActivity {
     protected String getMainFunction() {
         return "SDL_main";
     }
+
+    // ══════════════════════════════════════════════════════════════════
+    // Ren'Py RAPT 契约方法（真凶⑤：getDPI 缺失）
+    // lib/python3.12/android/__init__.py 通过 JNI 调用 mActivity 的这些方法。
+    // 官方 PythonSDLActivity 必须提供；此前只继承 SDLActivity 全缺，
+    // choose_variants() → android.get_dpi() → getDPI() 抛 AttributeError。
+    // 这里一次性补齐核心方法，避免"修一个报一个"。
+    // ══════════════════════════════════════════════════════════════════
+
+    /** 屏幕 DPI：choose_variants() 用它计算屏幕对角线，决定资源变体。 */
+    public int getDPI() {
+        android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getMetrics(metrics);
+        return metrics.densityDpi;
+    }
+
+    /** Android 版本（API level），android.get_version() 用。 */
+    public int getAndroidVersion() {
+        return android.os.Build.VERSION.SDK_INT;
+    }
+
+    /** 设备型号，android.get_model() 用。 */
+    public String getDeviceModel() {
+        return android.os.Build.MODEL;
+    }
+
+    /** 用系统浏览器打开 URL，android.open_url() 用。 */
+    public void openUrl(String url) {
+        try {
+            android.content.Intent intent = new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url));
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Exception e) {
+            Log.e(TAG, "openUrl 失败: " + e.getMessage());
+        }
+    }
+
+    /** 振动，android.vibrate() 用。 */
+    @SuppressWarnings("deprecation")
+    public void vibrate(double s) {
+        try {
+            android.os.Vibrator v = (android.os.Vibrator) getSystemService(android.content.Context.VIBRATOR_SERVICE);
+            if (v == null) return;
+            long ms = (long) (1000 * s);
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                v.vibrate(android.os.VibrationEffect.createOneShot(
+                        ms, android.os.VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                v.vibrate(ms);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 屏幕常锁，renpy 的 wake lock 用。 */
+    public void setWakeLock(boolean active) {
+        try {
+            if (wakeLock == null) {
+                android.os.PowerManager pm =
+                        (android.os.PowerManager) getSystemService(android.content.Context.POWER_SERVICE);
+                wakeLock = pm.newWakeLock(android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
+                        "RenPyPreview:WakeLock");
+                wakeLock.setReferenceCounted(false);
+            }
+            if (active) wakeLock.acquire();
+            else if (wakeLock.isHeld()) wakeLock.release();
+        } catch (Exception ignored) {
+        }
+    }
+    private android.os.PowerManager.WakeLock wakeLock;
+
+    /** 游戏脚本加载后隐藏 presplash（我们没用 presplash，空实现即可）。 */
+    public void hidePresplash() { }
+
+    /** onStop 握手（Ren'Py 用它延迟退出），空实现避免阻塞。 */
+    public void armOnStop() { }
+    public void finishOnStop() { }
+
+    /** 部分 SDK 版本会查这两个字段，给默认值避免 AttributeError。 */
+    public boolean mStopDone = true;
+    public int mActivityResultRequestCode = -1;
+    public int mActivityResultResultCode = -1;
+    public android.content.Intent mActivityResultResultData = null;
 }

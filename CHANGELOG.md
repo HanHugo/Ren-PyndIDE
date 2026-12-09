@@ -3,6 +3,12 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（RAPT 契约方法 getDPI 等 · 真凶⑤，版本号不变）
+
+- **崩溃栈再进一步**：补 mActivity 后抓到新错误——`choose_variants()` → `android.get_dpi()`（main.py:210）→ `android/__init__.py:27` → `AttributeError: 'PythonSDLActivity' object has no attribute 'getDPI'`
+- **从 Ren'Py 官方 RAPT 源码移植全套契约方法**（DeepWiki/renpy-build 的 PythonSDLActivity.java）：`getDPI()`（DisplayMetrics.densityDpi）、`getAndroidVersion()`、`getDeviceModel()`、`openUrl()`、`vibrate()`、`setWakeLock()`、`hidePresplash()`、`armOnStop()`/`finishOnStop()`，以及 `mStopDone`/`mActivityResult*` 字段。一次补齐，避免 Python -android 模块每调一个方法就 AttributeError 一次
+- DEX 已验证方法存在；发布页同步；不推送 GitHub
+
 ## v0.6.0（RAPT 契约字段 mActivity · 真凶④，版本号不变）
 
 - **决定性证据**：Python 层崩溃钩子抓到完整 traceback——`choose_variants()` → `import android` → `lib/python3.12/android/__init__.py:15` → `AttributeError: type object 'org.renpy.android.PythonSDLActivity' has no attribute 'mActivity'`。这就是从 debugger4 一路"1 秒闪退"的**真正根因**：Ren'Py 的 android 模块通过 JNI 访问 `PythonSDLActivity.mActivity/mContext` 读取设备信息（ABI/存储/版本）以决定 variant，官方 RAPT 模板必须声明这两个 public static 字段，我们此前只继承了 SDLActivity 的 `mSingleton`
