@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Debug;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
@@ -46,17 +47,17 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 预览进程调试器（MD3 亮色 · 紧凑版）。
+ * 预览进程调试器（MD3 亮色 · 舒适版）。
  *
- * 交互：右上角悬浮球（可拖动贴边 / 图标可自定义 / 闲置自动贴边半透明）→
- *       点击展开悬浮面板（左分类菜单 + 右内容区）。
+ * 交互：右上角悬浮球（可拖动贴边 / 图标可自定义 / 闲置自动贴边半透明 / 呼吸动效）→
+ *       点击展开【屏幕居中】悬浮面板（左分类菜单 + 右内容区）。
  *
  * 以纯 Android View 叠加在 SDLActivity 的 Surface 之上（不用 Compose，避免与
  * setContentView 冲突）。外观偏好经 com.renpy.mobile.ui.DebuggerPrefs 从共享
  * SharedPreferences 读取，与「设置→外观→调试器外观」实时一致。
  *
  * 功能（一项不删）：实时日志、环境诊断、截图、强制重启、清档重启、
- * FPS/内存/CPU、Ren'Py 控制台、分享日志、复制/清空日志。
+ * FPS/内存/CPU、Ren'Py 控制台、分享日志、复制/清空日志，以及退出预览。
  */
 public final class PreviewDebugger {
 
@@ -103,7 +104,7 @@ public final class PreviewDebugger {
     private FrameLayout root;
     private FrameLayout fab;              // 悬浮球容器（可拖动）
     private ImageView fabIcon;
-    private FrameLayout panel;            // 悬浮面板
+    private FrameLayout panel;            // 悬浮面板（屏幕居中）
     private LinearLayout rail;            // 左分类菜单
     private FrameLayout content;          // 右内容区
     private final LinearLayout[] panes = new LinearLayout[5];
@@ -120,6 +121,9 @@ public final class PreviewDebugger {
 
     // 悬浮球位置（屏幕坐标，FrameLayout 内）
     private int fabX = -1, fabY = -1;
+
+    // 呼吸动效（作用在图标上，避免与 fab 本体的展开/缩回 scale 冲突）
+    private ValueAnimator breathe;
 
     // 闲置隐藏
     private final Runnable idleHide = new Runnable() {
@@ -211,14 +215,14 @@ public final class PreviewDebugger {
         int size = dp(fabDp);
         fab.setLayoutParams(new FrameLayout.LayoutParams(size, size));
         fab.setBackground(rounded(PRIMARY, fabDp / 2f));
-        fab.setElevation(dp(6));
+        fab.setElevation(dp(8));
         fab.setAlpha(0.92f);
 
         fabIcon = new ImageView(activity);
         applyFabIcon();
         fabIcon.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-        fabIcon.setPadding(dp(10), dp(10), dp(10), dp(10));
+        fabIcon.setPadding(dp(11), dp(11), dp(11), dp(11));
         fab.addView(fabIcon);
 
         // 拖动 + 点击区分
@@ -259,16 +263,35 @@ public final class PreviewDebugger {
             }
         });
 
-        // 初始位置：右上角
+        // 初始位置：右上角 + 单次干净的回弹入场动效（修掉两次 animate 互相覆盖）
         ui.post(() -> {
             int w = root.getWidth() > 0 ? root.getWidth() : activity.getResources().getDisplayMetrics().widthPixels;
             fabX = w - size - dp(16);
             fabY = dp(56);
             layoutFab(fabX, fabY);
-            fab.animate().scaleX(0f).scaleY(0f).setDuration(0).start();
-            fab.animate().scaleX(1f).scaleY(1f).setDuration(260)
-                    .setInterpolator(new OvershootInterpolator(1.6f)).start();
+            fab.setScaleX(0f);
+            fab.setScaleY(0f);
+            fab.animate().scaleX(1f).scaleY(1f).setDuration(480)
+                    .setInterpolator(new OvershootInterpolator(1.8f)).start();
+            startBreathe();
         });
+    }
+
+    /** 悬浮球呼吸：图标轻微缩放脉动，让"可点"的暗示更明显。 */
+    private void startBreathe() {
+        if (breathe != null) return;
+        breathe = ValueAnimator.ofFloat(1f, 0.9f);
+        breathe.setDuration(1100);
+        breathe.setRepeatCount(ValueAnimator.INFINITE);
+        breathe.setRepeatMode(ValueAnimator.REVERSE);
+        breathe.addUpdateListener(a -> {
+            float v = (Float) a.getAnimatedValue();
+            if (!dragging && fabIcon != null) {
+                fabIcon.setScaleX(v);
+                fabIcon.setScaleY(v);
+            }
+        });
+        breathe.start();
     }
 
     private void applyFabIcon() {
@@ -294,7 +317,7 @@ public final class PreviewDebugger {
         TextView tv = new TextView(activity);
         tv.setText(glyph);
         tv.setTextColor(ON_PRIMARY);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20 * fontFactor);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22 * fontFactor);
         tv.setGravity(Gravity.CENTER);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         // 用 Canvas 画到 bitmap 交给 ImageView，保持 fabIcon 单一
@@ -302,7 +325,7 @@ public final class PreviewDebugger {
         android.graphics.Canvas c = new android.graphics.Canvas(bmp);
         android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         p.setColor(ON_PRIMARY);
-        p.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 20 * fontFactor,
+        p.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 22 * fontFactor,
                 activity.getResources().getDisplayMetrics()));
         p.setTextAlign(android.graphics.Paint.Align.CENTER);
         p.setTypeface(Typeface.DEFAULT_BOLD);
@@ -330,24 +353,24 @@ public final class PreviewDebugger {
         fab.setLayoutParams(lp);
     }
 
-    /** 贴边（左或右，取近者）+ 半透明；withAnim 控制是否带动画。 */
+    /** 贴边（左或右，取近者）+ 半透明；带滑动 + 透明度动画。 */
     private void stickToEdge(boolean dim) {
         int w = root.getWidth() > 0 ? root.getWidth() : activity.getResources().getDisplayMetrics().widthPixels;
         int size = dp(fabDp);
         int targetX = (fabX < w / 2) ? dp(8) : (w - size - dp(8));
         int fromX = fabX;
         ValueAnimator va = ValueAnimator.ofInt(fromX, targetX);
-        va.setDuration(280);
-        va.setInterpolator(new DecelerateInterpolator());
+        va.setDuration(420);
+        va.setInterpolator(new DecelerateInterpolator(1.2f));
         va.addUpdateListener(a -> {
             fabX = (Integer) a.getAnimatedValue();
             layoutFab(fabX, fabY);
         });
         va.start();
         if (dim) {
-            fab.animate().alpha(0.42f).setDuration(280).start();
+            fab.animate().alpha(0.45f).setDuration(360).start();
         } else {
-            fab.animate().alpha(0.92f).setDuration(180).start();
+            fab.animate().alpha(0.96f).setDuration(240).start();
         }
     }
 
@@ -359,19 +382,25 @@ public final class PreviewDebugger {
     // ─────────────────────────── 悬浮面板 ───────────────────────────
     private void buildPanel() {
         panel = new FrameLayout(activity);
-        int pw = dp(392);   // 紧凑：比上一版更窄
-        int ph = dp(390);
+
+        // 屏幕居中 + 大尺寸自适应（横屏预览下尽量铺开，但留出边距）
+        DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+        int screenW = root.getWidth() > 0 ? root.getWidth() : dm.widthPixels;
+        int screenH = root.getHeight() > 0 ? root.getHeight() : dm.heightPixels;
+        int pw = Math.min(screenW - dp(48), dp(900));
+        int ph = Math.min(screenH - dp(64), dp(660));
+        pw = Math.max(pw, dp(360));
+        ph = Math.max(ph, dp(420));
         FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(pw, ph);
-        pp.gravity = Gravity.TOP | Gravity.END;
-        pp.topMargin = dp(56);
-        pp.rightMargin = dp(8);
+        pp.gravity = Gravity.CENTER;
         panel.setLayoutParams(pp);
         panel.setBackground(panelBackground());
-        panel.setElevation(dp(16));
+        panel.setElevation(dp(24));
         panel.setVisibility(View.GONE);
         panel.setAlpha(0f);
-        panel.setScaleX(0.9f);
-        panel.setScaleY(0.9f);
+        panel.setScaleX(0.72f);
+        panel.setScaleY(0.72f);
+        panel.setTranslationY(dp(28));
         panel.setClickable(true);
 
         LinearLayout col = new LinearLayout(activity);
@@ -379,42 +408,56 @@ public final class PreviewDebugger {
         col.setLayoutParams(new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // 顶部条：标题 + 徽章 + 关闭
+        // 顶部条：拖拽条 + 标题 + 徽章 + 退出预览 + 关闭
         LinearLayout top = new LinearLayout(activity);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setPadding(dp(12), dp(9), dp(10), dp(7));
+        top.setPadding(dp(16), dp(12), dp(12), dp(8));
         View dot = new View(activity);
-        dot.setBackground(rounded(PRIMARY, 4f));
-        dot.setLayoutParams(new LinearLayout.LayoutParams(dp(8), dp(8)));
+        dot.setBackground(rounded(PRIMARY, 5f));
+        dot.setLayoutParams(new LinearLayout.LayoutParams(dp(10), dp(10)));
         top.addView(dot);
         TextView title = new TextView(activity);
         title.setText("调试面板");
         title.setTextColor(ON_SURFACE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(13));
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(17));
         title.setTypeface(Typeface.DEFAULT_BOLD);
         LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        tp.setMargins(dp(7), 0, dp(6), 0);
+        tp.setMargins(dp(9), 0, dp(8), 0);
         title.setLayoutParams(tp);
         top.addView(title);
         TextView badge = new TextView(activity);
         badge.setText("运行中");
         badge.setTextColor(ON_PRIMARY_CONTAINER);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(10));
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(12));
         badge.setTypeface(Typeface.DEFAULT_BOLD);
-        badge.setBackground(rounded(SECONDARY_CONTAINER, 10f));
-        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        badge.setBackground(rounded(SECONDARY_CONTAINER, 12f));
+        badge.setPadding(dp(10), dp(4), dp(10), dp(4));
         top.addView(badge);
+        TextView exit = new TextView(activity);
+        exit.setText("退出预览");
+        exit.setTextColor(ERROR);
+        exit.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(12));
+        exit.setTypeface(Typeface.DEFAULT_BOLD);
+        exit.setPadding(dp(10), dp(4), dp(6), dp(4));
+        exit.setOnClickListener(v -> exitPreview());
+        top.addView(exit);
         TextView close = new TextView(activity);
         close.setText("✕");
         close.setTextColor(ON_SURFACE_VAR);
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(15));
+        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(18));
         close.setPadding(dp(8), dp(2), dp(2), dp(2));
         close.setOnClickListener(v -> closePanel());
         top.addView(close);
         col.addView(top, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        // 分隔线
+        View divider = new View(activity);
+        divider.setBackgroundColor(OUTLINE_VAR);
+        col.addView(divider, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
 
         // 主体：左菜单 + 右内容
         LinearLayout body = new LinearLayout(activity);
@@ -424,8 +467,8 @@ public final class PreviewDebugger {
 
         rail = new LinearLayout(activity);
         rail.setOrientation(LinearLayout.VERTICAL);
-        rail.setBackgroundColor(SURFACE_HIGH);
-        rail.setLayoutParams(new LinearLayout.LayoutParams(dp(66),
+        rail.setBackgroundColor(SURFACE_LOW);
+        rail.setLayoutParams(new LinearLayout.LayoutParams(dp(96),
                 ViewGroup.LayoutParams.MATCH_PARENT));
 
         content = new FrameLayout(activity);
@@ -438,26 +481,26 @@ public final class PreviewDebugger {
             LinearLayout item = new LinearLayout(activity);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
-            item.setPadding(dp(2), dp(9), dp(2), dp(9));
+            item.setPadding(dp(4), dp(14), dp(4), dp(14));
             TextView ic = new TextView(activity);
             ic.setText(new String[]{"☰", "ⓘ", "↗", "⚙", ">_"}[idx]);
             ic.setTextColor(ON_SURFACE_VAR);
-            ic.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(15));
+            ic.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(21));
             ic.setGravity(Gravity.CENTER);
             ic.setLayoutParams(new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(24)));
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(30)));
             item.addView(ic);
             TextView lb = new TextView(activity);
             lb.setText(labels[idx]);
             lb.setTextColor(ON_SURFACE_VAR);
-            lb.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(10));
+            lb.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(12.5f));
             lb.setGravity(Gravity.CENTER);
             item.addView(lb);
             railLabels[idx] = lb;
             railItems[idx] = item;
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ip.setMargins(dp(4), dp(2), dp(4), 0);
+            ip.setMargins(dp(6), dp(4), dp(6), 0);
             item.setLayoutParams(ip);
             item.setOnClickListener(v -> selectTab(k));
             rail.addView(item);
@@ -483,7 +526,7 @@ public final class PreviewDebugger {
         for (int i = 0; i < panes.length; i++) {
             LinearLayout p = new LinearLayout(activity);
             p.setOrientation(LinearLayout.VERTICAL);
-            p.setPadding(dp(10), dp(8), dp(10), dp(10));
+            p.setPadding(dp(16), dp(14), dp(16), dp(16));
             p.setVisibility(View.GONE);
             panes[i] = p;
             content.addView(p, new FrameLayout.LayoutParams(
@@ -494,11 +537,17 @@ public final class PreviewDebugger {
     private void selectTab(int idx) {
         activeTab = idx;
         for (int i = 0; i < panes.length; i++) {
-            panes[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
             boolean on = i == idx;
-            railItems[i].setBackground(on ? rounded(PRIMARY_CONTAINER, 12f) : null);
+            panes[i].setVisibility(on ? View.VISIBLE : View.GONE);
+            railItems[i].setBackground(on ? rounded(PRIMARY_CONTAINER, 14f) : null);
             railLabels[i].setTextColor(on ? PRIMARY : ON_SURFACE_VAR);
         }
+        // Tab 切换：内容横向淡入滑动
+        View cur = panes[idx];
+        cur.setAlpha(0f);
+        cur.setTranslationX(dp(18));
+        cur.animate().alpha(1f).translationX(0f).setDuration(240)
+                .setInterpolator(new DecelerateInterpolator(1.4f)).start();
         if (idx == 0) refreshLog();
         if (idx == 2) updatePerf();
         if (idx == 1) refreshDiag();
@@ -507,12 +556,21 @@ public final class PreviewDebugger {
     private void openPanel() {
         panelShown = true;
         panel.setVisibility(View.VISIBLE);
-        panel.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(300)
-                .setInterpolator(new OvershootInterpolator(1.2f))
+        // 大幅缩放 + 位移 + 回弹：从悬浮球方向"长"到屏幕中央
+        panel.setAlpha(0f);
+        panel.setScaleX(0.72f);
+        panel.setScaleY(0.72f);
+        panel.setTranslationY(dp(28));
+        panel.animate()
+                .alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                .setDuration(440)
+                .setInterpolator(new OvershootInterpolator(1.15f))
                 .setListener(new AnimatorListenerAdapter() {
-                    @Override public void onAnimationEnd(Animator a) { panel.setScaleX(1f); panel.setScaleY(1f); }
+                    @Override public void onAnimationEnd(Animator a) {
+                        panel.setScaleX(1f); panel.setScaleY(1f); panel.setTranslationY(0f);
+                    }
                 }).start();
-        fab.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(180).start();
+        fab.animate().alpha(0f).scaleX(0.5f).scaleY(0.5f).setDuration(220).start();
         if (activeTab == 0) refreshLog();
         updatePerf();
         scheduleIdle();
@@ -520,12 +578,15 @@ public final class PreviewDebugger {
 
     private void closePanel() {
         panelShown = false;
-        panel.animate().alpha(0f).scaleX(0.9f).scaleY(0.9f).setDuration(220)
+        panel.animate()
+                .alpha(0f).scaleX(0.88f).scaleY(0.88f).translationY(dp(16))
+                .setDuration(280)
+                .setInterpolator(new DecelerateInterpolator(1.6f))
                 .setListener(new AnimatorListenerAdapter() {
                     @Override public void onAnimationEnd(Animator a) { panel.setVisibility(View.GONE); }
                 }).start();
-        fab.animate().alpha(0.92f).scaleX(1f).scaleY(1f).setDuration(220)
-                .setInterpolator(new OvershootInterpolator(1.4f)).start();
+        fab.animate().alpha(0.96f).scaleX(1f).scaleY(1f).setDuration(300)
+                .setInterpolator(new OvershootInterpolator(1.6f)).start();
         scheduleIdle();
     }
 
@@ -543,14 +604,14 @@ public final class PreviewDebugger {
         box.addView(chips);
         logView = monoTextView();
         FrameLayout wrap = new FrameLayout(activity);
-        wrap.setBackground(rounded(SURFACE_CONTAINER, 10f));
+        wrap.setBackground(rounded(SURFACE_CONTAINER, 12f));
         ScrollView sv = new ScrollView(activity);
         sv.addView(logView, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         wrap.addView(sv, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(230)));
         wrap.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(158)));
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         box.addView(wrap);
         LinearLayout row = new LinearLayout(activity);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -563,6 +624,10 @@ public final class PreviewDebugger {
         row.addView(equal(copy));
         row.addView(equal(clear));
         row.addView(equal(share));
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        rp.topMargin = dp(10);
+        row.setLayoutParams(rp);
         box.addView(row);
     }
 
@@ -571,16 +636,18 @@ public final class PreviewDebugger {
         TextView sub = new TextView(activity);
         sub.setText("实时读取预览进程真实配置");
         sub.setTextColor(ON_SURFACE_VAR);
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(9.5f));
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(12));
         box.addView(sub);
         diagView = monoTextView();
         View wrap = cardWrap(diagView);
+        ((LinearLayout.LayoutParams) wrap.getLayoutParams()).weight = 1f;
+        ((LinearLayout.LayoutParams) wrap.getLayoutParams()).height = 0;
         box.addView(wrap);
         Button refresh = tonalButton("重新检测");
         refresh.setOnClickListener(v -> refreshDiag());
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(32));
-        rp.topMargin = dp(6);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42));
+        rp.topMargin = dp(10);
         refresh.setLayoutParams(rp);
         box.addView(refresh);
     }
@@ -590,22 +657,22 @@ public final class PreviewDebugger {
         LinearLayout hero = new LinearLayout(activity);
         hero.setOrientation(LinearLayout.HORIZONTAL);
         hero.setGravity(Gravity.CENTER_VERTICAL);
-        hero.setBackground(rounded(PRIMARY_CONTAINER, 14f));
-        hero.setPadding(dp(12), dp(8), dp(12), dp(8));
+        hero.setBackground(rounded(PRIMARY_CONTAINER, 16f));
+        hero.setPadding(dp(18), dp(12), dp(18), dp(12));
         fpsBig = new TextView(activity);
         fpsBig.setText("--");
         fpsBig.setTextColor(ON_PRIMARY_CONTAINER);
-        fpsBig.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30 * fontFactor);
+        fpsBig.setTextSize(TypedValue.COMPLEX_UNIT_SP, 40 * fontFactor);
         fpsBig.setTypeface(Typeface.DEFAULT_BOLD);
         hero.addView(fpsBig);
         TextView unit = new TextView(activity);
         unit.setText("  FPS（UI）");
         unit.setTextColor(ON_PRIMARY_CONTAINER);
-        unit.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(10));
+        unit.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(13));
         hero.addView(unit);
         box.addView(hero);
         perfView = monoTextView();
-        perfView.setPadding(0, dp(8), 0, 0);
+        perfView.setPadding(0, dp(12), 0, 0);
         box.addView(perfView);
     }
 
@@ -619,19 +686,40 @@ public final class PreviewDebugger {
         if (onControl) {
             Button restart = filledButton("重启预览");
             restart.setOnClickListener(v -> restart(false));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+            lp.topMargin = dp(8);
+            restart.setLayoutParams(lp);
             box.addView(restart);
             Button clear = new Button(activity);
             clear.setText("清档并重启");
             clear.setTextColor(ERROR);
             clear.setAllCaps(false);
-            clear.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(11));
-            clear.setBackground(rounded(0xFFFCE8E6, 20f));
+            clear.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(14));
+            clear.setBackground(rounded(0xFFFCE8E6, 22f));
             clear.setOnClickListener(v -> restart(true));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
-            lp.topMargin = dp(4);
-            clear.setLayoutParams(lp);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+            cp.topMargin = dp(8);
+            clear.setLayoutParams(cp);
             box.addView(clear);
+
+            View gap = new View(activity);
+            gap.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            box.addView(gap);
+
+            Button exit = new Button(activity);
+            exit.setText("退出预览 · 返回 IDE");
+            exit.setTextColor(ON_PRIMARY);
+            exit.setAllCaps(false);
+            exit.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(15));
+            exit.setTypeface(Typeface.DEFAULT_BOLD);
+            exit.setBackground(rounded(PRIMARY_CONTAINER, 22f));
+            exit.setOnClickListener(v -> exitPreview());
+            exit.setLayoutParams(new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+            box.addView(exit);
         }
     }
 
@@ -641,21 +729,25 @@ public final class PreviewDebugger {
         consoleInput.setHint("表达式，如 renpy.get_screen('say')");
         consoleInput.setTextColor(ON_SURFACE);
         consoleInput.setHintTextColor(ON_SURFACE_VAR);
-        consoleInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(11));
-        consoleInput.setBackground(rounded(SURFACE_CONTAINER, 10f));
-        consoleInput.setPadding(dp(10), dp(8), dp(10), dp(8));
+        consoleInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(13));
+        consoleInput.setBackground(rounded(SURFACE_CONTAINER, 12f));
+        consoleInput.setPadding(dp(14), dp(12), dp(14), dp(12));
         box.addView(consoleInput);
         Button run = filledButton("执行");
         run.setOnClickListener(v -> runConsole());
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(34));
-        rp.topMargin = dp(6);
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(42));
+        rp.topMargin = dp(10);
         run.setLayoutParams(rp);
         box.addView(run);
         consoleOut = monoTextView();
         consoleOut.setText("（写入 game/debug_cmd.txt，由 debug_console.rpy 钩子读取）");
         consoleBox = new LinearLayout(activity);
         consoleBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams cb = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+        cb.topMargin = dp(10);
+        consoleBox.setLayoutParams(cb);
         consoleBox.addView(cardWrap(consoleOut));
         box.addView(consoleBox);
     }
@@ -683,7 +775,7 @@ public final class PreviewDebugger {
             case 0: { // 纯色
                 GradientDrawable gd = new GradientDrawable();
                 gd.setColor(withAlpha(SURFACE, a));
-                gd.setCornerRadius(dp(20));
+                gd.setCornerRadius(dp(28));
                 gd.setStroke(dp(1), OUTLINE);
                 return gd;
             }
@@ -691,7 +783,7 @@ public final class PreviewDebugger {
                 GradientDrawable gd = new GradientDrawable(
                         GradientDrawable.Orientation.TL_BR,
                         new int[]{withAlpha(PRIMARY_CONTAINER, a), withAlpha(SURFACE, a)});
-                gd.setCornerRadius(dp(20));
+                gd.setCornerRadius(dp(28));
                 gd.setStroke(dp(1), OUTLINE);
                 return gd;
             }
@@ -710,8 +802,8 @@ public final class PreviewDebugger {
             case 1: // 毛玻璃（半透明纯色模拟）
             default: {
                 GradientDrawable gd = new GradientDrawable();
-                gd.setColor(withAlpha(SURFACE, Math.min(a, 235)));
-                gd.setCornerRadius(dp(20));
+                gd.setColor(withAlpha(SURFACE, Math.min(a, 238)));
+                gd.setCornerRadius(dp(28));
                 gd.setStroke(dp(1), OUTLINE);
                 return gd;
             }
@@ -726,22 +818,22 @@ public final class PreviewDebugger {
         TextView t = new TextView(activity);
         t.setText(text);
         t.setTextColor(ON_SURFACE);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(11.5f));
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(16));
         t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, 0, 0, dp(6));
+        t.setPadding(0, 0, 0, dp(10));
         return t;
     }
 
     private TextView chip(String text, boolean on) {
         TextView c = new TextView(activity);
         c.setText(text);
-        c.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(9));
+        c.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(12));
         c.setTextColor(on ? ON_PRIMARY_CONTAINER : ON_SURFACE_VAR);
-        c.setBackground(rounded(on ? PRIMARY_CONTAINER : SURFACE_HIGH, 10f));
-        c.setPadding(dp(7), dp(3), dp(7), dp(3));
+        c.setBackground(rounded(on ? PRIMARY_CONTAINER : SURFACE_HIGH, 12f));
+        c.setPadding(dp(11), dp(5), dp(11), dp(5));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(4);
+        lp.rightMargin = dp(6);
         c.setLayoutParams(lp);
         return c;
     }
@@ -749,30 +841,30 @@ public final class PreviewDebugger {
     private Button tonalButton(String text) {
         Button b = new Button(activity);
         b.setText(text);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(10.5f));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(13.5f));
         b.setAllCaps(false);
         b.setTextColor(ON_SURFACE);
-        b.setBackground(rounded(SURFACE_HIGH, 18f));
-        b.setPadding(dp(10), dp(4), dp(10), dp(4));
-        b.setMinHeight(dp(30));
+        b.setBackground(rounded(SURFACE_HIGH, 22f));
+        b.setPadding(dp(14), dp(6), dp(14), dp(6));
+        b.setMinHeight(dp(42));
         return b;
     }
 
     private Button filledButton(String text) {
         Button b = new Button(activity);
         b.setText(text);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(10.5f));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(13.5f));
         b.setAllCaps(false);
         b.setTextColor(ON_PRIMARY);
-        b.setBackground(rounded(PRIMARY, 18f));
-        b.setPadding(dp(12), dp(4), dp(12), dp(4));
-        b.setMinHeight(dp(30));
+        b.setBackground(rounded(PRIMARY, 22f));
+        b.setPadding(dp(16), dp(6), dp(16), dp(6));
+        b.setMinHeight(dp(42));
         return b;
     }
 
     private View equal(View v) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(32), 1f);
-        lp.setMargins(dp(2), dp(2), dp(2), 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        lp.setMargins(dp(3), 0, dp(3), 0);
         v.setLayoutParams(lp);
         return v;
     }
@@ -780,7 +872,7 @@ public final class PreviewDebugger {
     private TextView monoTextView() {
         TextView tv = new TextView(activity);
         tv.setTextColor(LOG_TEXT);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(9.5f));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, fs(12.5f));
         tv.setTypeface(Typeface.MONOSPACE);
         tv.setTextIsSelectable(true);
         return tv;
@@ -788,15 +880,15 @@ public final class PreviewDebugger {
 
     private View cardWrap(TextView tv) {
         FrameLayout card = new FrameLayout(activity);
-        card.setBackground(rounded(SURFACE_CONTAINER, 10f));
-        tv.setPadding(dp(10), dp(8), dp(10), dp(8));
+        card.setBackground(rounded(SURFACE_CONTAINER, 12f));
+        tv.setPadding(dp(14), dp(12), dp(14), dp(12));
         ScrollView sv = new ScrollView(activity);
         sv.addView(tv, new ScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         card.addView(sv, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(150)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         card.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(158)));
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(180)));
         return card;
     }
 
@@ -859,7 +951,7 @@ public final class PreviewDebugger {
     private void refreshLog() {
         if (logView == null) return;
         List<String> lines = logger.snapshot();
-        int from = Math.max(0, lines.size() - 120);
+        int from = Math.max(0, lines.size() - 160);
         StringBuilder sb = new StringBuilder();
         for (int i = from; i < lines.size(); i++) sb.append(lines.get(i)).append('\n');
         logView.setText(sb.toString());
@@ -920,6 +1012,17 @@ public final class PreviewDebugger {
             logger.log("I", TAG, "截图已保存: " + f.getAbsolutePath());
             toast("截图已保存: " + f.getName());
         } catch (Throwable e) { toast("保存截图失败: " + e.getMessage()); }
+    }
+
+    /** 退出预览：结束 :game 进程，回到 IDE 主界面。 */
+    private void exitPreview() {
+        try { logger.log("I", TAG, "用户从调试器退出预览"); } catch (Throwable ignore) {}
+        closePanel();
+        activity.finish();
+        ui.postDelayed(() -> {
+            try { android.os.Process.killProcess(android.os.Process.myPid()); }
+            catch (Throwable ignore) {}
+        }, 250);
     }
 
     private void restart(boolean clearSaves) {

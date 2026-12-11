@@ -106,7 +106,7 @@ object DebuggerPrefs {
     fun idleHide(ctx: Context): DbgIdleHide =
         DbgIdleHide.entries.getOrElse(sp(ctx).getInt(K_IDLE_HIDE, 1)) { DbgIdleHide.S4 }
     fun fontScale(ctx: Context): DbgFontScale =
-        DbgFontScale.entries.getOrElse(sp(ctx).getInt(K_FONT_SCALE, 0)) { DbgFontScale.COMPACT }
+        DbgFontScale.entries.getOrElse(sp(ctx).getInt(K_FONT_SCALE, 1)) { DbgFontScale.NORMAL }
     fun followTheme(ctx: Context): Boolean = sp(ctx).getBoolean(K_FOLLOW_THEME, true)
     fun iconPath(ctx: Context): String = sp(ctx).getString(K_ICON_PATH, "") ?: ""
     fun bgPath(ctx: Context): String = sp(ctx).getString(K_BG_PATH, "") ?: ""
