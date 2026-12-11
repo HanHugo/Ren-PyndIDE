@@ -81,6 +81,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistry
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.renpy.mobile.ui.DebuggerPrefs
 import org.libsdl.app.SDLActivity
 import java.io.BufferedReader
@@ -132,6 +143,27 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
     private var fpsLast = 0L
     private var fpsFrames = 0
 
+    // ── Compose 生命周期宿主 ──
+    // SDLActivity 不是 ComponentActivity，view tree 里没有 LifecycleOwner，
+    // ComposeView.onAttachedToWindow 会因找不到 ViewTreeLifecycleOwner 直接抛异常闪退。
+    // 这里手动提供三个 Owner，并在挂载后把生命周期推进到 RESUMED。
+    private val lifecycleOwner = object : LifecycleOwner {
+        private val registry = LifecycleRegistry(this)
+        override val lifecycle: Lifecycle get() = registry
+        fun handle(event: Lifecycle.Event) = registry.handleLifecycleEvent(event)
+    }
+
+    private val savedStateOwner = object : SavedStateRegistryOwner {
+        private val controller = SavedStateRegistryController.create(this)
+        override val lifecycle: Lifecycle get() = lifecycleOwner.lifecycle
+        override val savedStateRegistry: SavedStateRegistry get() = controller.savedStateRegistry
+        fun restore() = controller.performRestore(null)
+    }
+
+    private val viewModelStoreOwner = object : ViewModelStoreOwner {
+        override val viewModelStore: ViewModelStore = ViewModelStore()
+    }
+
     init {
         val choreographer = android.view.Choreographer.getInstance()
         choreographer.postFrameCallback(object : android.view.Choreographer.FrameCallback {
@@ -150,7 +182,16 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
 
     /** 叠加到 Activity 根视图。空白区域不消费触摸，事件穿透到游戏 Surface。 */
     fun attach() {
+        // 先把生命周期推进到 CREATED 之前完成 savedState 恢复，再设到 view tree，
+        // 最后推进到 RESUMED —— Compose 的 LaunchedEffect/动画依赖生命周期处于 STARTED 以上。
+        savedStateOwner.restore()
+        lifecycleOwner.handle(Lifecycle.Event.ON_CREATE)
+
         val cv = ComposeView(activity).apply {
+            // 关键：非 ComponentActivity 必须手动提供这三个 Owner，否则 onAttachedToWindow 崩溃
+            setViewTreeLifecycleOwner(lifecycleOwner)
+            setViewTreeSavedStateRegistryOwner(savedStateOwner)
+            setViewTreeViewModelStoreOwner(viewModelStoreOwner)
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             setContent {
@@ -161,6 +202,10 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
         }
         activity.addContentView(cv, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        // 挂载完成后推进到 STARTED/RESUMED，激活 Compose 协程与动画
+        lifecycleOwner.handle(Lifecycle.Event.ON_START)
+        lifecycleOwner.handle(Lifecycle.Event.ON_RESUME)
     }
 
     // ── 数据 / 动作（供 Composable 调用）──

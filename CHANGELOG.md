@@ -3,6 +3,25 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（修复 Compose 调试器闪退 · 真凶⑨，版本号不变）
+
+真机反馈：一点预览整个进程闪退。抓到 FATAL EXCEPTION：
+
+```
+java.lang.IllegalStateException: ViewTreeLifecycleOwner not found from ComposeView
+  at WindowRecomposer.createLifecycleAwareWindowRecomposer(WindowRecomposer.android.kt:460)
+  at AbstractComposeView.onAttachedToWindow ...
+```
+
+根因：调试器 UI 上一版换成 Jetpack Compose，但承载它的 `PythonSDLActivity` 继承 SDL 的 `SDLActivity`、**不是 `ComponentActivity`**，view tree 里没有 `ViewTreeLifecycleOwner` / `SavedStateRegistryOwner` / `ViewModelStoreOwner`。`ComposeView.onAttachedToWindow` 创建 Recomposer 时找不到 LifecycleOwner 直接抛异常。该异常发生在系统 `performTraversals` 的异步帧遍历里，不在 `attach()` 的同步 try-catch 栈内，故此前 catch 不住、直接闪退。
+
+修复：`PreviewDebugger.attach()` 在挂载 `ComposeView` 前手动提供三个 Owner——
+- `LifecycleOwner`（`LifecycleRegistry`）+ `SavedStateRegistryOwner`（`SavedStateRegistryController`）+ `ViewModelStoreOwner`
+- 通过 `setViewTreeLifecycleOwner / setViewTreeSavedStateRegistryOwner / setViewTreeViewModelStoreOwner` 挂到 ComposeView
+- 挂载后把生命周期从 CREATED 推进到 STARTED→RESUMED，激活 Compose 协程与动画
+
+Compose UI、全部功能、外观自定义均不动；版本仍 0.6.0/32。
+
 ## v0.6.0（调试器 UI 用 Material 3 Expressive 全面重做，版本号不变）
 
 按用户要求用 UI 设计 skill（Material 3 Expressive + Android UX 规范）彻底重做调试器，解决"UI 丑、尺寸一会横一会竖/被截断/超出屏幕"：
