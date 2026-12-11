@@ -10,8 +10,8 @@ import com.renpy.mobile.i18n.t
  * 下次启动预览时 :game 进程能读到最新值。写入统一用 commit() 落盘，
  * 避免 apply() 异步写导致「刚改完就开预览读不到」的竞态。
  *
- * Java 侧（PreviewDebugger）通过 @JvmStatic 方法按 int/boolean/String 读取，
- * 不依赖 Kotlin 枚举，保持 Java 编译期无感。
+ * 同时读取主 App 的主题/动效偏好（theme_mode / palette / motion_level / motion_speed），
+ * 供调试器真正跟随软件配色与动效设置。
  */
 
 /** 悬浮球图标。CUSTOM 表示用户从相册自定义的图片。 */
@@ -68,6 +68,16 @@ enum class DbgFontScale(val factor: Float) {
     }
 }
 
+/** 调试面板大小档位。STANDARD 为自适应尽量大（横屏下几乎占满）。 */
+enum class DbgPanelSize {
+    COMPACT, STANDARD, LARGE;
+    fun label(): String = when (this) {
+        COMPACT -> t("偏小")
+        STANDARD -> t("标准")
+        LARGE -> t("超大")
+    }
+}
+
 object DebuggerPrefs {
     const val PREFS = "renpyndide_prefs"
 
@@ -77,10 +87,17 @@ object DebuggerPrefs {
     private const val K_FAB_SIZE = "dbg_fab_size"
     private const val K_IDLE_HIDE = "dbg_idle_hide"
     private const val K_FONT_SCALE = "dbg_font_scale"
+    private const val K_PANEL_SIZE = "dbg_panel_size"
     private const val K_FOLLOW_THEME = "dbg_follow_theme"
     private const val K_ICON_PATH = "dbg_icon_path"
     private const val K_BG_PATH = "dbg_bg_path"
     private const val K_COLLAPSE_ICON_PATH = "dbg_collapse_icon_path"
+
+    // 主 App 主题/动效偏好（与 MainActivity 中的 KEY_* 完全一致，跨进程共享）
+    private const val K_THEME_MODE = "theme_mode"
+    private const val K_PALETTE = "palette"
+    private const val K_MOTION_LEVEL = "motion_level"
+    private const val K_MOTION_SPEED = "motion_speed"
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private fun edit(ctx: Context) = sp(ctx).edit()
@@ -92,6 +109,7 @@ object DebuggerPrefs {
     fun setFabSize(ctx: Context, v: DbgFabSize) = edit(ctx).putInt(K_FAB_SIZE, v.ordinal).commit()
     fun setIdleHide(ctx: Context, v: DbgIdleHide) = edit(ctx).putInt(K_IDLE_HIDE, v.ordinal).commit()
     fun setFontScale(ctx: Context, v: DbgFontScale) = edit(ctx).putInt(K_FONT_SCALE, v.ordinal).commit()
+    fun setPanelSize(ctx: Context, v: DbgPanelSize) = edit(ctx).putInt(K_PANEL_SIZE, v.ordinal).commit()
     fun setFollowTheme(ctx: Context, v: Boolean) = edit(ctx).putBoolean(K_FOLLOW_THEME, v).commit()
     fun setIconPath(ctx: Context, path: String) = edit(ctx).putString(K_ICON_PATH, path).commit()
     fun setBgPath(ctx: Context, path: String) = edit(ctx).putString(K_BG_PATH, path).commit()
@@ -109,6 +127,8 @@ object DebuggerPrefs {
         DbgIdleHide.entries.getOrElse(sp(ctx).getInt(K_IDLE_HIDE, 1)) { DbgIdleHide.S4 }
     fun fontScale(ctx: Context): DbgFontScale =
         DbgFontScale.entries.getOrElse(sp(ctx).getInt(K_FONT_SCALE, 1)) { DbgFontScale.NORMAL }
+    fun panelSize(ctx: Context): DbgPanelSize =
+        DbgPanelSize.entries.getOrElse(sp(ctx).getInt(K_PANEL_SIZE, 1)) { DbgPanelSize.STANDARD }
     fun followTheme(ctx: Context): Boolean = sp(ctx).getBoolean(K_FOLLOW_THEME, true)
     fun iconPath(ctx: Context): String = sp(ctx).getString(K_ICON_PATH, "") ?: ""
     fun bgPath(ctx: Context): String = sp(ctx).getString(K_BG_PATH, "") ?: ""
@@ -121,8 +141,15 @@ object DebuggerPrefs {
     @JvmStatic fun getFabSizeDp(ctx: Context): Int = fabSize(ctx).dp
     @JvmStatic fun getIdleHideMs(ctx: Context): Long = idleHide(ctx).ms
     @JvmStatic fun getFontFactor(ctx: Context): Float = fontScale(ctx).factor
+    @JvmStatic fun getPanelSizeOrdinal(ctx: Context): Int = sp(ctx).getInt(K_PANEL_SIZE, 1)
     @JvmStatic fun isFollowTheme(ctx: Context): Boolean = sp(ctx).getBoolean(K_FOLLOW_THEME, true)
     @JvmStatic fun getIconPath(ctx: Context): String = iconPath(ctx)
     @JvmStatic fun getBgPath(ctx: Context): String = bgPath(ctx)
     @JvmStatic fun getCollapseIconPath(ctx: Context): String = collapseIconPath(ctx)
+
+    // ── 主 App 主题/动效偏好（:game 进程跟随用） ──
+    @JvmStatic fun getThemeModeOrdinal(ctx: Context): Int = sp(ctx).getInt(K_THEME_MODE, 0)
+    @JvmStatic fun getPaletteOrdinal(ctx: Context): Int = sp(ctx).getInt(K_PALETTE, 0)
+    @JvmStatic fun getMotionLevelOrdinal(ctx: Context): Int = sp(ctx).getInt(K_MOTION_LEVEL, 0)
+    @JvmStatic fun getMotionSpeedOrdinal(ctx: Context): Int = sp(ctx).getInt(K_MOTION_SPEED, 1)
 }

@@ -310,6 +310,7 @@ private fun DebuggerAppearanceGroup(delayBase: Int) {
     var size by remember { mutableStateOf(DebuggerPrefs.fabSize(ctx)) }
     var hide by remember { mutableStateOf(DebuggerPrefs.idleHide(ctx)) }
     var font by remember { mutableStateOf(DebuggerPrefs.fontScale(ctx)) }
+    var panelSize by remember { mutableStateOf(DebuggerPrefs.panelSize(ctx)) }
     var follow by remember { mutableStateOf(DebuggerPrefs.followTheme(ctx)) }
     var iconPath by remember { mutableStateOf(DebuggerPrefs.iconPath(ctx)) }
     var bgPath by remember { mutableStateOf(DebuggerPrefs.bgPath(ctx)) }
@@ -453,6 +454,15 @@ private fun DebuggerAppearanceGroup(delayBase: Int) {
             desc = t("调试面板内文字的大小。"),
         ) {
             DbgPills(DbgFontScale.entries, font, { it.label() }) { font = it; DebuggerPrefs.setFontScale(ctx, it) }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        // 面板大小
+        DbgSetting(
+            title = t("面板大小"),
+            desc = t("调试面板占屏幕多少。横屏时标准档会尽量铺开；太大可能挡住画面。"),
+        ) {
+            DbgPills(DbgPanelSize.entries, panelSize, { it.label() }) { panelSize = it; DebuggerPrefs.setPanelSize(ctx, it) }
         }
         Spacer(Modifier.height(12.dp))
 

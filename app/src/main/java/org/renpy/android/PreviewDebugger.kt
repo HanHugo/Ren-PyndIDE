@@ -16,6 +16,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -55,7 +56,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,11 +67,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -94,7 +99,9 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import com.renpy.mobile.ui.AppPalette
 import com.renpy.mobile.ui.DebuggerPrefs
+import com.renpy.mobile.ui.theme.paletteColorScheme
 import org.libsdl.app.SDLActivity
 import java.io.BufferedReader
 import java.io.File
@@ -103,6 +110,7 @@ import java.io.FileWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -136,15 +144,31 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
     val bgPath: String = DebuggerPrefs.getBgPath(activity)
     val fabIconOrdinal: Int = DebuggerPrefs.getFabIconOrdinal(activity)
     val collapseIconPath: String = DebuggerPrefs.getCollapseIconPath(activity)
+    val panelSizeOrdinal: Int = DebuggerPrefs.getPanelSizeOrdinal(activity)
+
+    // ── 跟随主 App 的 M3E 配色 / 深浅色 / 动效设置 ──
+    val appThemeMode: Int = DebuggerPrefs.getThemeModeOrdinal(activity)     // 0 跟随系统 1 浅 2 深
+    val appPalette: Int = DebuggerPrefs.getPaletteOrdinal(activity)         // AppPalette.ordinal
+    val appMotionLevel: Int = DebuggerPrefs.getMotionLevelOrdinal(activity)
+    val appMotionSpeed: Int = DebuggerPrefs.getMotionSpeedOrdinal(activity)
+
+    // ── 界面刷新率 / 掉帧诊断（主线程 vsync，诚实标注，非游戏渲染帧率）──
+    var refresh by mutableFloatStateOf(0f)
+        private set
+    var jank by mutableIntStateOf(0)
+        private set
+    var worstFrameMs by mutableFloatStateOf(0f)
+        private set
 
     // ── UI 状态（Compose 观察）──
-    var fps by mutableFloatStateOf(0f)
-        private set
     var logTick by mutableLongStateOf(0L)
         private set
 
-    private var fpsLast = 0L
-    private var fpsFrames = 0
+    private var vsyncLastNs = 0L
+    private var vsyncFrames = 0
+    private var vsyncWindowStartNs = 0L
+    private var jankAccum = 0
+    private var worstFrameNs = 0L
 
     // ── Compose 生命周期宿主 ──
     // SDLActivity 不是 ComponentActivity，view tree 里没有 LifecycleOwner，
@@ -168,15 +192,32 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
     }
 
     init {
+        // 主线程 vsync 回调统计：界面刷新率 + 掉帧 + 最差帧间隔。
+        // 注意：这是 :game 进程主线程的刷新率，不是 Ren'Py 游戏渲染帧率，
+        // 仅用于诊断界面卡顿（游戏阻塞主线程时这里会明显掉），不冒充游戏 FPS。
         val choreographer = android.view.Choreographer.getInstance()
         choreographer.postFrameCallback(object : android.view.Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
-                fpsFrames++
-                if (fpsLast == 0L) fpsLast = frameTimeNanos
-                if (frameTimeNanos - fpsLast >= 1_000_000_000L) {
-                    fps = fpsFrames * 1_000_000_000f / (frameTimeNanos - fpsLast)
-                    fpsFrames = 0
-                    fpsLast = frameTimeNanos
+                if (vsyncWindowStartNs == 0L) {
+                    vsyncWindowStartNs = frameTimeNanos
+                    vsyncLastNs = frameTimeNanos
+                } else {
+                    val gap = frameTimeNanos - vsyncLastNs
+                    if (gap > worstFrameNs) worstFrameNs = gap
+                    // 超过 20ms 视为一次掉帧（60Hz 下正常应约 16.7ms）
+                    if (gap > 20_000_000L) jankAccum++
+                    vsyncLastNs = frameTimeNanos
+                }
+                vsyncFrames++
+                val window = frameTimeNanos - vsyncWindowStartNs
+                if (window >= 1_000_000_000L) {
+                    refresh = vsyncFrames * 1_000_000_000f / window
+                    jank = jankAccum
+                    worstFrameMs = worstFrameNs / 1_000_000f
+                    vsyncFrames = 0
+                    jankAccum = 0
+                    worstFrameNs = 0L
+                    vsyncWindowStartNs = frameTimeNanos
                 }
                 choreographer.postFrameCallback(this)
             }
@@ -198,7 +239,7 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             setContent {
-                MaterialTheme(colorScheme = debuggerColorScheme()) {
+                MaterialTheme(colorScheme = debuggerColorScheme(this@PreviewDebugger)) {
                     DebuggerRoot(this@PreviewDebugger)
                 }
             }
@@ -370,29 +411,40 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
 //  Compose UI —— Material 3 Expressive 亮色
 // ═══════════════════════════════════════════════════════════════════════════
 
-private val DbgPrimary = Color(0xFF6750A4)
-private val DbgOnPrimary = Color(0xFFFFFFFF)
-private val DbgPrimaryContainer = Color(0xFFEADDFF)
-private val DbgOnPrimaryContainer = Color(0xFF21005D)
-private val DbgSecondary = Color(0xFF625B71)
-private val DbgTertiary = Color(0xFF7D5260)
-private val DbgError = Color(0xFFB3261E)
-private val DbgOnSurface = Color(0xFF1D1B20)
-private val DbgOnSurfaceVariant = Color(0xFF49454F)
-private val DbgOutlineVariant = Color(0xFFE7E0EC)
+// 调试器独立配色（当「跟软件用同一套配色」关闭时使用）：与主 App 品牌靛蓝紫一致。
+// 关键：所有组件颜色一律走 MaterialTheme.colorScheme.*，不再写死 DbgXxx 常量，
+// 这样切换配色/深浅色时整个面板才会真的跟着变。
+private val StandaloneLight = com.renpy.mobile.ui.theme.LightColors
+private val StandaloneDark = com.renpy.mobile.ui.theme.DarkColors
 
+/**
+ * 真正的配色方案：从 :game 进程共享 SP 读主 App 的配色/深浅色/动态取色设置，
+ * 重建与主界面同一套 M3E ColorScheme。followTheme 关闭时退回独立固定品牌配色。
+ */
 @Composable
-private fun debuggerColorScheme() = lightColorScheme(
-    primary = DbgPrimary,
-    onPrimary = DbgOnPrimary,
-    primaryContainer = DbgPrimaryContainer,
-    onPrimaryContainer = DbgOnPrimaryContainer,
-    secondary = DbgSecondary,
-    tertiary = DbgTertiary,
-    error = DbgError,
-    onSurface = DbgOnSurface,
-    onSurfaceVariant = DbgOnSurfaceVariant,
-)
+private fun debuggerColorScheme(dbg: PreviewDebugger): androidx.compose.material3.ColorScheme {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    if (!dbg.followTheme) {
+        return if (isDark(dbg, context)) StandaloneDark else StandaloneLight
+    }
+    val dark = isDark(dbg, context)
+    val palette = AppPalette.entries.getOrElse(dbg.appPalette) { AppPalette.INDIGO }
+    return when {
+        palette == AppPalette.DYNAMIC && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        else -> paletteColorScheme(palette, dark)
+    }
+}
+
+/** themeMode：0 跟随系统 / 1 浅色 / 2 深色。 */
+private fun isDark(dbg: PreviewDebugger, context: android.content.Context): Boolean = when (dbg.appThemeMode) {
+    2 -> true
+    1 -> false
+    else -> {
+        val uiMode = context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        uiMode == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+}
 
 private data class TabItem(val label: String, val glyph: String)
 
@@ -413,59 +465,101 @@ private fun DebuggerRoot(dbg: PreviewDebugger) {
     val fabSize = dbg.fabSizeDp.dp
     // 悬浮球 offset 用 px，统一在此转换，避免 dp/px 混用导致位置偏移
     val fabPx = with(density) { fabSize.toPx().roundToInt() }
-    val marginPx = with(density) { 8.dp.toPx().roundToInt() }
+    val marginPx = with(density) { 10.dp.toPx().roundToInt() }
     val maxFabX = with(density) { (screenW - fabSize).toPx().roundToInt() }
     val maxFabY = with(density) { (screenH - fabSize).toPx().roundToInt() }
     val screenMidPx = maxFabX / 2
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val fabPrimaryColor = MaterialTheme.colorScheme.primary
 
-    // 悬浮球位置：初始右上角，拖动更新，松手贴边（单位 px）
-    var fabX by remember { mutableIntStateOf(maxFabX - marginPx) }
-    var fabY by remember { mutableIntStateOf(with(density) { 56.dp.toPx().roundToInt() }) }
+    // ── 动效档位：跟随主 App 的动效设置（0 跟随系统 1 完整 2 减少；速度 0 快 1 标准 2 慢）──
+    val reduceMotion = when (dbg.appMotionLevel) {
+        2 -> true
+        1 -> false
+        else -> try {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+            ) == 0f
+        } catch (_: Throwable) { false }
+    }
+    // 弹簧刚度按速度档：快=高刚度、标准=中、慢=低；减少动效时用 snap（无动画）
+    val snapSpec = spring<Float>(Spring.DampingRatioNoBouncy, Spring.StiffnessHigh)
+    val bounceSpec = if (reduceMotion) snapSpec else when (dbg.appMotionSpeed) {
+        0 -> spring<Float>(Spring.DampingRatioMediumBouncy, Spring.StiffnessHigh)
+        2 -> spring<Float>(Spring.DampingRatioLowBouncy, Spring.StiffnessVeryLow)
+        else -> spring<Float>(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)
+    }
+
+    // 悬浮球位置：Animatable 承载 X/Y，拖动 snapTo、松手 animateTo 弹簧贴边（单位 px）
+    val startX = maxFabX - marginPx
+    val startY = with(density) { 56.dp.toPx().roundToInt() }
+    val fabX = remember { Animatable(startX.toFloat()) }
+    val fabY = remember { Animatable(startY.toFloat()) }
     var panelShown by remember { mutableStateOf(false) }
     var dimmed by remember { mutableStateOf(false) }
     var interacting by remember { mutableLongStateOf(0L) }
 
-    // 呼吸动效：循环 spring 缩放（作用在图标，位置不受影响）
+    // 贴边目标 X：靠近左半屏贴左、右半屏贴右；Y 约束在可视范围
+    fun snapTargetX(x: Float): Float = if (x < screenMidPx) marginPx.toFloat() else (maxFabX - marginPx).toFloat()
+
+    // 呼吸动效：幅度加大到 1.0→0.82，看得见；减少动效时停呼吸
     val infinite = rememberInfiniteTransition()
-    val breath by infinite.animateFloat(
+    val breathRaw by infinite.animateFloat(
         initialValue = 1f,
-        targetValue = 0.9f,
+        targetValue = 0.82f,
         animationSpec = infiniteRepeatable(
-            animation = tween(1100, easing = FastOutSlowInEasing),
+            animation = tween(900, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
     )
+    val breath = if (reduceMotion) 1f else breathRaw
 
-    // 闲置自动贴边 + 半透明（面板打开时不隐藏）
+    // 悬浮球透明度：闲置半透明动画，触摸恢复
+    val dimAnim = remember { Animatable(1f) }
+    LaunchedEffect(dimmed) {
+        dimAnim.animateTo(if (dimmed) 0.35f else 1f, snapSpec)
+    }
+
+    // 闲置自动贴边 + 半透明（面板打开时不隐藏）——用弹簧滑动而非瞬移
     LaunchedEffect(interacting, panelShown) {
         if (dbg.idleHideMs > 0 && !panelShown) {
             kotlinx.coroutines.delay(dbg.idleHideMs)
-            fabX = if (fabX < screenMidPx) marginPx else maxFabX - marginPx
+            fabX.animateTo(snapTargetX(fabX.value), bounceSpec)
             dimmed = true
         }
     }
+
 
     // 根 Box 不设置任何 clickable/pointerInput → 空白区域事件穿透到游戏
     Box(Modifier.fillMaxSize()) {
         // ── 悬浮球 ──
         Box(
             modifier = Modifier
-                .offset { IntOffset(fabX, fabY) }
+                .offset { IntOffset(fabX.value.roundToInt(), fabY.value.roundToInt()) }
                 .size(fabSize)
-                .drawBehind { drawCircle(DbgPrimary.copy(alpha = 0.22f), radius = size.minDimension * 0.72f) }
+                .alpha(dimAnim.value)
+                .drawBehind { drawCircle(fabPrimaryColor.copy(alpha = 0.22f), radius = size.minDimension * 0.72f) }
                 .clip(CircleShape)
-                .background(DbgPrimary)
+                .background(MaterialTheme.colorScheme.primary)
                 .pointerInput(Unit) {
                     detectDragGestures(
                         onDragStart = { dimmed = false; interacting = System.currentTimeMillis() },
                         onDrag = { change, amount ->
                             change.consume()
-                            fabX = (fabX + amount.x.roundToInt()).coerceIn(0, maxFabX)
-                            fabY = (fabY + amount.y.roundToInt()).coerceIn(0, maxFabY)
+                            // 拖动即时跟手：snapTo，不做动画
+                            coroutineScope.launch {
+                                fabX.snapTo((fabX.value + amount.x).coerceIn(0f, maxFabX.toFloat()))
+                                fabY.snapTo((fabY.value + amount.y).coerceIn(0f, maxFabY.toFloat()))
+                            }
                             interacting = System.currentTimeMillis()
                         },
                         onDragEnd = {
-                            fabX = if (fabX < screenMidPx) marginPx else maxFabX - marginPx
+                            // 松手弹簧滑到边缘，不再瞬移；Y 也夹回可视区
+                            coroutineScope.launch {
+                                fabX.animateTo(snapTargetX(fabX.value), bounceSpec)
+                                fabY.animateTo(fabY.value.coerceIn(0f, maxFabY.toFloat()), bounceSpec)
+                            }
                             interacting = System.currentTimeMillis()
                         },
                     )
@@ -479,22 +573,36 @@ private fun DebuggerRoot(dbg: PreviewDebugger) {
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                text = when (dbg.fabIconOrdinal) { 1 -> ">_"; 2 -> "★"; 3 -> "●"; else -> "✦" },
-                color = DbgOnPrimary,
-                fontSize = (20 * dbg.fontFactor).sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.size((fabSize.value * breath).dp),
-            )
+            // 自定义图标优先：真正读取 iconPath 解码显示
+            val customBmp = remember(dbg.iconPath) {
+                if (dbg.iconPath.isNotEmpty()) try {
+                    android.graphics.BitmapFactory.decodeFile(dbg.iconPath)?.asImageBitmap()
+                } catch (_: Throwable) { null } else null
+            }
+            if (customBmp != null) {
+                Image(
+                    bitmap = customBmp,
+                    contentDescription = null,
+                    modifier = Modifier.size((fabSize.value * 0.62f * breath).dp).clip(CircleShape),
+                )
+            } else {
+                Text(
+                    text = when (dbg.fabIconOrdinal) { 1 -> ">_"; 2 -> "★"; 3 -> "●"; else -> "✦" },
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    fontSize = (20 * dbg.fontFactor).sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.size((fabSize.value * breath).dp),
+                )
+            }
         }
 
-        // ── 面板：屏幕居中 + 稳定尺寸 ──
+        // ── 面板：屏幕居中 + 稳定尺寸；进出动效跟随 App 动效设置 ──
+        val panelSpring = if (reduceMotion) spring<Float>(Spring.DampingRatioNoBouncy, Spring.StiffnessHigh)
+                          else spring<Float>(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)
         AnimatedVisibility(
             visible = panelShown,
-            enter = fadeIn(spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)) +
-                    scaleIn(spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), initialScale = 0.85f),
-            exit = fadeOut(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium)) +
-                   scaleOut(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium), targetScale = 0.9f),
+            enter = fadeIn(panelSpring) + scaleIn(panelSpring, initialScale = 0.88f),
+            exit = fadeOut(panelSpring) + scaleOut(panelSpring, targetScale = 0.92f),
         ) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 DebuggerPanel(
@@ -515,13 +623,17 @@ private fun DebuggerPanel(
     screenH: androidx.compose.ui.unit.Dp,
     onClose: () -> Unit,
 ) {
-    // 大面板、接近正方形（非长条）：宽高取同一个上限，取两者可用的较小值做正方形边长。
-    // min(上限, 屏幕-边距) 保证绝不超屏；旋转后 LocalConfiguration 变化触发重组自动重算。
-    val availW = (screenW - 24.dp).coerceAtLeast(220.dp)
+    // 面板尺寸按「面板大小」档位：偏小 / 标准 / 超大；不再强制正方形。
+    // 横屏下屏幕高度是短边，标准档让高度尽量占满，宽度取一个舒适上限；绝不超屏。
+    val availW = (screenW - 24.dp).coerceAtLeast(240.dp)
     val availH = (screenH - 24.dp).coerceAtLeast(220.dp)
-    val side = minOf(600.dp, availW, availH)
-    val panelW = side
-    val panelH = side
+    val (capW, capH) = when (dbg.panelSizeOrdinal) {
+        0 -> 460.dp to 380.dp      // 偏小
+        2 -> 900.dp to 720.dp      // 超大
+        else -> 680.dp to 560.dp   // 标准
+    }
+    val panelW = minOf(capW, availW)
+    val panelH = minOf(capH, availH)
 
     var tab by remember { mutableIntStateOf(0) }
     var logVersion by remember { mutableIntStateOf(0) }
@@ -535,10 +647,12 @@ private fun DebuggerPanel(
         }
     }
 
+    // 背景 alpha 现在真正生效：把用户设的百分比作用到面板底色。
+    val bgAlphaFrac = (dbg.bgAlpha / 100f).coerceIn(0.2f, 1f)
     val panelBg = when (dbg.panelBgOrdinal) {
-        0 -> MaterialTheme.colorScheme.surface
-        2 -> DbgPrimaryContainer.copy(alpha = 0.5f)
-        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+        0 -> MaterialTheme.colorScheme.surface.copy(alpha = bgAlphaFrac)
+        2 -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = (bgAlphaFrac * 0.6f).coerceIn(0.2f, 1f))
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = bgAlphaFrac)
     }
 
     Surface(
@@ -550,7 +664,23 @@ private fun DebuggerPanel(
         tonalElevation = 2.dp,
         shadowElevation = 12.dp,
     ) {
-        // 无顶栏：左可滚动分类栏（底部含关闭/退出小按钮） + 右内容区
+        // 自定义背景图真正生效：解码 bgPath 铺在面板最底层，上面再叠内容。
+        Box(Modifier.fillMaxSize()) {
+        val customBg = remember(dbg.bgPath) {
+            if (dbg.bgPath.isNotEmpty()) try {
+                android.graphics.BitmapFactory.decodeFile(dbg.bgPath)?.asImageBitmap()
+            } catch (_: Throwable) { null } else null
+        }
+        if (customBg != null) {
+            Image(
+                bitmap = customBg,
+                contentDescription = null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                modifier = Modifier.fillMaxSize().alpha(bgAlphaFrac),
+            )
+        }
+
+        // 无顶栏：左可滚动分类栏 + 右内容区
         Row(Modifier.fillMaxSize()) {
             // 左：可滚动分类栏（Navigation Rail 风格，尺寸压缩）
             Column(
@@ -597,8 +727,8 @@ private fun DebuggerPanel(
                 Spacer(Modifier.height(5.dp))
                 TABS.forEachIndexed { idx, item ->
                     val selected = tab == idx
-                    val indicator = if (selected) DbgPrimaryContainer else Color.Transparent
-                    val fg = if (selected) DbgPrimary else DbgOnSurfaceVariant
+                    val indicator = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                    val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -617,26 +747,29 @@ private fun DebuggerPanel(
                 Spacer(Modifier.height(5.dp))
             }
 
-            // 右：内容区（固定权重，随 tab 切换）
+            // 右：内容区（固定权重，随 tab 切换，带淡入淡出）
             Box(Modifier.fillMaxSize().weight(1f)) {
-                when (tab) {
-                    0 -> LogPane(dbg, logVersion, logFilter) { logFilter = it; logVersion++ }
-                    1 -> DiagPane(dbg)
-                    2 -> PerfPane(dbg)
-                    3 -> ControlPane(dbg)
-                    4 -> ConsolePane(dbg)
+                androidx.compose.animation.Crossfade(targetState = tab, label = "dbg-tab") { t ->
+                    when (t) {
+                        0 -> LogPane(dbg, logVersion, logFilter) { logFilter = it; logVersion++ }
+                        1 -> DiagPane(dbg)
+                        2 -> PerfPane(dbg)
+                        3 -> ControlPane(dbg)
+                        4 -> ConsolePane(dbg)
+                    }
                 }
             }
         }
+        } // ← 自定义背景 Box 结束
     }
 }
 
 @Composable
 private fun PaneHeader(title: String, subtitle: String? = null) {
-    Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = DbgOnSurface)
+    Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
     if (subtitle != null) {
         Spacer(Modifier.height(1.dp))
-        Text(subtitle, fontSize = 10.sp, color = DbgOnSurfaceVariant)
+        Text(subtitle, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     Spacer(Modifier.height(6.dp))
 }
@@ -661,10 +794,10 @@ private fun LogPane(dbg: PreviewDebugger, version: Int, filter: Int, onFilter: (
                     name,
                     fontSize = (11 * dbg.fontFactor).sp,
                     fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                    color = if (on) DbgOnPrimaryContainer else DbgOnSurfaceVariant,
+                    color = if (on) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(if (on) DbgPrimaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .background(if (on) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest)
                         .clickable { onFilter(idx) }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
@@ -688,7 +821,7 @@ private fun LogPane(dbg: PreviewDebugger, version: Int, filter: Int, onFilter: (
                         line,
                         fontFamily = FontFamily.Monospace,
                         fontSize = (11 * dbg.fontFactor).sp,
-                        color = DbgOnSurface,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -717,7 +850,7 @@ private fun DiagPane(dbg: PreviewDebugger) {
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest),
         ) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp)) {
-                Text(text, fontFamily = FontFamily.Monospace, fontSize = (11 * dbg.fontFactor).sp, color = DbgOnSurface)
+                Text(text, fontFamily = FontFamily.Monospace, fontSize = (11 * dbg.fontFactor).sp, color = MaterialTheme.colorScheme.onSurface)
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -731,27 +864,53 @@ private fun PerfPane(dbg: PreviewDebugger) {
     LaunchedEffect(Unit) {
         while (true) { kotlinx.coroutines.delay(1000); perf = dbg.perfText() }
     }
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        PaneHeader("性能监视")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+        PaneHeader("性能监视", "刷新率为主线程 vsync，非游戏渲染帧率")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(DbgPrimaryContainer)
+                .background(MaterialTheme.colorScheme.primaryContainer)
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                String.format(Locale.US, "%.0f", dbg.fps),
-                fontSize = (32 * dbg.fontFactor).sp,
+                String.format(Locale.US, "%.0f", dbg.refresh),
+                fontSize = (30 * dbg.fontFactor).sp,
                 fontWeight = FontWeight.Bold,
-                color = DbgOnPrimaryContainer,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
             )
             Spacer(Modifier.width(8.dp))
-            Text("FPS（UI）", fontSize = (11 * dbg.fontFactor).sp, color = DbgOnPrimaryContainer)
+            Column {
+                Text("界面刷新/秒", fontSize = (12 * dbg.fontFactor).sp, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+                Text("主线程 vsync，仅供参考", fontSize = (9 * dbg.fontFactor).sp,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
         }
         Spacer(Modifier.height(10.dp))
-        Text(perf, fontFamily = FontFamily.Monospace, fontSize = (11 * dbg.fontFactor).sp, color = DbgOnSurface)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MetricCard("掉帧/秒", dbg.jank.toString(), MaterialTheme.colorScheme.errorContainer,
+                MaterialTheme.colorScheme.onErrorContainer, dbg, Modifier.weight(1f))
+            MetricCard("最差帧", String.format(Locale.US, "%.0f ms", dbg.worstFrameMs),
+                MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, dbg, Modifier.weight(1f))
+        }
+        Spacer(Modifier.height(10.dp))
+        Text(perf, fontFamily = FontFamily.Monospace, fontSize = (11 * dbg.fontFactor).sp,
+            color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
+@Composable
+private fun MetricCard(label: String, value: String, bg: Color, fg: Color, dbg: PreviewDebugger, modifier: Modifier = Modifier) {
+    Column(
+        modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(value, fontSize = (16 * dbg.fontFactor).sp, fontWeight = FontWeight.Bold, color = fg)
+        Text(label, fontSize = (10 * dbg.fontFactor).sp, color = fg)
     }
 }
 
@@ -772,7 +931,7 @@ private fun ControlPane(dbg: PreviewDebugger) {
             Button(
                 onClick = { dbg.restart(true) },
                 modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = DbgError),
+                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
             ) { Text("清档并重启") }
             Spacer(Modifier.height(6.dp))
             FilledTonalButton(onClick = { dbg.exitPreview() }, modifier = Modifier.fillMaxWidth()) {
@@ -810,7 +969,7 @@ private fun ConsolePane(dbg: PreviewDebugger) {
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                 .padding(12.dp),
         ) {
-            Text(result, fontFamily = FontFamily.Monospace, fontSize = (11 * dbg.fontFactor).sp, color = DbgOnSurface)
+            Text(result, fontFamily = FontFamily.Monospace, fontSize = (11 * dbg.fontFactor).sp, color = MaterialTheme.colorScheme.onSurface)
         }
     }
 }
