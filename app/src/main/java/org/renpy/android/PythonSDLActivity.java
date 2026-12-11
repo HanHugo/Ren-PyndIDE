@@ -129,6 +129,31 @@ public class PythonSDLActivity extends SDLActivity {
                 "    except Exception:\n" +
                 "        pass\n" +
                 "_rp_sys.excepthook = _rp_excepthook\n" +
+                "# === 兼容性垫片（真凶⑦）：脚本 `import renpy` 污染 store 导致 renpy.* 全失效 ===\n" +
+                "# 官方 minstore.py 把 store.renpy 绑为 renpy.exports（含 music/Displayable 等数百 API）。\n" +
+                "# 但脚本若在 init python 顶层写 `import renpy`，会把 store.renpy 覆盖成顶层 renpy 包；\n" +
+                "# 该包本身不含这些 API → 官方 00mixers/00start 等脚本相继 AttributeError →\n" +
+                "# 错误屏幕渲染再抛错 → 进程退出（表现为“启动 1 秒后闪退”）。\n" +
+                "# 用 PEP562 模块级 __getattr__ 把顶层包缺失属性按需转发到 renpy.exports：\n" +
+                "# 正常绑定(renpy.exports)不走这里；被污染(顶层包)时也能正确解析。不改任何现有 API。\n" +
+                "try:\n" +
+                "    import renpy as _rp\n" +
+                "    def _rp_getattr(_name):\n" +
+                "        if _name.startswith('_'):\n" +
+                "            raise AttributeError(_name)\n" +
+                "        # exports 在 import_all 之后才挂到顶层包；用 __dict__ 取避免递归触发自身\n" +
+                "        _exp = _rp.__dict__.get('exports')\n" +
+                "        if _exp is not None:\n" +
+                "            try:\n" +
+                "                return getattr(_exp, _name)\n" +
+                "            except AttributeError:\n" +
+                "                pass\n" +
+                "        raise AttributeError(\"module 'renpy' has no attribute \" + repr(_name))\n" +
+                "    _rp.__getattr__ = _rp_getattr\n" +
+                "    _rp_dump('SHIM', 'renpy.__getattr__ 转发垫片已安装')\n" +
+                "except Exception:\n" +
+                "    pass\n" +
+                "# === 垫片结束 ===\n" +
                 "def _rp_atexit_diag():\n" +
                 "    lines = ['解释器退出（正常结束或 sys.exit）']\n" +
                 "    try:\n" +

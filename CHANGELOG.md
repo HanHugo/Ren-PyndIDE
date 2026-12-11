@@ -3,6 +3,13 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（renpy 顶层包 API 垫片 · 真凶⑦，版本号不变）
+
+- **闪退链再进一步**：清理 .pyc 后抓到的最新日志显示——游戏已真正启动到 `Total time until interface ready: 1.479s`，但脚本层仍报 `AttributeError: module 'renpy' has no attribute 'Displayable'/'music'/'get_side_image'/'execute_default_statement'`，随后错误屏幕渲染再抛错 → 进程退出（表现为"启动约 1 秒后闪退"）
+- **决定性证据**：报错措辞始终是 `module 'renpy'`（顶层包）而非 `module 'renpy.exports'`。官方 `minstore.py` 把共享 store 的 `renpy` 绑定为 `renpy.exports`（全部游戏 API 在此）；而用户脚本（AI 生成的 `gallery.rpy` 等）在 `init python` 顶层写了 `import renpy`，把 store 里的 `renpy` 覆盖成了顶层包——后者不含这些 API，于是连 Ren'Py 自带的 `00mixers.rpy`/`00start.rpy`/`00sideimage.rpy` 都相继 AttributeError。上一次"清 .pyc"只修好了初始绑定，防不住脚本运行时的重新污染
+- **修复（不改用户脚本、不删功能）**：在注入 main.py 的 Python 钩子中给顶层 `renpy` 包安装 PEP 562 模块级 `__getattr__`，当访问的属性在顶层包不存在时按需转发到 `renpy.exports`。正常绑定（exports）不走这里，被污染（顶层包）时也能正确解析 `renpy.music`/`Displayable` 等全部 API
+- 版本号仍 `0.6.0`/`versionCode 32`；DEX 已验证垫片编入；发布页同步；不推送 GitHub
+
 ## v0.6.0（renpy.exports 绑定修复 · 真凶⑥，版本号不变）
 
 - **闪退链前进一步**：契约修完后游戏已进入脚本加载阶段（日志出现 `Screen diagonal is 5.48 inches`、`Loading script took 161 ms`），但脚本层报一串 `AttributeError: module 'renpy' has no attribute 'music'/'Displayable'/'load_module'/'list_files'/'execute_default_statement'`
