@@ -512,12 +512,12 @@ private fun DebuggerPanel(
     screenH: androidx.compose.ui.unit.Dp,
     onClose: () -> Unit,
 ) {
-    // 尺寸：始终 = min(上限, 屏幕-边距)，绝不超屏、不随内容变形；
-    // 旋转后 LocalConfiguration 变化触发重组，尺寸自动重算。下限只在空间足够时才生效。
-    val availW = (screenW - 32.dp).coerceAtLeast(200.dp)
-    val availH = (screenH - 32.dp).coerceAtLeast(200.dp)
-    val panelW = minOf(760.dp, availW)
-    val panelH = minOf(560.dp, availH)
+    // 大面板、接近正方形（非长条）；只缩小字与控件，不缩面板。
+    // min(上限, 屏幕-边距) 保证绝不超屏；旋转后 LocalConfiguration 变化触发重组自动重算。
+    val availW = (screenW - 24.dp).coerceAtLeast(220.dp)
+    val availH = (screenH - 24.dp).coerceAtLeast(220.dp)
+    val panelW = minOf(720.dp, availW)
+    val panelH = minOf(620.dp, availH)
 
     var tab by remember { mutableIntStateOf(0) }
     var logVersion by remember { mutableIntStateOf(0) }
@@ -541,98 +541,68 @@ private fun DebuggerPanel(
         modifier = Modifier
             .size(panelW, panelH)
             .clickable(interactionSource = null, indication = null) { /* 拦截，避免点到游戏 */ },
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(18.dp),
         color = panelBg,
-        tonalElevation = 3.dp,
-        shadowElevation = 16.dp,
+        tonalElevation = 2.dp,
+        shadowElevation = 12.dp,
     ) {
-        Column(Modifier.fillMaxSize()) {
-            // 顶部条
-            Row(
+        // 无顶栏：左可滚动分类栏（底部含关闭/退出小按钮） + 右内容区
+        Row(Modifier.fillMaxSize()) {
+            // 左：可滚动分类栏（Navigation Rail 风格，尺寸压缩）
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .width(56.dp)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState())
+                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Top,
             ) {
-                Box(Modifier.size(10.dp).clip(CircleShape).background(DbgPrimary))
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    "调试面板",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = DbgOnSurface,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    "运行中",
-                    fontSize = (11 * dbg.fontFactor).sp,
-                    fontWeight = FontWeight.Bold,
-                    color = DbgOnPrimaryContainer,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(DbgSecondary)
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    "退出预览",
-                    fontSize = (12 * dbg.fontFactor).sp,
-                    fontWeight = FontWeight.Bold,
-                    color = DbgError,
-                    modifier = Modifier.clickable { dbg.exitPreview() }.padding(6.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "✕",
-                    fontSize = (18 * dbg.fontFactor).sp,
-                    color = DbgOnSurfaceVariant,
-                    modifier = Modifier.clickable { onClose() }.padding(4.dp),
-                )
-            }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(DbgOutlineVariant))
-
-            // 主体：左菜单 + 右内容
-            Row(Modifier.fillMaxSize()) {
-                // 左：分类菜单（Navigation Rail）
-                Column(
-                    modifier = Modifier
-                        .width(92.dp)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLowest),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Top,
-                ) {
-                    Spacer(Modifier.height(12.dp))
-                    TABS.forEachIndexed { idx, item ->
-                        val selected = tab == idx
-                        val indicator = if (selected) DbgPrimaryContainer else Color.Transparent
-                        val fg = if (selected) DbgPrimary else DbgOnSurfaceVariant
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(indicator)
-                                .clickable { tab = idx }
-                                .padding(vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            Text(item.glyph, fontSize = (20 * dbg.fontFactor).sp, color = fg, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(3.dp))
-                            Text(item.label, fontSize = (11 * dbg.fontFactor).sp, color = fg)
-                        }
+                Spacer(Modifier.height(4.dp))
+                TABS.forEachIndexed { idx, item ->
+                    val selected = tab == idx
+                    val indicator = if (selected) DbgPrimaryContainer else Color.Transparent
+                    val fg = if (selected) DbgPrimary else DbgOnSurfaceVariant
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(indicator)
+                            .clickable { tab = idx }
+                            .padding(vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(item.glyph, fontSize = (16 * dbg.fontFactor).sp, color = fg, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(1.dp))
+                        Text(item.label, fontSize = (9 * dbg.fontFactor).sp, color = fg)
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                // 底部：关闭 + 退出预览（紧凑小图标按钮）
+                Text(
+                    "✕",
+                    fontSize = (14 * dbg.fontFactor).sp,
+                    color = DbgOnSurfaceVariant,
+                    modifier = Modifier.clickable { onClose() }.padding(vertical = 6.dp),
+                )
+                Text(
+                    "⏻",
+                    fontSize = (14 * dbg.fontFactor).sp,
+                    color = DbgError,
+                    modifier = Modifier.clickable { dbg.exitPreview() }.padding(vertical = 6.dp),
+                )
+                Spacer(Modifier.height(4.dp))
+            }
 
-                // 右：内容区（固定权重，随 tab 切换）
-                Box(Modifier.fillMaxSize().weight(1f)) {
-                    when (tab) {
-                        0 -> LogPane(dbg, logVersion, logFilter) { logFilter = it; logVersion++ }
-                        1 -> DiagPane(dbg)
-                        2 -> PerfPane(dbg)
-                        3 -> ControlPane(dbg)
-                        4 -> ConsolePane(dbg)
-                    }
+            // 右：内容区（固定权重，随 tab 切换）
+            Box(Modifier.fillMaxSize().weight(1f)) {
+                when (tab) {
+                    0 -> LogPane(dbg, logVersion, logFilter) { logFilter = it; logVersion++ }
+                    1 -> DiagPane(dbg)
+                    2 -> PerfPane(dbg)
+                    3 -> ControlPane(dbg)
+                    4 -> ConsolePane(dbg)
                 }
             }
         }
@@ -641,17 +611,12 @@ private fun DebuggerPanel(
 
 @Composable
 private fun PaneHeader(title: String, subtitle: String? = null) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold,
-        color = DbgOnSurface,
-    )
+    Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = DbgOnSurface)
     if (subtitle != null) {
-        Spacer(Modifier.height(2.dp))
-        Text(subtitle, fontSize = 12.sp, color = DbgOnSurfaceVariant)
+        Spacer(Modifier.height(1.dp))
+        Text(subtitle, fontSize = 10.sp, color = DbgOnSurfaceVariant)
     }
-    Spacer(Modifier.height(10.dp))
+    Spacer(Modifier.height(6.dp))
 }
 
 @Composable
@@ -665,26 +630,26 @@ private fun LogPane(dbg: PreviewDebugger, version: Int, filter: Int, onFilter: (
             else -> lines
         }.takeLast(160)
     }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
         PaneHeader("实时日志")
         Row {
             listOf("全部", "信息", "警告", "错误").forEachIndexed { idx, name ->
                 val on = filter == idx
                 Text(
                     name,
-                    fontSize = (12 * dbg.fontFactor).sp,
+                    fontSize = (11 * dbg.fontFactor).sp,
                     fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
                     color = if (on) DbgOnPrimaryContainer else DbgOnSurfaceVariant,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(if (on) DbgPrimaryContainer else MaterialTheme.colorScheme.surfaceContainerHighest)
                         .clickable { onFilter(idx) }
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 )
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(5.dp))
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         Box(
             Modifier
                 .fillMaxWidth()
@@ -700,7 +665,7 @@ private fun LogPane(dbg: PreviewDebugger, version: Int, filter: Int, onFilter: (
                     Text(
                         line,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = (12 * dbg.fontFactor).sp,
+                        fontSize = (11 * dbg.fontFactor).sp,
                         color = DbgOnSurface,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -720,7 +685,7 @@ private fun LogPane(dbg: PreviewDebugger, version: Int, filter: Int, onFilter: (
 @Composable
 private fun DiagPane(dbg: PreviewDebugger) {
     var text by remember { mutableStateOf(dbg.diagText()) }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
         PaneHeader("环境诊断", "实时读取预览进程真实配置")
         Box(
             Modifier
@@ -729,8 +694,8 @@ private fun DiagPane(dbg: PreviewDebugger) {
                 .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest),
         ) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
-                Text(text, fontFamily = FontFamily.Monospace, fontSize = (12 * dbg.fontFactor).sp, color = DbgOnSurface)
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp)) {
+                Text(text, fontFamily = FontFamily.Monospace, fontSize = (11 * dbg.fontFactor).sp, color = DbgOnSurface)
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -744,35 +709,35 @@ private fun PerfPane(dbg: PreviewDebugger) {
     LaunchedEffect(Unit) {
         while (true) { kotlinx.coroutines.delay(1000); perf = dbg.perfText() }
     }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
         PaneHeader("性能监视")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .background(DbgPrimaryContainer)
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 String.format(Locale.US, "%.0f", dbg.fps),
-                fontSize = (44 * dbg.fontFactor).sp,
+                fontSize = (32 * dbg.fontFactor).sp,
                 fontWeight = FontWeight.Bold,
                 color = DbgOnPrimaryContainer,
             )
-            Spacer(Modifier.width(10.dp))
-            Text("FPS（UI）", fontSize = (13 * dbg.fontFactor).sp, color = DbgOnPrimaryContainer)
+            Spacer(Modifier.width(8.dp))
+            Text("FPS（UI）", fontSize = (11 * dbg.fontFactor).sp, color = DbgOnPrimaryContainer)
         }
-        Spacer(Modifier.height(14.dp))
-        Text(perf, fontFamily = FontFamily.Monospace, fontSize = (13 * dbg.fontFactor).sp, color = DbgOnSurface)
+        Spacer(Modifier.height(10.dp))
+        Text(perf, fontFamily = FontFamily.Monospace, fontSize = (11 * dbg.fontFactor).sp, color = DbgOnSurface)
     }
 }
 
 @Composable
 private fun ControlPane(dbg: PreviewDebugger) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         PaneHeader("运行控制")
         if (dbg.onScreenshot) {
@@ -799,15 +764,15 @@ private fun ControlPane(dbg: PreviewDebugger) {
 private fun ConsolePane(dbg: PreviewDebugger) {
     var expr by remember { mutableStateOf("") }
     var result by remember { mutableStateOf("（写入 game/debug_cmd.txt，由 debug_console.rpy 钩子读取）") }
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
         PaneHeader("Ren'Py 控制台")
         androidx.compose.material3.OutlinedTextField(
             value = expr,
             onValueChange = { expr = it },
-            placeholder = { Text("表达式，如 renpy.get_screen('say')") },
+            placeholder = { Text("表达式，如 renpy.get_screen('say')", fontSize = (11 * dbg.fontFactor).sp) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            textStyle = androidx.compose.ui.text.TextStyle(fontSize = (13 * dbg.fontFactor).sp),
+            textStyle = androidx.compose.ui.text.TextStyle(fontSize = (11 * dbg.fontFactor).sp),
         )
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -823,7 +788,7 @@ private fun ConsolePane(dbg: PreviewDebugger) {
                 .background(MaterialTheme.colorScheme.surfaceContainerLowest)
                 .padding(12.dp),
         ) {
-            Text(result, fontFamily = FontFamily.Monospace, fontSize = (12 * dbg.fontFactor).sp, color = DbgOnSurface)
+            Text(result, fontFamily = FontFamily.Monospace, fontSize = (11 * dbg.fontFactor).sp, color = DbgOnSurface)
         }
     }
 }
