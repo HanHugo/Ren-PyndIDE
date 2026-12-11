@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.renpy.mobile.i18n.t
@@ -311,6 +313,7 @@ private fun DebuggerAppearanceGroup(delayBase: Int) {
     var follow by remember { mutableStateOf(DebuggerPrefs.followTheme(ctx)) }
     var iconPath by remember { mutableStateOf(DebuggerPrefs.iconPath(ctx)) }
     var bgPath by remember { mutableStateOf(DebuggerPrefs.bgPath(ctx)) }
+    var collapseIconPath by remember { mutableStateOf(DebuggerPrefs.collapseIconPath(ctx)) }
 
     val pickIcon = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -334,43 +337,88 @@ private fun DebuggerAppearanceGroup(delayBase: Int) {
             }
         }
     }
+    val pickCollapse = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            val p = copyToPrivate(ctx, uri, "debugger_collapse_icon.png")
+            if (p != null) {
+                collapseIconPath = p
+                DebuggerPrefs.setCollapseIconPath(ctx, p)
+            }
+        }
+    }
 
     AppearanceGroup(title = t("调试器外观"), delayBase = delayBase) {
+        Text(
+            t("以下只影响「游戏预览」里的调试面板和悬浮球，不影响软件主界面。改完启动一次预览生效。"),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
+
+        // 收起按钮图标（竖栏最上方，点它收起面板）
+        DbgSetting(
+            title = t("收起面板的图标"),
+            desc = t("调试面板左上角那个图标，点一下就收起面板。默认是软件的图标。"),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { pickCollapse.launch("image/*") },
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (collapseIconPath.isNotEmpty()) t("更换图片") else t("选一张图片")) }
+                if (collapseIconPath.isNotEmpty()) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        collapseIconPath = ""
+                        DebuggerPrefs.setCollapseIconPath(ctx, "")
+                    }) { Text(t("恢复默认图标")) }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
         // 悬浮球图标
-        DbgRow(label = t("悬浮球图标"), value = icon.label()) {
-            DbgPills(DbgFabIcon.entries, icon) { icon = it; DebuggerPrefs.setFabIcon(ctx, it) }
+        DbgSetting(
+            title = t("悬浮球的图案"),
+            desc = t("游戏画面上那个能拖动的小圆球，上面显示什么图案。"),
+        ) {
+            DbgPills(DbgFabIcon.entries, icon, { it.label() }) { icon = it; DebuggerPrefs.setFabIcon(ctx, it) }
             Text(
-                if (iconPath.isNotEmpty()) t("已设置自定义图标（点此更换）")
-                else t("选「自定义」后点此从相册挑一张图当图标"),
+                if (iconPath.isNotEmpty()) t("已设置自定义图案（点此更换）")
+                else t("选「自定义」后点此从相册挑一张图"),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { pickIcon.launch("image/*") }
-                    .padding(vertical = 4.dp),
+                    .padding(vertical = 6.dp),
             )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
         // 面板背景
-        DbgRow(label = t("面板背景"), value = bg.label()) {
-            DbgPills(DbgPanelBg.entries, bg) { bg = it; DebuggerPrefs.setPanelBg(ctx, it) }
+        DbgSetting(
+            title = t("面板背景"),
+            desc = t("调试面板用什么打底：纯色、磨砂玻璃、渐变，或你自己选一张图片。"),
+        ) {
+            DbgPills(DbgPanelBg.entries, bg, { it.label() }) { bg = it; DebuggerPrefs.setPanelBg(ctx, it) }
             if (bg == DbgPanelBg.IMAGE) {
                 Text(
-                    if (bgPath.isNotEmpty()) t("点此更换自定义背景图") else t("点此从相册选择背景图"),
+                    if (bgPath.isNotEmpty()) t("点此更换背景图片") else t("点此从相册选择背景图片"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { pickBg.launch("image/*") }
-                        .padding(vertical = 4.dp),
+                        .padding(vertical = 6.dp),
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
         // 背景不透明度
-        DbgRow(label = t("背景不透明度"), value = "$alpha%") {
+        DbgSetting(
+            title = t("背景透明度"),
+            desc = t("面板底色有多透。数字越小越透明，越能看见后面的游戏画面。当前 $alpha%"),
+        ) {
             androidx.compose.material3.Slider(
                 value = alpha.toFloat(),
                 onValueChange = { alpha = it.toInt() },
@@ -379,47 +427,68 @@ private fun DebuggerAppearanceGroup(delayBase: Int) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(12.dp))
 
         // 悬浮球大小
-        DbgRow(label = t("悬浮球大小"), value = size.label()) {
-            DbgPills(DbgFabSize.entries, size) { size = it; DebuggerPrefs.setFabSize(ctx, it) }
+        DbgSetting(
+            title = t("悬浮球大小"),
+            desc = t("游戏画面上那个小圆球的直径。"),
+        ) {
+            DbgPills(DbgFabSize.entries, size, { it.label() }) { size = it; DebuggerPrefs.setFabSize(ctx, it) }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
         // 闲置自动隐藏
-        DbgRow(label = t("闲置自动隐藏"), value = hide.label()) {
-            DbgPills(DbgIdleHide.entries, hide) { hide = it; DebuggerPrefs.setIdleHide(ctx, it) }
+        DbgSetting(
+            title = t("多久自动隐藏悬浮球"),
+            desc = t("不碰它一段时间后，悬浮球会自动贴到屏幕边缘变淡，挡画面更少。"),
+        ) {
+            DbgPills(DbgIdleHide.entries, hide, { it.label() }) { hide = it; DebuggerPrefs.setIdleHide(ctx, it) }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
         // 面板字号
-        DbgRow(label = t("面板字号"), value = font.label()) {
-            DbgPills(DbgFontScale.entries, font) { font = it; DebuggerPrefs.setFontScale(ctx, it) }
+        DbgSetting(
+            title = t("面板里的字号"),
+            desc = t("调试面板内文字的大小。"),
+        ) {
+            DbgPills(DbgFontScale.entries, font, { it.label() }) { font = it; DebuggerPrefs.setFontScale(ctx, it) }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
         // 跟随应用配色
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                t("面板跟随应用配色"),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
+            Column(Modifier.weight(1f)) {
+                Text(t("跟软件用同一套配色"), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    t("打开后调试面板跟着软件的深浅色主题走"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             androidx.compose.material3.Switch(
                 checked = follow,
                 onCheckedChange = { follow = it; DebuggerPrefs.setFollowTheme(ctx, it) },
             )
         }
+    }
+}
+
+/** 调试器外观的单项设置：标题 + 一句人话说明 + 控件。 */
+@Composable
+private fun DbgSetting(title: String, desc: String, content: @Composable () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
         Text(
-            t("以上仅影响预览调试器，下次启动预览生效"),
+            desc,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp),
+            modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
         )
+        content()
     }
 }
 
@@ -436,17 +505,17 @@ private fun DbgRow(label: String, value: String, content: @Composable () -> Unit
 }
 
 @Composable
-private fun <T : Enum<T>> DbgPills(entries: Iterable<T>, selected: T, onSelect: (T) -> Unit) {
+private fun <T> DbgPills(entries: Iterable<T>, selected: T, labelOf: (T) -> String, onSelect: (T) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth()) {
         entries.forEachIndexed { index, item ->
             ChoicePill(
-                label = item.name,
+                label = labelOf(item),
                 selected = selected == item,
                 onClick = { onSelect(item) },
                 modifier = Modifier.weight(1f),
                 delayMs = index * 30,
             )
-            if (index < entries.count() - 1) Spacer(Modifier.width(5.dp))
+            if (index != entries.count() - 1) Spacer(Modifier.width(5.dp))
         }
     }
 }

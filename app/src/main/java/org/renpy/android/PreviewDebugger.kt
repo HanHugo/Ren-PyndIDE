@@ -25,6 +25,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -75,6 +76,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,6 +135,7 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
     val iconPath: String = DebuggerPrefs.getIconPath(activity)
     val bgPath: String = DebuggerPrefs.getBgPath(activity)
     val fabIconOrdinal: Int = DebuggerPrefs.getFabIconOrdinal(activity)
+    val collapseIconPath: String = DebuggerPrefs.getCollapseIconPath(activity)
 
     // ── UI 状态（Compose 观察）──
     var fps by mutableFloatStateOf(0f)
@@ -512,12 +515,13 @@ private fun DebuggerPanel(
     screenH: androidx.compose.ui.unit.Dp,
     onClose: () -> Unit,
 ) {
-    // 大面板、接近正方形（非长条）；只缩小字与控件，不缩面板。
+    // 大面板、接近正方形（非长条）：宽高取同一个上限，取两者可用的较小值做正方形边长。
     // min(上限, 屏幕-边距) 保证绝不超屏；旋转后 LocalConfiguration 变化触发重组自动重算。
     val availW = (screenW - 24.dp).coerceAtLeast(220.dp)
     val availH = (screenH - 24.dp).coerceAtLeast(220.dp)
-    val panelW = minOf(720.dp, availW)
-    val panelH = minOf(620.dp, availH)
+    val side = minOf(600.dp, availW, availH)
+    val panelW = side
+    val panelH = side
 
     var tab by remember { mutableIntStateOf(0) }
     var logVersion by remember { mutableIntStateOf(0) }
@@ -558,7 +562,39 @@ private fun DebuggerPanel(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Top,
             ) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(5.dp))
+                // 顶部：收起面板按钮（图标，默认软件图标，可自定义）；点它收起面板
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .clickable { onClose() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val custom = dbg.collapseIconPath
+                    if (custom.isNotEmpty()) {
+                        val bmp = remember(custom) {
+                            try { android.graphics.BitmapFactory.decodeFile(custom)?.asImageBitmap() } catch (_: Throwable) { null }
+                        }
+                        if (bmp != null) {
+                            Image(bitmap = bmp, contentDescription = "收起面板", modifier = Modifier.size(24.dp))
+                        } else {
+                            Image(
+                                painter = painterResource(com.renpy.mobile.R.mipmap.ic_launcher),
+                                contentDescription = "收起面板",
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                    } else {
+                        Image(
+                            painter = painterResource(com.renpy.mobile.R.mipmap.ic_launcher),
+                            contentDescription = "收起面板",
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(5.dp))
                 TABS.forEachIndexed { idx, item ->
                     val selected = tab == idx
                     val indicator = if (selected) DbgPrimaryContainer else Color.Transparent
@@ -578,21 +614,7 @@ private fun DebuggerPanel(
                         Text(item.label, fontSize = (9 * dbg.fontFactor).sp, color = fg)
                     }
                 }
-                Spacer(Modifier.height(4.dp))
-                // 底部：关闭 + 退出预览（紧凑小图标按钮）
-                Text(
-                    "✕",
-                    fontSize = (14 * dbg.fontFactor).sp,
-                    color = DbgOnSurfaceVariant,
-                    modifier = Modifier.clickable { onClose() }.padding(vertical = 6.dp),
-                )
-                Text(
-                    "⏻",
-                    fontSize = (14 * dbg.fontFactor).sp,
-                    color = DbgError,
-                    modifier = Modifier.clickable { dbg.exitPreview() }.padding(vertical = 6.dp),
-                )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(5.dp))
             }
 
             // 右：内容区（固定权重，随 tab 切换）

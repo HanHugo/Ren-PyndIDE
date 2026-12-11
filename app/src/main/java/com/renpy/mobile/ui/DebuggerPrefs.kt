@@ -80,6 +80,7 @@ object DebuggerPrefs {
     private const val K_FOLLOW_THEME = "dbg_follow_theme"
     private const val K_ICON_PATH = "dbg_icon_path"
     private const val K_BG_PATH = "dbg_bg_path"
+    private const val K_COLLAPSE_ICON_PATH = "dbg_collapse_icon_path"
 
     private fun sp(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private fun edit(ctx: Context) = sp(ctx).edit()
@@ -94,6 +95,7 @@ object DebuggerPrefs {
     fun setFollowTheme(ctx: Context, v: Boolean) = edit(ctx).putBoolean(K_FOLLOW_THEME, v).commit()
     fun setIconPath(ctx: Context, path: String) = edit(ctx).putString(K_ICON_PATH, path).commit()
     fun setBgPath(ctx: Context, path: String) = edit(ctx).putString(K_BG_PATH, path).commit()
+    fun setCollapseIconPath(ctx: Context, path: String) = edit(ctx).putString(K_COLLAPSE_ICON_PATH, path).commit()
 
     // ── 读取（给设置界面回填状态） ──
     fun fabIcon(ctx: Context): DbgFabIcon =
@@ -110,6 +112,7 @@ object DebuggerPrefs {
     fun followTheme(ctx: Context): Boolean = sp(ctx).getBoolean(K_FOLLOW_THEME, true)
     fun iconPath(ctx: Context): String = sp(ctx).getString(K_ICON_PATH, "") ?: ""
     fun bgPath(ctx: Context): String = sp(ctx).getString(K_BG_PATH, "") ?: ""
+    fun collapseIconPath(ctx: Context): String = sp(ctx).getString(K_COLLAPSE_ICON_PATH, "") ?: ""
 
     // ── :game 进程 Java 侧读取（@JvmStatic，返回基础类型） ──
     @JvmStatic fun getFabIconOrdinal(ctx: Context): Int = sp(ctx).getInt(K_FAB_ICON, 0)
@@ -121,4 +124,5 @@ object DebuggerPrefs {
     @JvmStatic fun isFollowTheme(ctx: Context): Boolean = sp(ctx).getBoolean(K_FOLLOW_THEME, true)
     @JvmStatic fun getIconPath(ctx: Context): String = iconPath(ctx)
     @JvmStatic fun getBgPath(ctx: Context): String = bgPath(ctx)
+    @JvmStatic fun getCollapseIconPath(ctx: Context): String = collapseIconPath(ctx)
 }
