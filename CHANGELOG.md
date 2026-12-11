@@ -3,6 +3,15 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（画面正常后收尾三修 · 版本号不变）
+
+垫片修好后已能正常显示画面，本版修掉剩下的三个问题：
+
+- **修复「游戏脚本报 default a second time」（真凶⑧）**：画面正常后，本来在 PC 上能跑的游戏报 `Exception: store.quick_menu is being given a default a second time.`。对照官方 8.6.1 `renpy/ast.py:2639` 确认：同一个变量被 default 两次时，**只 developer=True 才抛致命异常，developer=False 的正式游戏会静默跳过**——用户游戏在 PC 上正常正是因默认 developer=False，预览进程开了 developer 才暴露此错。修复：在注入 main.py 的钩子里包装 `renpy.import_all`，在加载完成后给 `Default.execute_default` 加一层，执行期间临时把 `config.developer` 当 False，行为与正式游戏完全一致。不改游戏源码、不删任何 API/功能
+- **修复「竖屏里套横屏」**：预览 Activity 未锁方向，而游戏画布是 1280×720 横屏，塞进竖屏里很小很别扭。给 `PythonSDLActivity` 加 `android:screenOrientation="sensorLandscape"`，预览始终横屏、画面铺满
+- **调试器 UI 重做（功能一项不删）**：从平铺按钮改为 MD3 卡片式分区——底部 sheet + 拖拽条、surfaceContainerLowest 卡片 + 描边、强调色圆点分区标题 + 状态徽章、filled/tonal/text 三级按钮分层、性能区大号 FPS 视觉锚点、日志区固定高度可滚动。保留实时日志/诊断/截图/重启/清档/性能/控制台/分享·复制·清空日志全部功能
+- 版本号仍 `0.6.0`/`versionCode 32`；签名证书与前版一致可覆盖安装；DEX 与 Manifest 已验证；不推送 GitHub
+
 ## v0.6.0（renpy 顶层包 API 垫片 · 真凶⑦，版本号不变）
 
 - **闪退链再进一步**：清理 .pyc 后抓到的最新日志显示——游戏已真正启动到 `Total time until interface ready: 1.479s`，但脚本层仍报 `AttributeError: module 'renpy' has no attribute 'Displayable'/'music'/'get_side_image'/'execute_default_statement'`，随后错误屏幕渲染再抛错 → 进程退出（表现为"启动约 1 秒后闪退"）

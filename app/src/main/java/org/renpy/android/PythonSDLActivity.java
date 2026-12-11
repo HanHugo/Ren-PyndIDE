@@ -154,6 +154,40 @@ public class PythonSDLActivity extends SDLActivity {
                 "except Exception:\n" +
                 "    pass\n" +
                 "# === 垫片结束 ===\n" +
+                "# === Developer 严格检查对齐（真凶⑧）===\n" +
+                "# 官方 renpy/ast.py Default.execute_default 第 2639 行：\n" +
+                "#   if self.varname in defaults_set:\n" +
+                "#       if start and renpy.config.developer:\n" +
+                "#           raise Exception('... is being given a default a second time.')\n" +
+                "# 即：同一个变量被 default 两次时，仅 developer=True 抛致命错误，\n" +
+                "# developer=False 的正式游戏会静默跳过、正常运行。用户游戏在 PC 上\n" +
+                "# 正常正是因默认 developer=False；预览进程开了 developer 才暴露此错。\n" +
+                "# 包装 import_all，在其完成后（此时 renpy.ast/config 均已加载）给\n" +
+                "# Default.execute_default 加一层：执行期间临时把 developer 当 False，\n" +
+                "# 行为与正式游戏完全一致。不改游戏源码、不删任何 API/功能。\n" +
+                "try:\n" +
+                "    import renpy as _rp\n" +
+                "    _rp_orig_import_all = _rp.import_all\n" +
+                "    def _rp_import_all():\n" +
+                "        _rp_orig_import_all()\n" +
+                "        try:\n" +
+                "            import renpy.ast as _rp_ast\n" +
+                "            _rp_orig_exec_default = _rp_ast.Default.execute_default\n" +
+                "            def _rp_exec_default(self, start):\n" +
+                "                _rp_dev = _rp.config.developer\n" +
+                "                try:\n" +
+                "                    _rp.config.developer = False\n" +
+                "                    return _rp_orig_exec_default(self, start)\n" +
+                "                finally:\n" +
+                "                    _rp.config.developer = _rp_dev\n" +
+                "            _rp_ast.Default.execute_default = _rp_exec_default\n" +
+                "            _rp_dump('SHIM', 'developer 严格检查已对齐正式游戏(default 重复不再致命)')\n" +
+                "        except Exception as _e:\n" +
+                "            _rp_dump('SHIM_ERR', 'import_all patch: ' + repr(_e))\n" +
+                "    _rp.import_all = _rp_import_all\n" +
+                "except Exception:\n" +
+                "    pass\n" +
+                "# === Developer 对齐结束 ===\n" +
                 "def _rp_atexit_diag():\n" +
                 "    lines = ['解释器退出（正常结束或 sys.exit）']\n" +
                 "    try:\n" +

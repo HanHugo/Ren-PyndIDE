@@ -40,30 +40,40 @@ import java.util.Locale;
  * 预览进程调试器面板（全功能版，Material Design 3 亮色主题）。
  *
  * 以纯 Android View 叠加在 SDLActivity 的 Surface 之上——不使用 Compose，
- * 避免与 SDL 的 setContentView 冲突；但配色/圆角/药丸按钮/排版层级遵循 MD3 亮色。
+ * 避免与 SDL 的 setContentView 冲突；但配色/圆角/层级/按钮层级遵循 MD3 亮色规范：
+ *  - 底部 sheet + 28dp 顶部圆角 + 拖拽条
+ *  - 分区采用 surfaceContainerLowest 卡片 + outlineVariant 描边 + 16dp 圆角
+ *  - 分区标题：强调色圆点 + titleMedium + 状态徽章（chip）
+ *  - 按钮分层：filled（主操作）/ tonal（次操作）/ text（轻操作）
+ *  - 性能区大号数字（displaySmall）+ 说明文本，视觉锚点清晰
+ *  - 全局 8dp 网格间距，正文对比度满足 WCAG AA
  *
  * 功能（一项不删）：实时日志、环境诊断、截图、强制重启、清档重启、
- * FPS/内存/CPU、Ren'Py 控制台、分享日志（绕开 Android/data 访问限制）。
+ * FPS/内存/CPU、Ren'Py 控制台、分享日志（绕开 Android/data 访问限制）、复制/清空日志。
  * 仅在 :game 进程、debug_enabled=true 时由 PythonSDLActivity 挂载。
  */
 public final class PreviewDebugger {
 
     private static final String TAG = "RenPyPreview";
 
-    // ── MD3 亮色配色（Light color scheme） ──
-    private static final int PRIMARY              = 0xFF6750A4;
-    private static final int ON_PRIMARY           = 0xFFFFFFFF;
-    private static final int PRIMARY_CONTAINER    = 0xFFEADDFF;
-    private static final int ON_PRIMARY_CONTAINER = 0xFF21005D;
-    private static final int SURFACE              = 0xFFFFFBFE;   // 主表面（近白）
-    private static final int SURFACE_CONTAINER     = 0xFFF3EDF7;   // 浅紫灰容器
-    private static final int SURFACE_CONTAINER_HI  = 0xFFE7E0EC;   // 稍深容器（tonal 按钮底）
-    private static final int ON_SURFACE            = 0xFF1D1B20;   // 主文字（近黑）
+    // ── MD3 亮色配色（Material 3 Light color scheme + surface tonal 层级） ──
+    private static final int PRIMARY               = 0xFF6750A4;
+    private static final int ON_PRIMARY            = 0xFFFFFFFF;
+    private static final int PRIMARY_CONTAINER     = 0xFFEADDFF;
+    private static final int ON_PRIMARY_CONTAINER  = 0xFF21005D;
+    private static final int TERTIARY              = 0xFF7D5260;
+    private static final int SURFACE               = 0xFFFFFBFE;
+    private static final int SURFACE_LOW           = 0xFFF7F2FA;   // 面板底
+    private static final int SURFACE_CARD          = 0xFFFFFFFF;   // 分区卡片
+    private static final int SURFACE_CONTAINER     = 0xFFF3EDF7;   // 日志/诊断底
+    private static final int SURFACE_HIGH          = 0xFFE7E0EC;   // tonal 按钮底
+    private static final int ON_SURFACE            = 0xFF1D1B20;
     private static final int ON_SURFACE_VAR        = 0xFF49454F;   // 次要文字
-    private static final int OUTLINE               = 0xFFCAC4D0;   // 描边/拖拽条
-    private static final int LOG_BG                = 0xFFECE6F0;   // 日志区底
-    private static final int LOG_TEXT              = 0xFF1D1B20;   // 日志字
-    private static final int SECTION_TINT          = 0xFF6750A4;   // 分区标题
+    private static final int OUTLINE               = 0xFFCAC4D0;
+    private static final int OUTLINE_VAR           = 0xFFE7E0EC;   // 卡片描边
+    private static final int LOG_TEXT              = 0xFF2B2830;
+    private static final int OK_GREEN              = 0xFF1B6E3C;
+    private static final int OK_GREEN_BG           = 0xFFD8F3E2;
 
     private final Activity activity;
     private final PreviewLogger logger;
@@ -74,7 +84,7 @@ public final class PreviewDebugger {
 
     private FrameLayout root;
     private LinearLayout panel;
-    private TextView logView, diagView, perfView, consoleOut;
+    private TextView logView, diagView, perfView, consoleOut, fpsBig;
     private LinearLayout consoleBox;
     private android.widget.EditText consoleInput;
     private boolean shown = false;
@@ -127,32 +137,41 @@ public final class PreviewDebugger {
         root.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // ── MD3 FAB：primary 底 + onPrimary 字，16dp 圆角 ──
-        TextView fab = new TextView(activity);
-        fab.setText("调 试");
-        fab.setTextColor(ON_PRIMARY);
-        fab.setTextSize(14);
-        fab.setTypeface(null, Typeface.BOLD);
+        // ── MD3 FAB：primary 药丸 + 前置圆点状态灯 ──
+        LinearLayout fab = new LinearLayout(activity);
+        fab.setOrientation(LinearLayout.HORIZONTAL);
         fab.setGravity(Gravity.CENTER);
-        fab.setBackground(rounded(PRIMARY, 16));
-        fab.setPadding(dp(28), dp(20), dp(28), dp(20));
-        fab.setElevation(dp(6));
+        fab.setBackground(rounded(PRIMARY, 20));
+        fab.setPadding(dp(20), dp(12), dp(20), dp(12));
+        fab.setElevation(dp(8));
+        View lamp = new View(activity);
+        lamp.setBackground(rounded(ON_PRIMARY, 4));
+        LinearLayout.LayoutParams lampLp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        lampLp.setMargins(0, 0, dp(8), 0);
+        lamp.setLayoutParams(lampLp);
+        fab.addView(lamp);
+        TextView fabText = new TextView(activity);
+        fabText.setText("调试面板");
+        fabText.setTextColor(ON_PRIMARY);
+        fabText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        fabText.setTypeface(null, Typeface.BOLD);
+        fab.addView(fabText);
         FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.gravity = Gravity.BOTTOM | Gravity.END;
-        fp.setMargins(0, 0, dp(20), dp(110));
+        fp.setMargins(0, 0, dp(20), dp(20));
         fab.setLayoutParams(fp);
         fab.setOnClickListener(v -> toggle());
         root.addView(fab);
 
-        // ── MD3 亮色底部面板：表面 + 顶部 28dp 圆角 ──
+        // ── MD3 亮色底部 sheet：surfaceLow + 顶部 28dp 圆角 ──
         panel = new LinearLayout(activity);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(topRounded(SURFACE, 28));
-        panel.setElevation(dp(12));
+        panel.setBackground(topRounded(SURFACE_LOW, 28));
+        panel.setElevation(dp(16));
         FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.72));
+                (int) (activity.getResources().getDisplayMetrics().heightPixels * 0.82));
         pp.gravity = Gravity.BOTTOM;
         panel.setLayoutParams(pp);
         panel.setVisibility(View.GONE);
@@ -160,6 +179,7 @@ public final class PreviewDebugger {
 
         panel.addView(buildDragHandle());
         panel.addView(buildHeader());
+        panel.addView(buildDivider());
         panel.addView(buildContentArea(), new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -168,15 +188,16 @@ public final class PreviewDebugger {
         Choreographer.getInstance().postFrameCallback(fpsCallback);
         ui.post(perfTick);
         ui.post(logTick);
-        logger.log("I", TAG, "调试器面板已挂载（MD3 亮色，功能完整）");
+        logger.log("I", TAG, "调试器面板已挂载（MD3 亮色卡片式，功能完整）");
     }
 
     private View buildDragHandle() {
         View handle = new View(activity);
         handle.setBackground(rounded(OUTLINE, 4));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(4));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(4));
         lp.gravity = Gravity.CENTER_HORIZONTAL;
         lp.topMargin = dp(12);
+        lp.bottomMargin = dp(4);
         handle.setLayoutParams(lp);
         return handle;
     }
@@ -185,31 +206,59 @@ public final class PreviewDebugger {
         LinearLayout bar = new LinearLayout(activity);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(24), dp(12), dp(16), dp(12));
+        bar.setPadding(dp(24), dp(8), dp(20), dp(12));
+
+        // 主色圆角徽章
+        TextView badge = new TextView(activity);
+        badge.setText("R");
+        badge.setTextColor(ON_PRIMARY);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        badge.setTypeface(null, Typeface.BOLD);
+        badge.setGravity(Gravity.CENTER);
+        badge.setBackground(rounded(PRIMARY, 12));
+        badge.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+        bar.addView(badge);
+
+        LinearLayout titles = new LinearLayout(activity);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tp.setMargins(dp(14), 0, dp(8), 0);
+        titles.setLayoutParams(tp);
 
         TextView title = new TextView(activity);
-        title.setText("调试器");
+        title.setText("调试控制台");
         title.setTextColor(ON_SURFACE);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         title.setTypeface(null, Typeface.BOLD);
-        title.setLayoutParams(new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        bar.addView(title);
+        titles.addView(title);
 
         TextView subtitle = new TextView(activity);
-        subtitle.setText("Ren'PyndIDE · :game");
+        subtitle.setText("Ren'PyndIDE · :game 预览进程");
         subtitle.setTextColor(ON_SURFACE_VAR);
         subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        bar.addView(subtitle);
+        titles.addView(subtitle);
+        bar.addView(titles);
 
-        Button hide = tonalButton("收起");
+        TextView status = statusChip("引擎就绪", OK_GREEN_BG, OK_GREEN);
+        bar.addView(status);
+
+        TextView hide = textButton("收起");
         hide.setOnClickListener(v -> toggle());
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
-        hp.setMargins(dp(12), 0, 0, 0);
+        hp.setMargins(dp(8), 0, 0, 0);
         hide.setLayoutParams(hp);
         bar.addView(hide);
         return bar;
+    }
+
+    private View buildDivider() {
+        View d = new View(activity);
+        d.setBackground(rounded(OUTLINE_VAR, 1));
+        d.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        return d;
     }
 
     private View buildContentArea() {
@@ -217,99 +266,128 @@ public final class PreviewDebugger {
         scroll.setFillViewport(true);
         LinearLayout box = new LinearLayout(activity);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(24), dp(8), dp(24), dp(28));
+        box.setPadding(dp(20), dp(16), dp(20), dp(28));
         scroll.addView(box);
 
-        // ── 分享日志（置顶，最重要，绕开 Android/data 访问限制）──
-        box.addView(sectionTitle("日志导出"));
-        Button share = filledButton("分享日志（发给开发者排查闪退）");
+        // ── 日志导出（置顶，最重要，绕开 Android/data 访问限制）──
+        LinearLayout shareCard = addSection(box, "日志导出", PRIMARY);
+        Button share = filledButton("分享日志给开发者排查");
         share.setOnClickListener(v -> shareLogs());
-        box.addView(share);
+        shareCard.addView(share);
         TextView hint = new TextView(activity);
-        hint.setText("点击后选择微信/QQ/文件管理等，把日志发出即可");
+        hint.setText("崩溃后请把日志发给开发者，可精确还原闪退原因");
         hint.setTextColor(ON_SURFACE_VAR);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        hint.setPadding(0, dp(6), 0, 0);
-        box.addView(hint);
-
-        // ── 环境诊断 ──
-        if (onDiag) {
-            box.addView(sectionTitle("环境诊断"));
-            diagView = monoTextView();
-            box.addView(cardWrap(diagView));
-            Button refresh = tonalButton("重新检测");
-            refresh.setOnClickListener(v -> refreshDiag());
-            box.addView(refresh);
-        }
+        hint.setPadding(0, dp(8), 0, dp(2));
+        shareCard.addView(hint);
 
         // ── 运行控制 ──
         if (onControl || onScreenshot) {
-            box.addView(sectionTitle("运行控制"));
+            LinearLayout ctrlCard = addSection(box, "运行控制", TERTIARY);
             LinearLayout row = new LinearLayout(activity);
             row.setOrientation(LinearLayout.HORIZONTAL);
             if (onScreenshot) {
                 Button shot = tonalButton("截图");
                 shot.setOnClickListener(v -> screenshot());
-                row.addView(shot);
+                row.addView(equal(shot));
             }
             if (onControl) {
                 Button restart = tonalButton("重启预览");
                 restart.setOnClickListener(v -> restart(false));
-                row.addView(restart);
+                row.addView(equal(restart));
                 Button clear = tonalButton("清档重启");
                 clear.setOnClickListener(v -> restart(true));
-                row.addView(clear);
+                row.addView(equal(clear));
             }
-            box.addView(row);
+            ctrlCard.addView(row);
         }
 
-        // ── 性能监控 ──
+        // ── 性能监控（大号 FPS 作为视觉锚点）──
         if (onPerf) {
-            box.addView(sectionTitle("性能监控"));
+            LinearLayout perfCard = addSection(box, "性能监控", OK_GREEN);
+            LinearLayout perfRow = new LinearLayout(activity);
+            perfRow.setOrientation(LinearLayout.HORIZONTAL);
+            perfRow.setGravity(Gravity.CENTER_VERTICAL);
+            fpsBig = new TextView(activity);
+            fpsBig.setText("--");
+            fpsBig.setTextColor(OK_GREEN);
+            fpsBig.setTextSize(TypedValue.COMPLEX_UNIT_SP, 40);
+            fpsBig.setTypeface(null, Typeface.BOLD);
+            perfRow.addView(fpsBig);
+            TextView fpsUnit = new TextView(activity);
+            fpsUnit.setText("  FPS\n  (UI)");
+            fpsUnit.setTextColor(ON_SURFACE_VAR);
+            fpsUnit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            fpsUnit.setPadding(dp(8), 0, 0, 0);
+            perfRow.addView(fpsUnit);
+            perfCard.addView(perfRow);
             perfView = monoTextView();
-            box.addView(cardWrap(perfView));
+            perfView.setPadding(0, dp(10), 0, 0);
+            perfCard.addView(perfView);
+        }
+
+        // ── 环境诊断 ──
+        if (onDiag) {
+            LinearLayout diagCard = addSection(box, "环境诊断", PRIMARY);
+            diagView = monoTextView();
+            diagCard.addView(cardWrap(diagView));
+            Button refresh = tonalButton("重新检测");
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+            rp.topMargin = dp(10);
+            refresh.setLayoutParams(rp);
+            refresh.setOnClickListener(v -> refreshDiag());
+            diagCard.addView(refresh);
         }
 
         // ── Ren'Py 控制台 ──
         if (onConsole) {
-            box.addView(sectionTitle("Ren'Py 控制台"));
+            LinearLayout consCard = addSection(box, "Ren'Py 控制台", TERTIARY);
             consoleBox = new LinearLayout(activity);
             consoleBox.setOrientation(LinearLayout.VERTICAL);
             consoleInput = new android.widget.EditText(activity);
-            consoleInput.setHint("输入 Ren'Py 表达式，如 renpy.get_screen('say')");
+            consoleInput.setHint("表达式，如 renpy.get_screen('say')");
             consoleInput.setTextColor(ON_SURFACE);
             consoleInput.setHintTextColor(ON_SURFACE_VAR);
             consoleInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            consoleInput.setBackground(rounded(SURFACE_CONTAINER_HI, 12));
-            consoleInput.setPadding(dp(16), dp(14), dp(16), dp(14));
+            consoleInput.setBackground(rounded(SURFACE_CONTAINER, 12));
+            consoleInput.setPadding(dp(14), dp(12), dp(14), dp(12));
             consoleBox.addView(consoleInput);
             Button run = filledButton("执行");
-            run.setOnClickListener(v -> runConsole());
             LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
             rp.topMargin = dp(10);
             run.setLayoutParams(rp);
+            run.setOnClickListener(v -> runConsole());
             consoleBox.addView(run);
             consoleOut = monoTextView();
-            consoleOut.setText("（写入 game/debug_cmd.txt，由 debug.rpy 钩子读取执行）");
+            consoleOut.setText("（写入 game/debug_cmd.txt，由 debug_console.rpy 钩子读取执行）");
+            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            op.topMargin = dp(10);
+            consoleOut.setLayoutParams(op);
             consoleBox.addView(cardWrap(consoleOut));
-            box.addView(consoleBox);
+            consCard.addView(consoleBox);
         }
 
-        // ── 日志窗口 ──
+        // ── 实时日志 ──
         if (onLogcat) {
-            box.addView(sectionTitle("实时日志"));
+            LinearLayout logCard = addSection(box, "实时日志", PRIMARY);
             logView = monoTextView();
-            box.addView(cardWrap(logView));
+            logCard.addView(logCardWrap(logView));
             LinearLayout logRow = new LinearLayout(activity);
             logRow.setOrientation(LinearLayout.HORIZONTAL);
             Button copy = tonalButton("复制日志");
             copy.setOnClickListener(v -> copyLog());
             Button clear = tonalButton("清空内存日志");
             clear.setOnClickListener(v -> { logger.clear(); refreshLog(); });
-            logRow.addView(copy);
-            logRow.addView(clear);
-            box.addView(logRow);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+            clp.setMargins(dp(8), 0, 0, 0);
+            clear.setLayoutParams(clp);
+            logRow.addView(equal(copy));
+            logRow.addView(equal(clear));
+            logCard.addView(logRow);
         }
 
         refreshDiag();
@@ -337,19 +415,77 @@ public final class PreviewDebugger {
         return gd;
     }
 
-    /** MD3 tonal button：surfaceContainerHigh 底、onSurface 字、20dp 药丸圆角。 */
+    /** 分区卡片：白底 + 16dp 圆角 + outlineVariant 描边。 */
+    private GradientDrawable cardBg() {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(SURFACE_CARD);
+        gd.setCornerRadius(dp(16));
+        gd.setStroke(dp(1), OUTLINE_VAR);
+        return gd;
+    }
+
+    /** 增加一个分区卡片，返回其内容容器（供调用方填充控件）。 */
+    private LinearLayout addSection(LinearLayout parent, String title, int accent) {
+        LinearLayout card = new LinearLayout(activity);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(cardBg());
+        LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.topMargin = dp(14);
+        card.setLayoutParams(cardLp);
+
+        // 标题行：强调色圆点 + 标题
+        LinearLayout titleRow = new LinearLayout(activity);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        View dot = new View(activity);
+        dot.setBackground(rounded(accent, 5));
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        dotLp.setMargins(0, 0, dp(10), 0);
+        dot.setLayoutParams(dotLp);
+        titleRow.addView(dot);
+        TextView t = new TextView(activity);
+        t.setText(title);
+        t.setTextColor(ON_SURFACE);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        t.setTypeface(null, Typeface.BOLD);
+        titleRow.addView(t);
+        card.addView(titleRow);
+
+        LinearLayout content = new LinearLayout(activity);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(0, dp(12), 0, dp(4));
+        card.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        parent.addView(card);
+        return content;
+    }
+
+    private TextView statusChip(String text, int bg, int fg) {
+        TextView tv = new TextView(activity);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        tv.setTextColor(fg);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setBackground(rounded(bg, 12));
+        tv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        return tv;
+    }
+
+    /** MD3 tonal button：surfaceHigh 底、onSurface 字、20dp 药丸圆角。 */
     private Button tonalButton(String text) {
         Button b = new Button(activity);
         b.setText(text);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         b.setAllCaps(false);
         b.setTextColor(ON_SURFACE);
-        b.setBackground(rounded(SURFACE_CONTAINER_HI, 20));
-        b.setPadding(dp(20), dp(6), dp(20), dp(6));
+        b.setBackground(rounded(SURFACE_HIGH, 20));
+        b.setPadding(dp(16), dp(6), dp(16), dp(6));
         b.setMinHeight(dp(40));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
-        lp.setMargins(0, dp(8), dp(8), 0);
+        lp.setMargins(0, dp(4), 0, 0);
         b.setLayoutParams(lp);
         return b;
     }
@@ -362,9 +498,32 @@ public final class PreviewDebugger {
         b.setAllCaps(false);
         b.setTextColor(ON_PRIMARY);
         b.setBackground(rounded(PRIMARY, 20));
-        b.setPadding(dp(24), dp(6), dp(24), dp(6));
+        b.setPadding(dp(20), dp(6), dp(20), dp(6));
         b.setMinHeight(dp(40));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(40));
+        lp.setMargins(0, dp(4), 0, 0);
+        b.setLayoutParams(lp);
         return b;
+    }
+
+    /** MD3 text button：无底、primary 字，用于轻操作。 */
+    private TextView textButton(String text) {
+        TextView tv = new TextView(activity);
+        tv.setText(text);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setTextColor(PRIMARY);
+        tv.setTypeface(null, Typeface.BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+        return tv;
+    }
+
+    private View equal(View v) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        lp.setMargins(dp(4), dp(4), dp(4), 0);
+        v.setLayoutParams(lp);
+        return v;
     }
 
     private TextView monoTextView() {
@@ -378,8 +537,8 @@ public final class PreviewDebugger {
 
     private View cardWrap(TextView tv) {
         FrameLayout card = new FrameLayout(activity);
-        card.setBackground(rounded(LOG_BG, 16));
-        tv.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setBackground(rounded(SURFACE_CONTAINER, 12));
+        tv.setPadding(dp(14), dp(12), dp(14), dp(12));
         card.addView(tv, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
@@ -389,14 +548,21 @@ public final class PreviewDebugger {
         return card;
     }
 
-    private TextView sectionTitle(String s) {
-        TextView tv = new TextView(activity);
-        tv.setText(s);
-        tv.setTextColor(SECTION_TINT);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        tv.setTypeface(null, Typeface.BOLD);
-        tv.setPadding(0, dp(18), 0, dp(2));
-        return tv;
+    /** 日志卡片：固定高度 + 内部可滚动，避免长日志撑爆面板。 */
+    private View logCardWrap(TextView tv) {
+        FrameLayout card = new FrameLayout(activity);
+        card.setBackground(rounded(SURFACE_CONTAINER, 12));
+        tv.setPadding(dp(14), dp(12), dp(14), dp(12));
+        ScrollView sv = new ScrollView(activity);
+        sv.addView(tv, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        card.addView(sv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(200)));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        card.setLayoutParams(lp);
+        return card;
     }
 
     private void toggle() {
@@ -456,6 +622,7 @@ public final class PreviewDebugger {
     // ── 性能 ──
     private void updatePerf() {
         if (perfView == null) return;
+        if (fpsBig != null) fpsBig.setText(String.format(Locale.US, "%.0f", fps));
         long javaHeap = Debug.getNativeHeapAllocatedSize() / 1024;
         Runtime rt = Runtime.getRuntime();
         long used = (rt.totalMemory() - rt.freeMemory()) / 1024;
@@ -464,8 +631,8 @@ public final class PreviewDebugger {
         android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
         if (am != null) am.getMemoryInfo(mi);
         perfView.setText(
-                String.format(Locale.US, "FPS(UI)~ %.1f\nJava 堆占用: %d KB\nNative 堆: %d KB\n系统可用内存: %d MB\n低内存状态: %b",
-                        fps, used, javaHeap, mi.availMem / (1024 * 1024), mi.lowMemory));
+                String.format(Locale.US, "Java 堆占用: %d KB\nNative 堆: %d KB\n系统可用内存: %d MB\n低内存状态: %b",
+                        used, javaHeap, mi.availMem / (1024 * 1024), mi.lowMemory));
     }
 
     // ── 日志 ──
@@ -587,7 +754,7 @@ public final class PreviewDebugger {
     private void readConsoleOut(String project) {
         File out = new File(project, "game/debug_out.txt");
         try {
-            if (!out.exists()) { consoleOut.setText("（尚无结果，确认 game/debug.rpy 钩子已启用并已重新编译）"); return; }
+            if (!out.exists()) { consoleOut.setText("（尚无结果，确认 game/debug_console.rpy 钩子已启用并已重新编译）"); return; }
             BufferedReader r = new BufferedReader(new FileReader(out));
             StringBuilder sb = new StringBuilder();
             String line;
