@@ -3,6 +3,15 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（renpy.exports 绑定修复 · 真凶⑥，版本号不变）
+
+- **闪退链前进一步**：契约修完后游戏已进入脚本加载阶段（日志出现 `Screen diagonal is 5.48 inches`、`Loading script took 161 ms`），但脚本层报一串 `AttributeError: module 'renpy' has no attribute 'music'/'Displayable'/'load_module'/'list_files'/'execute_default_statement'`
+- **决定性证据**：报错措辞是 `module 'renpy'` 而非 `module 'renpy.exports'`。对照官方 8.6.1 源码确认这些 API 只存在于 `renpy.exports` 包（顶层 renpy 无定义）；官方 `minstore.py:55` 用 `globals()["renpy"] = renpy.exports` 把 store.renpy 绑成 exports。现在绑定成了顶层包 → 所有游戏 API 缺失
+- **根因**：SDK `renpy/` 目录残留陈旧/版本不匹配的 `.pyc` 字节码（用户反复换 APK 测试，多版本缓存叠加），导致 minstore 加载到旧代码
+- **修复**：`preparePython()` 前置递归清除 `<sdkBase>/renpy/` 下所有 `.pyc`/`.pyo`/`__pycache__`（不碰 lib/python3.12 标准库），强制 CPython 从 .py 源码重编译；崩溃钩子 atexit 增加 renpy/exports 状态诊断（`renpy.__name__`/`renpy.exports.music` 等）作兜底
+- 附带确认：官方 `librenpython.c` 用 `use_environment=0`，PYTHON* 环境变量本就被忽略，PYTHONOPTIMIZE=2 未生效（非本因）
+- DEX 已验证；发布页同步；不推送 GitHub
+
 ## v0.6.0（RAPT 契约方法 getDPI 等 · 真凶⑤，版本号不变）
 
 - **崩溃栈再进一步**：补 mActivity 后抓到新错误——`choose_variants()` → `android.get_dpi()`（main.py:210）→ `android/__init__.py:27` → `AttributeError: 'PythonSDLActivity' object has no attribute 'getDPI'`

@@ -91,6 +91,13 @@ public class PythonSDLActivity extends SDLActivity {
         logger.log("I", TAG, "stdlib=" + stdlib + " encodings=" + new File(stdlib, "encodings").isDirectory());
         logger.log("I", TAG, "renpy.py=" + renpyPy + " exists=" + renpyPy.exists());
 
+        // ★ 修复 store.renpy 绑定错误（真凶⑥）★
+        // 清掉 SDK renpy/ 下陈旧字节码，强制从 .py 源码重编译，确保
+        // minstore.py 的 `renpy = renpy.exports` 绑定生效。
+        File renpyPkg = new File(sdkBase, "renpy");
+        int pycRemoved = cleanPyc(renpyPkg);
+        logger.log("I", TAG, "renpy/ 陈旧字节码清理: 删除 " + pycRemoved + " 个（强制从源码重编译）");
+
         // CPython 嵌入式运行时把 ANDROID_PRIVATE/main.py 当作 __main__ 源码直接执行
         // （不是读它的内容当脚本名！）。官方 RAPT 与本项目 ApkBuilder 的标准做法：
         // 把 renpy.py（顶层入口，含 if __name__ == "__main__": main()）原样复制为 main.py。
@@ -122,7 +129,19 @@ public class PythonSDLActivity extends SDLActivity {
                 "    except Exception:\n" +
                 "        pass\n" +
                 "_rp_sys.excepthook = _rp_excepthook\n" +
-                "_rp_atexit.register(lambda: _rp_dump('ATEXIT', '解释器退出（正常结束或 sys.exit）'))\n" +
+                "def _rp_atexit_diag():\n" +
+                "    lines = ['解释器退出（正常结束或 sys.exit）']\n" +
+                "    try:\n" +
+                "        import renpy\n" +
+                "        lines.append('renpy.__name__=' + str(getattr(renpy, '__name__', '?')))\n" +
+                "        lines.append('renpy.__file__=' + str(getattr(renpy, '__file__', '?')))\n" +
+                "        lines.append('renpy.exports.__name__=' + str(getattr(getattr(renpy, 'exports', None), '__name__', 'MISSING')))\n" +
+                "        lines.append('renpy.exports.music=' + str(hasattr(getattr(renpy, 'exports', None), 'music')))\n" +
+                "        lines.append('renpy.music=' + str(hasattr(renpy, 'music')))\n" +
+                "    except Exception as _e:\n" +
+                "        lines.append('诊断失败: ' + repr(_e))\n" +
+                "    _rp_dump('ATEXIT', '\\n'.join(lines))\n" +
+                "_rp_atexit.register(_rp_atexit_diag)\n" +
                 "# stdout/stderr 也重定向到文件：Ren'Py bootstrap 的错误多用 print(file=sys.stderr) 输出，\n" +
                 "# 不经 excepthook；SystemExit 也会跳过 excepthook。这是捕获内部报错的关键。\n" +
                 "try:\n" +
@@ -211,6 +230,52 @@ public class PythonSDLActivity extends SDLActivity {
         } catch (Exception e) {
             Log.e(TAG, "copyFile " + src + " -> " + dst + ": " + e.getMessage());
         }
+    }
+
+    /**
+     * 递归删除目录下的 .pyc/.pyo 与 __pycache__。
+     *
+     * 真机日志（2026-12-11 15:33）显示：脚本层所有 `module 'renpy' has no attribute
+     * 'music'/'execute_default_statement'...` 错误的措辞是 `module 'renpy'` 而不是
+     * `module 'renpy.exports'` —— 证明 store.renpy 被绑定成了顶层 renpy 包而非
+     * renpy.exports。官方 minstore.py:55 `globals()["renpy"] = renpy.exports` 负责此绑定，
+     * 若加载到陈旧/版本不匹配的 .pyc 就会绑定错误。用户反复换 APK、SDK 目录残留多版本
+     * 字节码缓存是典型触发场景。删掉后 CPython 从 .py 源码重新编译，绑定恢复正确。
+     * 只删 renpy/ 运行时目录，不碰 lib/python3.12 标准库（那里是预编译 .pyc，无 .py 源码）。
+     */
+    private static int cleanPyc(File dir) {
+        int removed = 0;
+        if (dir == null || !dir.isDirectory()) return 0;
+        File[] files = dir.listFiles();
+        if (files == null) return 0;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                if (f.getName().equals("__pycache__")) {
+                    removed += deleteTree(f);
+                } else {
+                    removed += cleanPyc(f);
+                }
+            } else {
+                String n = f.getName();
+                if (n.endsWith(".pyc") || n.endsWith(".pyo")) {
+                    if (f.delete()) removed++;
+                }
+            }
+        }
+        return removed;
+    }
+
+    private static int deleteTree(File dir) {
+        int removed = 0;
+        File[] files = dir.listFiles();
+        if (files != null) {
+            for (File f : files) {
+                if (f.isDirectory()) removed += deleteTree(f);
+                else if (f.delete()) removed++;
+            }
+        }
+        if (dir.delete()) removed++;
+        return removed;
     }
 
     /**
