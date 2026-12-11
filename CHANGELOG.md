@@ -3,6 +3,18 @@
 > 全部版本更新记录。最新在最上方。
 > 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
 
+## v0.6.0（调试器 UI 用 Material 3 Expressive 全面重做，版本号不变）
+
+按用户要求用 UI 设计 skill（Material 3 Expressive + Android UX 规范）彻底重做调试器，解决"UI 丑、尺寸一会横一会竖/被截断/超出屏幕"：
+
+- **换技术栈**：调试器 UI 从纯 Android View 手搓改为 **Jetpack Compose + Material 3 Expressive**（项目已有 material3 1.5.0 依赖），主题、色角色、形状、排版、动效全部走 M3 规范；功能逻辑抽成 Kotlin 宿主 PreviewDebugger.kt
+- **尺寸稳定性根治**（原问题是 attach 时 View 未测量 + sensorLandscape 旋转不重建 + 运行时快照）：面板尺寸改由 Composable 依据 `LocalConfiguration.screenWidthDp/HeightDp` 计算，恒定 `min(上限, 屏幕-边距)`，**永远屏幕居中、绝不超屏/截断、不随日志内容变形**；旋转后配置变化自动重组重算。悬浮球 offset 统一用 px（LocalDensity 转换），修掉 dp/px 混用导致的偏移
+- **动效**：spring 物理动效（面板入场 MediumBouncy 缩放淡入、退场 NoBouncy）、悬浮球循环呼吸、贴边缓动；面板空白区不消费触摸，事件穿透到游戏
+- **视觉**：48 色角色分层（surfaceContainer 层级）、shape 对比（pill 徽章/28dp 面板/圆球悬浮球）、titleLarge emphasized 标题层次、Navigation Rail 分类菜单；默认字号档标准
+- **功能一项不删**：实时日志（筛选/复制/清空/分享）、环境诊断、性能（FPS 大字）、截图、重启、清档重启、控制台、退出预览
+
+版本仍 0.6.0/32；签名证书与前版一致可覆盖安装；不推 GitHub。
+
 ## v0.6.0（调试器面板居中放大 + 动效重做 + 退出预览，版本号不变）
 
 按真机反馈修掉上一版调试器的四个问题：
