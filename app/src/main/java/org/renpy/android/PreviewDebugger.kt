@@ -13,15 +13,9 @@ import android.view.PixelCopy
 import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -72,7 +66,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
@@ -471,7 +464,6 @@ private fun DebuggerRoot(dbg: PreviewDebugger) {
     val screenMidPx = maxFabX / 2
     val context = androidx.compose.ui.platform.LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val fabPrimaryColor = MaterialTheme.colorScheme.primary
 
     // ── 动效档位：跟随主 App 的动效设置（0 跟随系统 1 完整 2 减少；速度 0 快 1 标准 2 慢）──
     val reduceMotion = when (dbg.appMotionLevel) {
@@ -503,18 +495,6 @@ private fun DebuggerRoot(dbg: PreviewDebugger) {
     // 贴边目标 X：靠近左半屏贴左、右半屏贴右；Y 约束在可视范围
     fun snapTargetX(x: Float): Float = if (x < screenMidPx) marginPx.toFloat() else (maxFabX - marginPx).toFloat()
 
-    // 呼吸动效：幅度加大到 1.0→0.82，看得见；减少动效时停呼吸
-    val infinite = rememberInfiniteTransition()
-    val breathRaw by infinite.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.82f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-    )
-    val breath = if (reduceMotion) 1f else breathRaw
-
     // 悬浮球透明度：闲置半透明动画，触摸恢复
     val dimAnim = remember { Animatable(1f) }
     LaunchedEffect(dimmed) {
@@ -533,15 +513,19 @@ private fun DebuggerRoot(dbg: PreviewDebugger) {
 
     // 根 Box 不设置任何 clickable/pointerInput → 空白区域事件穿透到游戏
     Box(Modifier.fillMaxSize()) {
-        // ── 悬浮球 ──
+        // ── 悬浮球：无呼吸、无光环；自定义图标时图片铺满球本身，不套娃 ──
+        val customBmp = remember(dbg.iconPath) {
+            if (dbg.iconPath.isNotEmpty()) try {
+                android.graphics.BitmapFactory.decodeFile(dbg.iconPath)?.asImageBitmap()
+            } catch (_: Throwable) { null } else null
+        }
         Box(
             modifier = Modifier
                 .offset { IntOffset(fabX.value.roundToInt(), fabY.value.roundToInt()) }
                 .size(fabSize)
                 .alpha(dimAnim.value)
-                .drawBehind { drawCircle(fabPrimaryColor.copy(alpha = 0.22f), radius = size.minDimension * 0.72f) }
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary)
+                .background(if (customBmp != null) Color.Transparent else MaterialTheme.colorScheme.primary)
                 .pointerInput(Unit) {
                     detectDragGestures(
                         onDragStart = { dimmed = false; interacting = System.currentTimeMillis() },
@@ -565,25 +549,20 @@ private fun DebuggerRoot(dbg: PreviewDebugger) {
                     )
                 }
                 .clickable {
-                    if (!panelShown) {
-                        dimmed = false
-                        interacting = System.currentTimeMillis()
-                        panelShown = true
-                    }
+                    // 点悬浮球切换：开→关、关→开
+                    dimmed = false
+                    interacting = System.currentTimeMillis()
+                    panelShown = !panelShown
                 },
             contentAlignment = Alignment.Center,
         ) {
-            // 自定义图标优先：真正读取 iconPath 解码显示
-            val customBmp = remember(dbg.iconPath) {
-                if (dbg.iconPath.isNotEmpty()) try {
-                    android.graphics.BitmapFactory.decodeFile(dbg.iconPath)?.asImageBitmap()
-                } catch (_: Throwable) { null } else null
-            }
             if (customBmp != null) {
+                // 图片已是自动裁好的正方形，铺满球本身；不额外套圆/方框
                 Image(
                     bitmap = customBmp,
                     contentDescription = null,
-                    modifier = Modifier.size((fabSize.value * 0.62f * breath).dp).clip(CircleShape),
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
             } else {
                 Text(
@@ -591,7 +570,6 @@ private fun DebuggerRoot(dbg: PreviewDebugger) {
                     color = MaterialTheme.colorScheme.onPrimary,
                     fontSize = (20 * dbg.fontFactor).sp,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.size((fabSize.value * breath).dp),
                 )
             }
         }
@@ -693,34 +671,30 @@ private fun DebuggerPanel(
                 verticalArrangement = Arrangement.Top,
             ) {
                 Spacer(Modifier.height(5.dp))
-                // 顶部：收起面板按钮（图标，默认软件图标，可自定义）；点它收起面板
+                // 顶部：收起面板按钮（默认软件图标，可自定义）；图片直接铺满按钮，不套娃
+                val custom = dbg.collapseIconPath
+                val collapseBmp = remember(custom) {
+                    if (custom.isNotEmpty()) try {
+                        android.graphics.BitmapFactory.decodeFile(custom)?.asImageBitmap()
+                    } catch (_: Throwable) { null } else null
+                }
                 Box(
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .clip(CircleShape)
                         .clickable { onClose() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    val custom = dbg.collapseIconPath
-                    if (custom.isNotEmpty()) {
-                        val bmp = remember(custom) {
-                            try { android.graphics.BitmapFactory.decodeFile(custom)?.asImageBitmap() } catch (_: Throwable) { null }
-                        }
-                        if (bmp != null) {
-                            Image(bitmap = bmp, contentDescription = "收起面板", modifier = Modifier.size(24.dp))
-                        } else {
-                            Image(
-                                painter = painterResource(com.renpy.mobile.R.mipmap.ic_launcher),
-                                contentDescription = "收起面板",
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
+                    if (collapseBmp != null) {
+                        Image(bitmap = collapseBmp, contentDescription = "收起面板",
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize())
                     } else {
                         Image(
                             painter = painterResource(com.renpy.mobile.R.mipmap.ic_launcher),
                             contentDescription = "收起面板",
-                            modifier = Modifier.size(24.dp),
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }

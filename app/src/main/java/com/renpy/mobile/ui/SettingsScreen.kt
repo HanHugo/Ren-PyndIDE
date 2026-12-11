@@ -121,6 +121,7 @@ import com.renpy.mobile.ui.theme.roundedShape
 fun SettingsScreen(
     onBack: () -> Unit,
     onOpenAppearance: () -> Unit = {},
+    onOpenDebuggerAppearance: () -> Unit = {},
     onOpenAiProviders: () -> Unit = {},
     onOpenAiPreferences: () -> Unit = {},
     onOpenTranslationPacks: () -> Unit = {},
@@ -354,6 +355,14 @@ fun SettingsScreen(
                     delayMs = 0,
                     chevron = true,
                     onClick = onOpenAppearance,
+                )
+                SettingRow(
+                    icon = Icons.Filled.Build,
+                    title = t("调试器外观"),
+                    subtitle = t("游戏预览里的悬浮球与调试面板：图标、背景、透明度、动效、字号"),
+                    delayMs = 40,
+                    chevron = true,
+                    onClick = onOpenDebuggerAppearance,
                 )
             }
 

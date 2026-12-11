@@ -289,8 +289,7 @@ fun AppearanceScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                // ── 调试器外观（悬浮球 + 面板）──
-                DebuggerAppearanceGroup(delayBase = 320)
+                // ── 调试器外观已拆为独立设置页（见「设置 → 调试器外观」）──
             }
         }
 }

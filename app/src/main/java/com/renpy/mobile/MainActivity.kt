@@ -65,6 +65,7 @@ import com.renpy.mobile.ui.ChannelScreen
 import com.renpy.mobile.ui.ContributionScreen
 import com.renpy.mobile.ui.LicenseScreen
 import com.renpy.mobile.ui.AppearanceScreen
+import com.renpy.mobile.ui.DebuggerAppearanceScreen
 import com.renpy.mobile.ui.AppPalette
 import com.renpy.mobile.ui.BuildScreen
 import com.renpy.mobile.ui.CornerStyle
@@ -100,7 +101,7 @@ import com.renpy.mobile.ui.theme.rememberSnackbarMessenger
 import com.renpy.mobile.ui.theme.reduceMotion
 import com.renpy.mobile.i18n.t
 
-private enum class Stage { SETUP, WELCOME, NEW_PROJECT, EDITOR, SETTINGS, APPEARANCE, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, DEV_DOCS, BUILD, TRANSLATION_PACKS, PLUGINS, PLUGIN_EDITOR, PLUGIN_PANEL, ABOUT, ABOUT_LICENSES, ABOUT_CHANNELS, ABOUT_CONTRIBUTION }
+private enum class Stage { SETUP, WELCOME, NEW_PROJECT, EDITOR, SETTINGS, APPEARANCE, DEBUGGER_APPEARANCE, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, DEV_DOCS, BUILD, TRANSLATION_PACKS, PLUGINS, PLUGIN_EDITOR, PLUGIN_PANEL, ABOUT, ABOUT_LICENSES, ABOUT_CHANNELS, ABOUT_CONTRIBUTION }
 
 private const val PREFS = "renpyndide_prefs"
 private const val KEY_THEME = "theme_mode"
@@ -584,6 +585,7 @@ private fun AppNav(
             Stage.SETTINGS -> SettingsScreen(
                 onBack = { goBack() },
                 onOpenAppearance = { navigate(Stage.APPEARANCE) },
+                onOpenDebuggerAppearance = { navigate(Stage.DEBUGGER_APPEARANCE) },
                 onOpenAiProviders = { navigate(Stage.AI_PROVIDERS) },
                 onOpenAiPreferences = { navigate(Stage.AI_PREFERENCES) },
                 onOpenTranslationPacks = { navigate(Stage.TRANSLATION_PACKS) },
@@ -619,6 +621,7 @@ private fun AppNav(
                 onEditorFontSizeChange = onEditorFontSizeChange,
                 onBack = { goBack() },
             )
+            Stage.DEBUGGER_APPEARANCE -> DebuggerAppearanceScreen(onBack = { goBack() })
             Stage.TRANSLATION_PACKS -> TranslationPacksScreen(onBack = { goBack() })
             Stage.PLUGINS -> PluginsScreen(
                 onBack = { goBack() },
