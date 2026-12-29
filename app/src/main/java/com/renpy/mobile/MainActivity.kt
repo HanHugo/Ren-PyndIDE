@@ -96,7 +96,7 @@ import com.renpy.mobile.ui.theme.rememberSnackbarMessenger
 import com.renpy.mobile.ui.theme.reduceMotion
 import com.renpy.mobile.i18n.t
 
-private enum class Stage { SETUP, WELCOME, NEW_PROJECT, EDITOR, SETTINGS, APPEARANCE, DEBUGGER_APPEARANCE, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, BUILD, TRANSLATION_PACKS, ABOUT, ABOUT_LICENSES, ABOUT_CHANNELS, ABOUT_CONTRIBUTION }
+private enum class Stage { SETUP, WELCOME, EXTENSIONS, NEW_PROJECT, EDITOR, SETTINGS, APPEARANCE, DEBUGGER_APPEARANCE, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, BUILD, TRANSLATION_PACKS, ABOUT, ABOUT_LICENSES, ABOUT_CHANNELS, ABOUT_CONTRIBUTION }
 
 private const val PREFS = "renpyndide_prefs"
 private const val KEY_THEME = "theme_mode"
@@ -502,6 +502,7 @@ private fun AppNav(
                 onOpenSettings = { navigate(Stage.SETTINGS) },
                 onOpenTerminal = { navigate(Stage.TERMINAL) },
                 onOpenManual = { navigate(Stage.MANUAL) },
+                onOpenExtensions = { navigate(Stage.EXTENSIONS) },
             )
             Stage.NEW_PROJECT -> NewProjectScreen(
                 onBack = { goBack() },
@@ -531,6 +532,7 @@ private fun AppNav(
                         defaultFontSizeSp = editorFontSize.sp,
                         onBack = { goBack() },
                         onOpenManual = { navigate(Stage.MANUAL) },
+                        onOpenExtensions = { navigate(Stage.EXTENSIONS) },
                         onNavigateToBuild = { navigate(Stage.BUILD) },
                         onOpenAiProviders = { navigate(Stage.AI_PROVIDERS) },
                         onOpenAiPreferences = { navigate(Stage.AI_PREFERENCES) },
@@ -542,6 +544,10 @@ private fun AppNav(
                     LaunchedEffect(Unit) { goBack() }
                 }
             }
+            Stage.EXTENSIONS -> com.renpy.mobile.ui.ExtensionsScreen(
+                initialProject = currentProject,
+                onBack = { goBack() },
+            )
             Stage.SETTINGS -> SettingsScreen(
                 onBack = { goBack() },
                 onOpenAppearance = { navigate(Stage.APPEARANCE) },

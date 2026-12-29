@@ -9,18 +9,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
 import androidx.compose.material.icons.automirrored.filled.MenuOpen
-import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Dashboard
-import androidx.compose.material.icons.filled.FindInPage
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.RestartAlt
@@ -40,7 +36,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.renpy.mobile.ui.theme.IdeShapes
 import com.renpy.mobile.i18n.t
@@ -59,6 +54,7 @@ fun AppToolbar(
     onToggleQuickTools: () -> Unit = {},
     onToggleLayoutAssistant: () -> Unit = {},
     onOpenManual: () -> Unit = {},
+    onOpenExtensions: () -> Unit = {},
     onZoomIn: () -> Unit = {},
     onZoomOut: () -> Unit = {},
     onResetFont: () -> Unit = {},
@@ -88,7 +84,7 @@ fun AppToolbar(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            // 布局助手：占位入口，后续接入面板布局配置
+            // 布局助手：可视化面板编辑
             IconButton(onClick = onToggleLayoutAssistant) {
                 Icon(
                     Icons.Filled.Dashboard,
@@ -123,6 +119,7 @@ fun AppToolbar(
                     onZoomIn = onZoomIn,
                     onZoomOut = onZoomOut,
                     onResetFont = onResetFont,
+                    onOpenExtensions = onOpenExtensions,
                 )
             }
             // 打包：把游戏打成 Android APK
@@ -184,30 +181,20 @@ private fun QuickToolsMenu(
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     onResetFont: () -> Unit,
+    onOpenExtensions: () -> Unit = {},
 ) {
-    val editItems: List<Pair<ImageVector, String>> = listOf(
-        Icons.AutoMirrored.Filled.Undo to t("撤销"),
-        Icons.AutoMirrored.Filled.FormatIndentIncrease to t("缩进"),
-        Icons.Filled.FindInPage to t("搜索"),
-        Icons.Filled.Numbers to t("跳行"),
-        Icons.Filled.Checklist to "Lint",
-    )
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         // 命令面板圆角对齐 M3 CornerMedium token（shape 为 DropdownMenu 稳定参数）
         shape = IdeShapes.Medium,
     ) {
-        editItems.forEach { (icon, label) ->
-            DropdownMenuItem(
-                text = { Text(label) },
-                leadingIcon = {
-                    Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                },
-                onClick = onDismiss,
-                modifier = Modifier.padding(vertical = 2.dp),
-            )
-        }
+        DropdownMenuItem(
+            text = { Text(t("Ren’Py 扩展")) },
+            leadingIcon = { Icon(Icons.Filled.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            onClick = { onOpenExtensions(); onDismiss() },
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
         Spacer(Modifier.height(6.dp))
         DropdownMenuItem(
             text = { Text(t("放大字号")) },

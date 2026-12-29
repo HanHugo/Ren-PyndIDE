@@ -92,6 +92,7 @@ fun EditorScreen(
     defaultFontSizeSp: Float = EDITOR_DEFAULT_FONT_SP,
     onBack: () -> Unit = {},
     onOpenManual: () -> Unit = {},
+    onOpenExtensions: () -> Unit = {},
     onNavigateToBuild: () -> Unit = {},
     onOpenAiProviders: () -> Unit = {},
     onOpenAiPreferences: () -> Unit = {},
@@ -408,8 +409,7 @@ fun EditorScreen(
             },
             onBuild = {
                 showCompileActions = false
-                saveAll()
-                onNavigateToBuild()
+                saveAll { ok -> if (ok) onNavigateToBuild() }
             },
         )
     }
@@ -521,6 +521,7 @@ fun EditorScreen(
                         }
                     },
                     onOpenManual = onOpenManual,
+                    onOpenExtensions = onOpenExtensions,
                     onZoomIn = { editorFontSize = (editorFontSize + 1f).coerceAtMost(EDITOR_MAX_FONT_SP) },
                     onZoomOut = { editorFontSize = (editorFontSize - 1f).coerceAtLeast(EDITOR_MIN_FONT_SP) },
                     onResetFont = { editorFontSize = defaultFontSizeSp },

@@ -88,6 +88,7 @@ fun WelcomeScreen(
     onNewProject: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenTerminal: () -> Unit = {},
+    onOpenExtensions: () -> Unit = {},
     onOpenManual: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -182,10 +183,10 @@ fun WelcomeScreen(
                             delayMs = 0,
                         )
                         QuickCard(
-                            icon = Icons.Filled.Folder,
-                            title = t("打开"),
+                            icon = Icons.Filled.Extension,
+                            title = t("扩展"),
                             tint = CardTint.SECONDARY,
-                            onClick = { projects.firstOrNull()?.let(onOpenProject) },
+                            onClick = onOpenExtensions,
                             modifier = Modifier.weight(1f),
                             delayMs = 60,
                         )
