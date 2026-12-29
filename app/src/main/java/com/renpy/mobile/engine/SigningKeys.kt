@@ -148,7 +148,7 @@ object SigningKeys {
         while (dest.exists()) {
             val dot = name.lastIndexOf('.')
             val renamed = if (dot > 0) "${name.substring(0, dot)}_$n${name.substring(dot)}" else "${name}_$n"
-            dest = File(dir(), renamed)
+            dest = File(dir(context), renamed)
             n++
         }
         fun shq(s: String) = "'" + s.replace("'", "'\\''") + "'"
