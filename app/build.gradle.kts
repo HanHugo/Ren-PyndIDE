@@ -41,9 +41,8 @@ android {
 
     defaultConfig {
         applicationId = "com.renpy.mobile"
-        // minSdk 26：沿用原最低支持版本
-        // 且 Shizuku 本身要求 Android 8.0+。
-        // 实际可用下限已是 26。保持与插件生态一致，避免 Java 脚本在旧设备崩溃。
+        // minSdk 26：Android 8.0 及以上。
+        // 且 Shizuku 本身要求 Android 8.0+（API 26）。
         minSdk = 26
         // Termux 兼容性：Android 10 (API 29) 起禁止 exec 应用私有可写目录里的二进制
         // （W^X 策略，execve 返回 EACCES），而 bootstrap 的 bash/apt 都装在 files/usr 下。
@@ -144,6 +143,4 @@ dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 
-    // BeanShell 3.0（Apache 2.0）：源码内嵌于 bsh 包，提供"手机上直接写 Java 脚本"的解释执行引擎。
-    // dalvik-dx（Apache 2.0）：设备端把 jar 的 .class 转 dex，供 Java 插件动态加载外部类库。
 }

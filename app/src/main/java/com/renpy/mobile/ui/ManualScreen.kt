@@ -116,7 +116,7 @@ fun ManualScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 placeholder = {
-                    Text(if (devDocs) t("搜索插件开发主题、关键字…") else t("搜索关键字、标签、语法…"))
+                    Text(t("搜索关键字、标签、语法…"))
                 },
                 leadingIcon = {
                     Icon(Icons.Filled.Search, contentDescription = null,
@@ -134,7 +134,7 @@ fun ManualScreen(
             if (results.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        if (devDocs) t("没有匹配的插件文档条目") else t("没有匹配的手册条目"),
+                        t("没有匹配的手册条目"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
