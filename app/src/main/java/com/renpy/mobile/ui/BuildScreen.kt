@@ -443,13 +443,13 @@ fun BuildScreen(
                                 Text(t("自动签名"), style = MaterialTheme.typography.titleSmallEmphasized)
                                 Spacer(Modifier.height(2.dp))
                                 Text(
-                                    t("默认密钥：{0}", File(SigningKeys.defaultKeystorePath()).name),
+                                    t("默认密钥：{0}", File(SigningKeys.defaultKeystorePath(context)).name),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                             IconButton(onClick = {
-                                exportKeystore(context, SigningKeys.defaultKeystorePath()) { msg ->
+                                exportKeystore(context, SigningKeys.defaultKeystorePath(context)) { msg ->
                                     messenger.show(msg, MessageTone.ERROR)
                                 }
                             }) {
@@ -809,22 +809,23 @@ private fun GenerateKeyDialog(
     )
 }
 
-/** 从公共目录选择已有密钥。 */
+/** 从 App 私有目录选择已保存（含自动迁入历史密钥）的密钥。 */
 @Composable
 private fun PickPublicKeyDialog(
     onDismiss: () -> Unit,
     onPick: (String) -> Unit,
 ) {
-    val keys = remember { SigningKeys.list() }
+    val context = LocalContext.current
+    val keys = remember(context) { SigningKeys.list(context) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(t("公共目录中的密钥")) },
+        title = { Text(t("已保存的签名密钥")) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                Text(SigningKeys.dir().absolutePath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(SigningKeys.dir(context).absolutePath, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(10.dp))
                 if (keys.isEmpty()) {
-                    Text(t("公共目录中没有密钥文件"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(t("暂无已导入的密钥文件（可导入或新建，将存于私有目录）"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     keys.forEach { f ->
                         Row(

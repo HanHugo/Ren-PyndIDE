@@ -45,7 +45,7 @@ object ApkBuilder {
         val splashPath: String = "",
         /** 签名模式：auto=自动生成 android.keystore（默认）；custom=使用用户导入的 keystore。 */
         val signingMode: String = "auto",
-        /** 自定义 keystore 绝对路径（复制进项目 .apk-assets/signing.keystore），custom 模式必填。 */
+        /** 自定义 keystore 绝对路径（私有目录或用户选择的 keystore 绝对路径），custom 模式必填。 */
         val keystorePath: String = "",
         /** 自定义签名别名。 */
         val keyAlias: String = "android",
@@ -137,7 +137,7 @@ object ApkBuilder {
 
             // ── 签名密钥校验：必须在公共目录，不可写/缺失时明确报错，绝不静默回退私有目录 ──
             try {
-                SigningKeys.ensureWritable()
+                SigningKeys.ensureWritable(context)
             } catch (e: Exception) {
                 return@withContext BuildResult(false, e.message ?: t("签名密钥目录不可写"))
             }
@@ -147,7 +147,7 @@ object ApkBuilder {
                 }
                 onLog(t("使用自定义签名密钥：{0}", File(config.keystorePath).name))
             } else {
-                onLog(t("使用公共目录默认签名密钥：{0}", SigningKeys.defaultKeystorePath()))
+                onLog(t("使用应用私有目录默认签名密钥：{0}", SigningKeys.defaultKeystorePath(context)))
             }
 
             val work = workDir(context)
@@ -614,7 +614,7 @@ public class DebugGameProvider extends DocumentsProvider {
         // ── 签名配置 ──
         // auto：用公共目录的 android.keystore（不存在则生成）；custom：用用户导入的 keystore。
         val customSign = config.signingMode == "custom" && config.keystorePath.isNotBlank()
-        val keystorePath = if (customSign) config.keystorePath else SigningKeys.defaultKeystorePath()
+        val keystorePath = if (customSign) config.keystorePath else SigningKeys.defaultKeystorePath(context)
         val keyAlias = if (customSign) config.keyAlias else "android"
         val storePass = if (customSign) config.storePassword else "android"
         val keyPass = if (customSign) config.keyPassword else "android"

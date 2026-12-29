@@ -60,6 +60,9 @@ object ApkAssets {
         if (!f.exists()) return Config()
         return try {
             val obj = com.renpy.mobile.core.extension.JsonLite.parseObject(f.readText(Charsets.UTF_8))
+            val passwords = com.renpy.mobile.core.project.BuildConfigCodec.decodePasswords(obj) { enc ->
+                KeyStorePasswordCipher.decrypt(enc)
+            }
             fun str(key: String): String = (obj[key] as? String).orEmpty()
             Config(
                 appName = str("appName"),
@@ -71,8 +74,8 @@ object ApkAssets {
                 signingMode = str("signingMode").ifEmpty { "auto" },
                 keystorePath = str("keystorePath"),
                 keyAlias = str("keyAlias").ifEmpty { "android" },
-                storePassword = str("storePassword").ifEmpty { "android" },
-                keyPassword = str("keyPassword").ifEmpty { "android" },
+                storePassword = passwords.storePassword.ifEmpty { "android" },
+                keyPassword = passwords.keyPassword.ifEmpty { "android" },
                 buildMode = if (str("buildMode") == "debug") "debug" else "release",
             )
         } catch (e: Exception) {
@@ -80,9 +83,11 @@ object ApkAssets {
         }
     }
 
+    @Synchronized
     fun save(projectPath: String, config: Config) {
-        val json = com.renpy.mobile.core.extension.JsonLite.stringify(
-            linkedMapOf<String, Any?>(
+        val json = com.renpy.mobile.core.project.BuildConfigCodec.encodeFields(
+            linkedMapOf(
+                "appName" to config.appName,
                 "appName" to config.appName,
                 "packageName" to config.packageName,
                 "version" to config.version,
@@ -92,12 +97,19 @@ object ApkAssets {
                 "signingMode" to config.signingMode,
                 "keystorePath" to config.keystorePath,
                 "keyAlias" to config.keyAlias,
-                "storePassword" to config.storePassword,
-                "keyPassword" to config.keyPassword,
                 "buildMode" to config.buildMode,
-            )
+            ),
+            storePassword = config.storePassword,
+            keyPassword = config.keyPassword,
+            encrypt = { plain -> KeyStorePasswordCipher.encrypt(plain) },
         )
-        configFile(projectPath).writeText(json + "\n", Charsets.UTF_8)
+        val target = configFile(projectPath)
+        val tmp = File(projectPath, "android-build.json.tmp")
+        tmp.writeText(json + "\n", Charsets.UTF_8)
+        if (!tmp.renameTo(target)) {
+            target.writeText(json + "\n", Charsets.UTF_8)
+            tmp.delete()
+        }
     }
 
     /** 从相册 Uri 导入图片到项目 .apk-assets/，返回落地的绝对路径。 */

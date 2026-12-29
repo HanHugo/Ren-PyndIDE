@@ -2,6 +2,7 @@ package com.renpy.mobile.engine
 
 import android.content.Context
 import android.net.Uri
+import android.system.Os
 import com.renpy.mobile.i18n.t
 import com.renpy.mobile.termux.TermuxBootstrap
 import com.renpy.mobile.termux.TermuxSessionManager
@@ -9,71 +10,101 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * 签名密钥公共存储。
- *
- * 密钥一律存放在**公共文档目录** `Documents/RenPyndIDE/signing/`（与项目根同级的公有空间），
- * 绝不放应用私有目录——否则卸载 App 会连同密钥一起丢失，导致以后无法用同一签名更新
- * 已发布的应用（Android 以签名判定是否为同一应用的升级）。
- *
- * - 默认密钥：signing/android.keystore（自动生成，alias=android / 密码=android）
- * - 自定义密钥：用户从文件选择器导入，复制成 signing/<名字>.jks
- *
- * 需要 MANAGE_EXTERNAL_STORAGE 或分区存储下的 Documents 写权限；目录不可写时通过
- * [ensureWritable] 抛出明确异常，由 UI 提示用户授权，绝不静默回退到 filesDir。
+ * 签名密钥私有存储（安全收口）：
+ * - 主存储迁入 App 沙盒私有目录 `filesDir/signing/`（权限 0700，密钥文件 0600），
+ *   同 UID 的内嵌 Termux/Python/keytool/RAPT 可直接读取，其他 App 无法读取。
+ * - 旧公共目录 `Documents/RenPyndIDE/signing/` 中的历史密钥自动非破坏性复制进私有目录
+ *   （原公共备份保留，用户也可通过导出功能另存到任意 SAF 位置）。
+ * - 本对象所有写操作只落私有目录，不再要求外部存储写权限。
  */
 object SigningKeys {
 
     private const val DIR_NAME = "signing"
     private const val DEFAULT_KEYSTORE = "android.keystore"
 
-    /** 公共签名目录：Documents/RenPyndIDE/signing/。 */
-    fun dir(): File {
+    /** App 私有签名主目录（filesDir/signing）。 */
+    fun dir(context: Context): File = File(context.filesDir, DIR_NAME)
+
+    /** 历史公共目录（仅作迁移来源与用户参考）。 */
+    fun legacyPublicDir(): File {
         val docs = android.os.Environment.getExternalStoragePublicDirectory(
             android.os.Environment.DIRECTORY_DOCUMENTS
         )
         return File(File(docs, "RenPyndIDE"), DIR_NAME)
     }
 
-    /** 默认自动生成密钥的绝对路径。 */
-    fun defaultKeystorePath(): String = File(dir(), DEFAULT_KEYSTORE).absolutePath
-
-    /**
-     * 确保公共签名目录存在且可写。不可写时抛异常（由调用方转成用户提示）。
-     * 这里绝不回退到私有目录：密钥必须能在卸载后存活。
-     */
-    fun ensureWritable() {
-        val d = dir()
-        if (!d.exists() && !d.mkdirs()) {
-            throw IllegalStateException("无法创建签名密钥目录：${d.absolutePath}（请授予文件访问权限）")
-        }
-        if (!d.canWrite()) {
-            throw IllegalStateException("签名密钥目录不可写：${d.absolutePath}（请授予文件访问权限）")
-        }
+    private fun secureChmod(path: String, mode: Int) {
+        runCatching { Os.chmod(path, mode) }
     }
 
-    /** 列出公共目录里的所有 keystore（.jks / .keystore），按名称排序。 */
-    fun list(): List<File> = dir().listFiles { f ->
-        f.isFile && (f.name.endsWith(".jks", true) || f.name.endsWith(".keystore", true))
-    }?.sortedBy { it.name } ?: emptyList()
+    /** 确保私有签名目录存在且可写；并自动迁入旧公共目录尚未迁来的密钥。 */
+    @Synchronized
+    fun ensureWritable(context: Context) {
+        val d = dir(context)
+        if (!d.exists() && !d.mkdirs()) {
+            throw IllegalStateException("无法创建私有签名密钥目录：${d.absolutePath}")
+        }
+        if (!d.canWrite()) throw IllegalStateException("私有签名密钥目录不可写：${d.absolutePath}")
+        secureChmod(d.absolutePath, 448) // 0700
+        migrateLegacyToPrivate(context)
+    }
+
+    /** 把旧公共目录里还没有的密钥复制进私有目录（不删除公共原件）。返回新迁入数量。 */
+    @Synchronized
+    fun migrateLegacyToPrivate(context: Context): Int {
+        val srcDir = legacyPublicDir()
+        val destDir = dir(context)
+        if (!destDir.exists() && !destDir.mkdirs()) return 0
+        val files = srcDir.listFiles { f ->
+            f.isFile && (f.name.endsWith(".jks", true) || f.name.endsWith(".keystore", true))
+        } ?: return 0
+        var copied = 0
+        for (f in files) {
+            val dst = File(destDir, f.name)
+            if (dst.exists()) continue
+            val tmp = File(destDir, f.name + ".migrating.tmp")
+            runCatching {
+                f.inputStream().use { i -> FileOutputStream(tmp).use { o -> i.copyTo(o) } }
+                secureChmod(tmp.absolutePath, 384) // 0600
+                if (!dst.exists() && tmp.renameTo(dst)) copied++ else tmp.delete()
+            }
+        }
+        return copied
+    }
+
+    /** 默认自动生成密钥的绝对路径。 */
+    fun defaultKeystorePath(context: Context): String {
+        runCatching { ensureWritable(context) }
+        return File(dir(context), DEFAULT_KEYSTORE).absolutePath
+    }
+
+    /** 列出私有目录（已自动合并历史公共密钥）中的所有 keystore，按名称排序。 */
+    fun list(context: Context): List<File> {
+        runCatching { ensureWritable(context) }
+        return dir(context).listFiles { f ->
+            f.isFile && (f.name.endsWith(".jks", true) || f.name.endsWith(".keystore", true))
+        }?.sortedBy { it.name } ?: emptyList()
+    }
 
     /**
      * 从 Uri 导入一个 keystore 到公共签名目录。
      * 同名文件追加序号避免覆盖；返回落地后的绝对路径。
      */
     fun import(context: Context, uri: Uri, displayName: String? = null): String {
-        ensureWritable()
+        ensureWritable(context)
         val baseName = sanitize(displayName ?: guessName(context, uri) ?: "imported.jks")
-        var dest = File(dir(), baseName)
+        var dest = File(dir(context), baseName)
         var n = 1
         while (dest.exists()) {
             val dot = baseName.lastIndexOf('.')
             val name = if (dot > 0) "${baseName.substring(0, dot)}_$n${baseName.substring(dot)}" else "${baseName}_$n"
-            dest = File(dir(), name)
+            dest = File(dir(context), name)
             n++
         }
         context.contentResolver.openInputStream(uri).use { input ->
             FileOutputStream(dest).use { out -> input?.copyTo(out) ?: throw IllegalArgumentException("无法读取所选文件") }
         }
+        secureChmod(dest.absolutePath, 384)
         return dest.absolutePath
     }
 
@@ -81,7 +112,7 @@ object SigningKeys {
     fun delete(path: String): Boolean {
         val f = File(path)
         if (!f.isFile) return false
-        if (f.absolutePath == defaultKeystorePath()) return false
+        if (f.name == DEFAULT_KEYSTORE) return false
         return f.delete()
     }
 
@@ -110,9 +141,9 @@ object SigningKeys {
         if (spec.alias.isBlank()) {
             throw IllegalStateException(t("密钥别名不能为空"))
         }
-        ensureWritable()
+        ensureWritable(context)
         val name = sanitize(spec.fileName)
-        var dest = File(dir(), name)
+        var dest = File(dir(context), name)
         var n = 1
         while (dest.exists()) {
             val dot = name.lastIndexOf('.')
@@ -147,6 +178,7 @@ object SigningKeys {
             val tail = runCatching { logFile.readText().takeLast(400) }.getOrDefault("")
             throw IllegalStateException("keytool 生成失败（退出码 $code）：$tail")
         }
+        secureChmod(dest.absolutePath, 384)
         return dest.absolutePath
     }
 
