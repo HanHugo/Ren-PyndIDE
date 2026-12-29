@@ -83,6 +83,8 @@ fun LogPanel(
     compilePhase: String = "",
     onClear: () -> Unit = {},
     onLocate: (LogEntry) -> Unit = {},
+    /** 本次会话是否真正跑过编译：未编译时不得亮绿「构建成功」。 */
+    hasCompiled: Boolean = true,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
@@ -99,10 +101,16 @@ fun LogPanel(
     val warnings = logs.count { it.level == LogLevel.WARNING }
     // 编译进行中不能判定成功/失败：此时 errors 天然为 0，旧逻辑会把"构建成功"
     // 提前显示出来，让用户误以为编译已完成却卡在 0%。只有编译结束后才下定论。
-    val buildOk = !compiling && errors == 0
-    val buildLabel = if (compiling) t("构建中…") else if (buildOk) t("构建成功") else t("构建失败")
+    val buildOk = hasCompiled && !compiling && errors == 0
+    val buildLabel = when {
+        compiling -> t("构建中…")
+        !hasCompiled -> t("尚未编译")
+        buildOk -> t("构建成功")
+        else -> t("构建失败")
+    }
     val statusColor = when {
         compiling -> MaterialTheme.colorScheme.primary
+        !hasCompiled -> MaterialTheme.colorScheme.onSurfaceVariant
         buildOk -> IdeSemanticColors.success
         else -> MaterialTheme.colorScheme.error
     }

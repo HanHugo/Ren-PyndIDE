@@ -40,6 +40,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,8 +88,8 @@ import kotlin.math.min
 import com.renpy.mobile.i18n.t
 import com.renpy.mobile.ui.theme.roundedShape
 
-const val EDITOR_MIN_FONT_SP = 6f
-const val EDITOR_MAX_FONT_SP = 72f
+const val EDITOR_MIN_FONT_SP = 10f
+const val EDITOR_MAX_FONT_SP = 32f
 const val EDITOR_DEFAULT_FONT_SP = 13f
 /** 分块加载：每块行数。超过该文件行数的文件不会一次性读入内存。 */
 const val EDITOR_CHUNK_LINES = 200
@@ -162,8 +163,14 @@ fun CodeEditor(
     val lineHeightSp = fontSizeSp * 1.62f
     // 行号必须基于实际显示的文本，否则切文件中间态会因行数不一致而错位/越界
     val lineCount = remember(fieldValue.text) { fieldValue.text.count { it == '\n' } + 1 }
-    val vertScroll = rememberScrollState()
-    val horizScroll = rememberScrollState()
+    // 每个文件独立记忆横纵滚动位置，切换胶囊标签后回到离开时的阅读位置
+    val scrollMemory = remember { mutableMapOf<String, Pair<Int, Int>>() }
+    val savedPos = scrollMemory[filePath]
+    val vertScroll = rememberScrollState(initial = savedPos?.first ?: 0)
+    val horizScroll = rememberScrollState(initial = savedPos?.second ?: 0)
+    DisposableEffect(filePath) {
+        onDispose { scrollMemory[filePath] = vertScroll.value to horizScroll.value }
+    }
 
     // 分块加载：滚动接近底部时请求下一块。用 rememberUpdatedState 避免捕获旧回调。
     val liveHasMore by rememberUpdatedState(totalLines > loadedLines && loadedLines > 0)
@@ -482,68 +489,30 @@ fun CodeEditor(
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
                 .onGloballyPositioned { rootWindowOrigin = it.positionInRoot() }
-                // ── 统一手势：单指拖动 → 手动驱动滚动；双指 → 捏合缩放 ──
-                .pointerInput(Unit) {
+                // ── 手势：双指捏合缩放字号；单指滑动/惯性完全交给原生 verticalScroll/horizontalScroll ──
+                // 旧版在 PointerEventPass.Initial 用硬编码 8px touchSlop 拦截单指拖动，导致点按落点抖动即触发滚动消费，
+                // 破坏光标定位、拖选与原生惯性。这里只处理 ≥2 指的捏合，单指一律放行。
+                .pointerInput(filePath) {
                     awaitPointerEventScope {
                         var prevDist: Float? = null
-                        var dragId: Long? = null
-                        var downPos = Offset.Zero
-                        var lastPos = Offset.Zero
-                        var dragging = false
-                        val touchSlop = 8f
-
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             val active = event.changes.filter { it.pressed }
-
                             if (active.size >= 2) {
-                                dragging = false
-                                dragId = null
                                 val a = active[0].position
                                 val b = active[1].position
                                 val dist = hypot(a.x - b.x, a.y - b.y)
                                 prevDist?.let { prev ->
                                     if (prev > 0f) {
                                         val ratio = dist / prev
-                                        val next = (liveFont * ratio).coerceIn(
-                                            EDITOR_MIN_FONT_SP, EDITOR_MAX_FONT_SP,
-                                        )
+                                        val next = (liveFont * ratio).coerceIn(EDITOR_MIN_FONT_SP, EDITOR_MAX_FONT_SP)
                                         if (abs(next - liveFont) > 0.01f) liveOnChange(next)
                                     }
                                 }
                                 prevDist = dist
                                 active.forEach { it.consume() }
-                            } else if (active.size == 1) {
-                                prevDist = null
-                                val p = active[0]
-                                // 选区激活时放行给 BasicTextField（拖选区手柄 / 光标）
-                                if (liveSelecting) {
-                                    dragId = null
-                                    dragging = false
-                                } else if (dragId == null) {
-                                    dragId = p.id.value
-                                    downPos = p.position
-                                    lastPos = p.position
-                                    dragging = false
-                                } else if (dragId == p.id.value) {
-                                    val moved = hypot(
-                                        p.position.x - downPos.x,
-                                        p.position.y - downPos.y,
-                                    )
-                                    if (!dragging && moved > touchSlop) dragging = true
-                                    if (dragging) {
-                                        val dx = p.position.x - lastPos.x
-                                        val dy = p.position.y - lastPos.y
-                                        vertScroll.dispatchRawDelta(-dy)
-                                        horizScroll.dispatchRawDelta(-dx)
-                                        p.consume()
-                                    }
-                                    lastPos = p.position
-                                }
                             } else {
                                 prevDist = null
-                                dragId = null
-                                dragging = false
                             }
                         }
                     }
