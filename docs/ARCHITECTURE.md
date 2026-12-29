@@ -200,3 +200,29 @@ Shizuku 在微内核中不是插件特权通道，只属于一个系统级增强
 - 支持外部「分享/打开」非 Cubism 扩展 zip 或 `.rpy` 直接进入扩展页安装预览流程。
 
 - 补充（`71398eb`）：`EngineBridge.sdkBase` 通过 `SdkLocator` 校验完整 SDK 结构（`renpy.py`+`renpy/`+`lib/python3.12/encodings`）并缓存 30s，避免主线程全量遍历；`WebViewPanel` 禁混合内容与 `file:`/`javascript:`/`data:` 协议（`WebUrlPolicy`）；AI HTML 画图等待字体/图片真实就绪后截图并只输出相对 `game/` 的引用路径。当前 HEAD `71398eb` 全量 `--rerun-tasks` 89/89 任务执行通过，46 个 JVM 单测全绿。
+
+## 10. M4-C 微内核收口：进程监管、预览生命周期、签名私有存储与云保险箱
+
+### 10.1 编辑器与文件一致性
+- `EditorScreen` 一次性在 IO 线程读完整文本字节（上限 16MB，超限明确拒绝编辑），`baseHash` 与内容来自同一字节数组；保存直接走 `ProjectFileStore.writeUtf8(file, content, expectedHash)` 乐观锁原子替换（删除旧的「内存前缀+磁盘尾部」拼接）。
+- `core/project/FileSyncPolicy`：每 3.5s 检查已打开标签磁盘哈希——干净标签外部改动自动重载（回写前二次复核未变脏），脏标签只记一次警告日志并在保存冲突时弹对话框选择。
+
+### 10.2 编译外部进程树与 ProcessRunner 修复
+- `core/kernel/ProcessPidRegistry` 持久化 `"pid starttime"`（解析 `/proc/<pid>/stat` 第 22 字段 starttime 防 PID 复用误杀，忽略 Z/X 僵尸态）；`CompileService.start/cancel` 先调 `cancelExternalTree` 清理旧 `app_process` 树，超时也由 `EngineBridge.compile` 调 `cancelExternalTree` 并响应 `CancellationException`。
+- 反射取 PID 必须通过公开接口类 `Process::class.java.getMethod("pid")`（`ProcessImpl` 类 package-private，`p.javaClass.getMethod` 会抛 `IllegalAccessException`）。
+- `ProcessRunner.drain` 用纯字节数组切分完整 UTF-8 边界（`carry` 保存不完整尾字节），不再复用固定 8192 CharBuffer，避免 BufferOverflow 退出读线程关闭管道导致子进程 SIGPIPE（exit 141）与中段输出丢失。
+
+### 10.3 `:game` 预览进程与跨进程调试偏好
+- `PreviewLauncher.launch` 启动前先清理仍在后台的 `:game` 进程（`ActivityManager.runningAppProcesses` 找本包 `:game` PID 后 kill），保证新预览一定在干净解释器里启动。
+- `PythonSDLActivity.onDestroy` 在 `isFinishing()` 时 `killProcess` 结束进程（配置变化不杀）；`PreviewDebugger.restart` 改用 `AlarmManager` 非精确闹钟（350ms，无需精确闹钟权限）把重启 PendingIntent 交给 system_server 后再 `finish()`+自杀，消除先 startActivity 后 killProcess 的重启丢失竞态。
+- `DebuggerPrefs` 单写入者模型：仅主进程 `SharedPreferences.commit()` 写，`:game` 读进程通过 `SharedPrefsXmlCodec` 直读磁盘 XML 并按 `(mtime, length)` 缓存（SharedPreferences 跨进程内存快照永不刷新问题彻底消除）。
+
+### 10.4 签名私钥私有存储与端到端加密云保险箱
+- `SigningKeys`：主目录改为 App 私有 `filesDir/signing/`（目录 0700、文件 0600），同 UID 内嵌 Termux/Python/keytool 可直接读取；历史 `Documents/RenPyndIDE/signing/` 文件自动非破坏性复制迁入（保留公共原件）。`defaultKeystorePath(context)` 返回私有路径。
+- `KeyStorePasswordCipher`：Android Keystore AES-256-GCM 主密钥加密口令（IV||密文+tag Base64）。`ApkAssets.save` 通过 `BuildConfigCodec` 只写 `storePasswordEnc`/`keyPasswordEnc` 到 `android-build.json`（原子替换，零明文口令），旧明文配置读取后下次保存自动迁移为密文。
+- `VaultCrypto`（纯 JVM）：PBKDF2-HmacSHA256（200k 迭代）+ AES-256-GCM 端到端加密，外层信封不含文件名/别名/口令明文；错口令 GCM tag 校验抛 `SecurityException`。
+- `GitHubVaultApi`（纯 JVM，基址可注入）：OAuth Device Flow 登录 + PAT 校验 + 私有保险箱仓创建/复用（**强校验 `private == true`，公开仓直接抛异常拒传**）+ Contents 文件上传（自动带 sha 更新）/列表/下载。
+- `VaultService`：GitHub token 用 Keystore 加密存私有 prefs；`backupLocalKeystores` 打包私有目录全部密钥加密上传至 `vault/renpy-signing-bundle.vault.json`；`restoreKeystores` 非破坏性恢复（同名同字节跳过，同名不同字节改名 `_restoredN` 绝不覆盖本地原文件）。
+- 设置页新增「GitHub 与密钥保险箱」入口与 `GitHubVaultDialog`（支持 PAT 立即可用登录 + OAuth Device Flow（填 Client ID 后浏览器授权）+ 加密备份/二次确认恢复）。
+- 扩展市场默认官方精选索引：`https://raw.githubusercontent.com/HanHugo/Ren-PyndIDE-extensions/main/index.json`（公开仓 `HanHugo/Ren-PyndIDE-extensions`，只放经审核的真实索引，默认空列表不造假数据；显式清空地址回到纯本地模式）。
+

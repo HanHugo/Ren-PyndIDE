@@ -37,13 +37,15 @@ class ProcessRunnerTest {
     @Test
     fun multibyteUtf8AcrossPipeChunksIsNotCorrupted() {
         // 生成 6000 次「中文字符」跨越任意 8192 字节块边界，验证不丢字不乱码且正常退出
-        val script = "python3 -c 'import sys; sys.stdout.write("甲乙丙丁戊己庚辛" * 6000)'"
         val py = if (java.io.File("/usr/bin/python3").canExecute()) "/usr/bin/python3" else "python3"
-        val r = ProcessRunner.run(listOf(py, "-c", "import sys; sys.stdout.write('甲乙丙丁戊己庚辛' * 6000)"), timeoutMs = 8000, maxOutputChars = 100000)
+        val code = "import sys; sys.stdout.write(chr(0x7532)+chr(0x4e59)+chr(0x4e19)+chr(0x4e01))" +
+            ".join(['']) if False else sys.stdout.write((chr(0x7532)+chr(0x4e59)+chr(0x4e19)+chr(0x4e01)) * 6000)"
+        val r = ProcessRunner.run(listOf(py, "-c", code), timeoutMs = 8000, maxOutputChars = 100000)
         assertFalse(r.timedOut)
         assertEquals(0, r.exitCode)
-        assertEquals("甲乙丙丁戊己庚辛".repeat(6000).takeLast(r.outputTail.length), r.outputTail)
+        assertEquals("甲乙丙丁".repeat(6000), r.outputTail)
     }
+
 
     @Test
     fun killProcessTreeEliminatesBackgroundChildren() {
