@@ -197,6 +197,7 @@ class MainActivity : ComponentActivity() {
         // ★ 必须先于一切初始化：主进程全局异常/日志捕捉，闪退也能留下栈与 logcat ★
         org.renpy.android.AppLogger.get(this).install()
         super.onCreate(savedInstanceState)
+        com.renpy.mobile.kernel.RenPyKernel.init(applicationContext)
 
         // 旧代码插件数据不迁移：首次运行新版时清理历史插件目录（含 ai_tool / DEX / 片段等）
         runCatching {

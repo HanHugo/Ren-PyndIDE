@@ -45,7 +45,8 @@ class ExtensionService(
 ) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val store = ExtStore(projectDir)
+    private val store: ExtStore = com.renpy.mobile.kernel.RenPyKernel.init(appContext)
+        .services.require(com.renpy.mobile.core.kernel.CoreServices.ExtStoreFactory).storeFor(projectDir)
 
     fun getMarketIndexUrl(): String = prefs.getString(KEY_MARKET_URL, "").orEmpty()
     fun setMarketIndexUrl(url: String) {
@@ -64,11 +65,15 @@ class ExtensionService(
 
     suspend fun setEnabled(id: String, enable: Boolean) = withContext(Dispatchers.IO) {
         store.setEnabled(id, enable)
+        com.renpy.mobile.kernel.RenPyKernel.publishExtensionChange(projectDir.canonicalPath, id, if (enable) "enabled" else "disabled")
     }
 
     suspend fun uninstall(id: String, force: Boolean): UninstallResult = withContext(Dispatchers.IO) {
         val modified = store.uninstall(id, forceRemoveModified = force)
-        if (modified.isEmpty()) UninstallResult.Done else UninstallResult.ModifiedFiles(modified)
+        if (modified.isEmpty()) {
+            com.renpy.mobile.kernel.RenPyKernel.publishExtensionChange(projectDir.canonicalPath, id, "uninstalled")
+            UninstallResult.Done
+        } else UninstallResult.ModifiedFiles(modified)
     }
 
     suspend fun inspectUri(uri: Uri): PendingInstall = withContext(Dispatchers.IO) {
@@ -168,6 +173,7 @@ class ExtensionService(
             // 落盘前基于最新磁盘状态重新体检，避免预览期间用户改动文件
             val freshReport = ExtLinter.analyze(pending.pkg, projectDir, installedRuntimeIds())
             store.install(pending.pkg, freshReport, allowPureScriptsOnly)
+            com.renpy.mobile.kernel.RenPyKernel.publishExtensionChange(projectDir.canonicalPath, pending.pkg.manifest.id, "installed")
             pending.pkg.gameFiles.map { it.targetRelPath }
         }
 

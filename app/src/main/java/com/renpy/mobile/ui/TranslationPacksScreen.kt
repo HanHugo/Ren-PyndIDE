@@ -111,7 +111,7 @@ fun TranslationPacksScreen(onBack: () -> Unit) {
                 val pack = TranslationPack(
                     code = Strings.effectiveCode,
                     name = t("翻译模板"),
-                    entries = Strings.dict,
+                    entries = Strings.fullSourceTemplate(),
                 )
                 context.contentResolver.openOutputStream(uri).use { out ->
                     requireNotNull(out) { t("无法写入文件") }

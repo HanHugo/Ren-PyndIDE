@@ -102,7 +102,7 @@ object ApkBuilder {
             val sdkBase = EngineBridge.sdkBase(context)
                 ?: return@withContext BuildResult(false, t("未找到 Ren'Py SDK"))
             val raptBase = findRaptDir(context)
-                ?: return@withContext BuildResult(false, t("未找到 RAPT（rapt.zip 未安装或解压异常）"))
+                ?: return@withContext BuildResult(false, t("未安装 RAPT 打包工具：请到「设置 → SDK 管理」下载安装 Android 打包工具 RAPT（约 69MB）"))
             if (!File(raptBase, "buildlib/rapt/build.py").exists()) {
                 return@withContext BuildResult(false, t("RAPT 目录不完整：缺少 buildlib/rapt/build.py"))
             }

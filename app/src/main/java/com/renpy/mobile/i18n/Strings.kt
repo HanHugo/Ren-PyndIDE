@@ -146,12 +146,41 @@ object Strings {
             .sortedBy { it.name }
     }
 
-    /** 源语言（简中）条目数，用于计算覆盖率。用 tools/i18n_align.py 统计源码 t() 去重 key 得到。 */
-    fun sourceEntryCount(): Int = 698
+    @Volatile private var sourceKeysCache: List<String>? = null
 
-    /** 某个包相对源语言的覆盖率（0f..1f）。 */
-    fun coverageOf(pack: TranslationPack): Float =
-        (pack.entries.size.toFloat() / sourceEntryCount().coerceAtLeast(1)).coerceIn(0f, 1f)
+    /** 源码中真实出现的字符串字面量 t()/tr() key 集合（来自 assets/translations/source_keys.json）。 */
+    private fun sourceKeys(): List<String> {
+        sourceKeysCache?.let { return it }
+        val loaded = try {
+            val ctx = appContext ?: return emptyList()
+            ctx.assets.open("${TranslationPack.ASSETS_DIR}/source_keys.json").bufferedReader().use { it.readText() }.let { raw ->
+                val arr = org.json.JSONArray(raw)
+                List(arr.length()) { i -> arr.getString(i) }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        sourceKeysCache = loaded
+        return loaded
+    }
+
+    fun sourceEntryCount(): Int = sourceKeys().size
+
+    /** 真实覆盖率：仅统计包内命中源码现有 key 的条目 / 源码总 key 数（过期死 key 不计入，杜绝 >100% 假满覆盖）。 */
+    fun coverageOf(pack: TranslationPack): Float {
+        val src = sourceKeys()
+        if (src.isEmpty()) return 0f
+        val srcSet = src.toSet()
+        val matched = pack.entries.keys.count { it in srcSet }
+        return (matched.toFloat() / src.size).coerceIn(0f, 1f)
+    }
+
+    /** 导出完整翻译模板：包含全部源码 key（已有译文填入译文，未译 key 回填中文原文作为键名提示）。 */
+    fun fullSourceTemplate(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (k in sourceKeys()) out[k] = _dict.value[k] ?: k
+        return out
+    }
 
     /** 系统语言是否已变化；变化时调用 reload 即可刷新（AUTO 模式）。 */
     fun refreshIfSystemLanguageChanged(): Boolean {

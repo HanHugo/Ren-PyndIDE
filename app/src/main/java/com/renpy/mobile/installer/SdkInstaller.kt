@@ -140,6 +140,9 @@ object SdkInstaller {
     /** 三个组件是否全部安装完成（供 Service 判断收尾）。 */
     fun isAllInstalled(): Boolean = COMPONENTS.all { isComponentInstalled(it) }
 
+    /** 进入 IDE 所需的最低核心包：仅 SDK 核心（RAPT 打包工具与原生符号库可按需后装）。 */
+    fun isCoreToolchainInstalled(): Boolean = isComponentInstalled("sdk")
+
     /** 由 StateFlow 派生的"全部安装完成"——UI 门槛应当用这个，保证随状态刷新。 */
     fun allInstalledFromState(current: List<ComponentState>): Boolean =
         current.size == COMPONENTS.size && current.all { it.phase == Phase.INSTALLED }

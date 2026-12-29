@@ -35,6 +35,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -133,6 +134,17 @@ fun EditorScreen(
     // ── 真实文件系统状态 ──
     var treeVersion by remember { mutableIntStateOf(0) }
     val tree = remember(project.path, treeVersion) { ProjectManager.projectTree(project) }
+    // 订阅微内核事件总线：扩展安装/启停/卸载后文件树自动刷新，无需重进编辑器
+    DisposableEffect(project.path) {
+        val sub = com.renpy.mobile.kernel.RenPyKernel.get().events.subscribe(
+            com.renpy.mobile.core.kernel.ExtensionLifecycleEvent::class.java,
+        ) { ev ->
+            val e = ev as com.renpy.mobile.core.kernel.ExtensionLifecycleEvent
+            val same = runCatching { File(e.projectPath).canonicalPath == File(project.path).canonicalPath }.getOrDefault(false)
+            if (same) scope.launch(Dispatchers.Main) { treeVersion++ }
+        }
+        onDispose { sub.cancel() }
+    }
     val tabs = remember { mutableStateListOf<CodeTab>() }
     val logs = remember { mutableStateListOf<LogEntry>() }
     // 分块加载：每个标签独立追踪"是否正在加载下一块"，按 path 记录

@@ -126,7 +126,7 @@ fun isSetupComplete(context: Context): Boolean {
         .getBoolean(KEY_SETUP_DONE, false)
     if (done) return true
     // 兼容：权限已给且 SDK 已装（可能来自旧版），直接视为完成并补写标记
-    val envReady = com.renpy.mobile.installer.SdkInstaller.isAllInstalled()
+    val envReady = com.renpy.mobile.installer.SdkInstaller.isCoreToolchainInstalled()
     if (hasFileAccess(context) && envReady) {
         markSetupComplete(context)
         return true
@@ -145,8 +145,8 @@ private data class ToolItem(val id: String, val name: String, val size: String, 
 /** 与 SdkInstaller.COMPONENTS 一一对应的官方真实包展示数据。 */
 private val TOOL_ITEMS = listOf(
     ToolItem("sdk", t("Ren'Py SDK 核心"), "156 MiB", t("引擎与桌面运行时"), Icons.Filled.Memory),
-    ToolItem("rapt", t("Android 打包工具 RAPT"), "69 MiB", t("APK 打包工具链"), Icons.Filled.Build),
-    ToolItem("native", t("原生符号库"), "88 MiB", t("原生层调试支持"), Icons.Filled.Hardware),
+    ToolItem("rapt", t("Android 打包工具 RAPT"), "69 MiB", t("打包 APK 时需要（也可稍后在设置按需安装）"), Icons.Filled.Build),
+    ToolItem("native", t("原生符号库"), "88 MiB", t("可选调试支持，不装不影响使用"), Icons.Filled.Hardware),
 )
 
 private fun formatSpeed(bps: Long): String = when {
@@ -209,6 +209,7 @@ fun SetupWizard(onEnter: () -> Unit) {
     val installerStates by com.renpy.mobile.installer.SdkInstaller.states.collectAsState()
     // 门槛完全由 StateFlow 派生，状态一到 INSTALLED 立即刷新，避免读 prefs/文件的时序问题
     val toolchainDone = com.renpy.mobile.installer.SdkInstaller.allInstalledFromState(installerStates)
+    val sdkCoreReady = installerStates.firstOrNull { it.id == "sdk" }?.phase == com.renpy.mobile.installer.SdkInstaller.Phase.INSTALLED
 
     // 低版本走运行时权限；高版本走 MANAGE_EXTERNAL_STORAGE 设置页
     val requestPermission = rememberLauncherForActivityResult(
@@ -240,10 +241,10 @@ fun SetupWizard(onEnter: () -> Unit) {
     val canAdvance = when (current) {
         WizardStep.WELCOME -> true
         WizardStep.PERMISSION -> fileGranted
-        WizardStep.TOOLCHAIN -> toolchainDone
+        WizardStep.TOOLCHAIN -> sdkCoreReady
     }
-    // 最后一步（环境）完成即视为初始化完成
-    val allDone = fileGranted && toolchainDone
+    // 核心 SDK 就绪即可进入 IDE；RAPT 与原生符号可在需要打包时按需下载
+    val allDone = fileGranted && sdkCoreReady
 
     fun advance() {
         if (step < WizardStep.entries.lastIndex) step++
@@ -661,7 +662,7 @@ private fun ToolchainStep(
         StepHeading(
             eyebrow = t("第 2 步 · 共 3 步"),
             title = t("开发环境"),
-            desc = t("从 Ren'Py 官方站拉取编译所需的 SDK 组件，独立存放于应用私有目录，不占用系统全局环境，也不会撑大安装包体。"),
+            desc = t("核心 SDK 安装完成后即可进入 IDE；RAPT（打包 APK 用）与原生符号库可稍后在「设置 → SDK 管理」按需下载，无需首启全部拉取。"),
         )
         Spacer(Modifier.height(30.dp))
 
