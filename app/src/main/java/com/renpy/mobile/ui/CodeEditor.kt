@@ -209,6 +209,11 @@ fun CodeEditor(
     // 等宽字体单字符约 0.6em，乘 0.72 留余量；左右各 12dp padding
     val gutterWidth = (digits * 0.72f * fontSizeSp + 24f).dp
 
+    fun updateText(newValue: TextFieldValue) {
+        fieldValue = newValue
+        if (newValue.text != code) onCodeChange(newValue.text)
+    }
+
     val scope = rememberCoroutineScope()
 
     // ── 查找 / 替换 / 跳行真实状态（按文件隔离） ──
@@ -337,11 +342,6 @@ fun CodeEditor(
                 )
             }.getOrNull()
         }
-    }
-
-    fun updateText(newValue: TextFieldValue) {
-        fieldValue = newValue
-        if (newValue.text != code) onCodeChange(newValue.text)
     }
 
     fun copySelection() {
