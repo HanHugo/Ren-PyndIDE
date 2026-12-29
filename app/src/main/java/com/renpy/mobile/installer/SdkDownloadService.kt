@@ -27,13 +27,16 @@ class SdkDownloadService : Service() {
     private val notificationManager by lazy {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     }
+    private var coreOnlyMode = false
 
     companion object {
         private const val CHANNEL_ID = "sdk_download"
         private const val NOTIF_ID = 1001
+        private const val EXTRA_CORE_ONLY = "extra_core_only"
 
-        fun start(context: Context) {
+        fun start(context: Context, coreOnly: Boolean = false) {
             val intent = Intent(context, SdkDownloadService::class.java)
+                .putExtra(EXTRA_CORE_ONLY, coreOnly)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
@@ -47,7 +50,8 @@ class SdkDownloadService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // 关键：服务常驻时再次 start() 只会走这里，不会走 onCreate。
         // 暂停后点"继续/重试"正是这个场景——每次都尝试启动尚未安装的组件。
-        SdkInstaller.installAll()
+        coreOnlyMode = intent?.getBooleanExtra(EXTRA_CORE_ONLY, false) ?: false
+        if (coreOnlyMode) SdkInstaller.installCoreOnly() else SdkInstaller.installAll()
         return START_STICKY
     }
 
@@ -68,8 +72,25 @@ class SdkDownloadService : Service() {
                         it.phase == SdkInstaller.Phase.EXTRACTING
                 }
                 if (active == null) {
-                    // 无进行中任务：若已全部装完则收尾通知并停止服务
-                    if (SdkInstaller.isAllInstalled()) {
+                    // 无进行中任务：按当前模式判断是否已完成并停止服务
+                    if (coreOnlyMode) {
+                        val corePhase = states.firstOrNull { it.id == "sdk" }?.phase
+                        if (SdkInstaller.isCoreToolchainInstalled()) {
+                            notificationManager.notify(
+                                NOTIF_ID,
+                                NotificationCompat.Builder(this@SdkDownloadService, CHANNEL_ID)
+                                    .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                                    .setContentTitle(t("核心环境已就绪"))
+                                    .setContentText("${SdkInstaller.SDK_VERSION} · 核心运行库安装完成")
+                                    .setOngoing(false)
+                                    .build(),
+                            )
+                            stopSelf()
+                        } else if (corePhase == SdkInstaller.Phase.FAILED || corePhase == SdkInstaller.Phase.PAUSED) {
+                            // 失败/暂停交给应用内状态展示与重试，不残留常驻通知
+                            stopSelf()
+                        }
+                    } else if (SdkInstaller.isAllInstalled()) {
                         notificationManager.notify(
                             NOTIF_ID,
                             NotificationCompat.Builder(this@SdkDownloadService, CHANNEL_ID)

@@ -162,10 +162,15 @@ object SdkInstaller {
      * 顺序安装所有尚未安装的组件。幂等：已有活动任务时直接返回。
      * 注意：暂停后继续、失败后重试都调用本方法；调用方可显式调，Service 的 onStartCommand 也会调。
      */
-    fun installAll() {
+    fun installAll() = startInstall(targetIds = null)
+
+    /** 仅安装核心 SDK（首启引导用）：绝不连带下载 RAPT 与原生符号库。 */
+    fun installCoreOnly() = startInstall(targetIds = setOf("sdk"))
+
+    private fun startInstall(targetIds: Set<String>?) {
         if (masterJob?.isActive == true) return
         masterJob = scope.launch {
-            for (c in COMPONENTS.filterNot { isComponentInstalled(it) }) {
+            for (c in COMPONENTS.filter { (targetIds == null || it.id in targetIds) && !isComponentInstalled(it) }) {
                 coroutineContext.ensureActive()
                 try {
                     doInstall(c)
@@ -192,11 +197,12 @@ object SdkInstaller {
         }
     }
 
-    /** 把失败/暂停项重置为 IDLE，供 installAll 重新启动（从 .part 续传）。 */
-    fun retryFailed() {
+    /** 把失败/暂停项重置为 IDLE（onlyIds 非空时只重置指定组件），供重新启动（从 .part 续传）。 */
+    fun retryFailed(onlyIds: Set<String>? = null) {
         _states.value = _states.value.map { s ->
-            if (s.phase == Phase.FAILED || s.phase == Phase.PAUSED) s.copy(phase = Phase.IDLE, error = null)
-            else s
+            if ((s.phase == Phase.FAILED || s.phase == Phase.PAUSED) && (onlyIds == null || s.id in onlyIds)) {
+                s.copy(phase = Phase.IDLE, error = null)
+            } else s
         }
     }
 

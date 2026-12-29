@@ -13,8 +13,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
@@ -22,6 +20,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,16 +30,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBars
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,19 +48,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Hardware
-import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -69,39 +71,39 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.renpy.mobile.installer.SdkDownloadService
+import com.renpy.mobile.installer.SdkInstaller
 import com.renpy.mobile.i18n.t
 import com.renpy.mobile.ui.theme.roundedShape
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Ren'PyndIDE 首次启动向导 —— Material 3 Expressive
-// 3 步：欢迎 Hero → 真实文件访问权限 → 工具链环境
-// 全部完成才解锁「进入 IDE」；无跳过入口，引导为强制流程。
-// 状态记录：权限已授予 + 环境已安装后，下次启动不再弹出向导。
-// 所有动画走 motionScheme；ANIMATOR_DURATION_SCALE=0 时降级为 snap。
+// Ren'PyndIDE 首次启动向导 —— Material 3 Expressive（重做版）
+// 3 步：欢迎 Bento → 项目文件权限 → 仅核心运行环境
+// 首启只安装 Ren'Py SDK 核心（RAPT 与原生符号库留给「设置 → SDK 管理」按需安装），
+// 核心就绪立即解锁「进入 IDE」，主操作固定在底部操作区。
 // ─────────────────────────────────────────────────────────────────────────────
 
 private enum class WizardStep(val label: String) {
@@ -110,23 +112,23 @@ private enum class WizardStep(val label: String) {
     TOOLCHAIN(t("环境")),
 }
 
-/** 向导相关的持久化键（与本文件配套的 SharedPreferences）。 */
 private const val WIZARD_PREFS = "renpyndide_wizard"
 private const val KEY_SETUP_DONE = "setup_done"
 
-/**
- * 是否已经完成过初始化（权限 + 环境就绪）。
- * MainActivity 启动时据此决定直接进入主页还是显示向导。
- *
- * 判定优先用持久化标记；若标记未写但客观条件已满足（老用户升级场景），
- * 也视为已完成，避免重复弹引导。
- */
+private val SuccessBg = Color(0xFFD7F4E4)
+private val SuccessFg = Color(0xFF145A38)
+private val SuccessBadgeFg = Color(0xFF1C7C4E)
+private val WarnBg = Color(0xFFFFF0D1)
+private val WarnFg = Color(0xFF8A5300)
+private val NeutralBadgeBg = Color(0xFFEEF0F6)
+private val NeutralBadgeFg = Color(0xFF555668)
+
 fun isSetupComplete(context: Context): Boolean {
     val done = context.getSharedPreferences(WIZARD_PREFS, Context.MODE_PRIVATE)
         .getBoolean(KEY_SETUP_DONE, false)
     if (done) return true
-    // 兼容：权限已给且 SDK 已装（可能来自旧版），直接视为完成并补写标记
-    val envReady = com.renpy.mobile.installer.SdkInstaller.isCoreToolchainInstalled()
+    // 兼容：权限已给且核心 SDK 已装（可能来自旧版），直接视为完成并补写标记
+    val envReady = SdkInstaller.isCoreToolchainInstalled()
     if (hasFileAccess(context) && envReady) {
         markSetupComplete(context)
         return true
@@ -134,20 +136,17 @@ fun isSetupComplete(context: Context): Boolean {
     return false
 }
 
-/** 写入「初始化已完成」标记。 */
 fun markSetupComplete(context: Context) {
     context.getSharedPreferences(WIZARD_PREFS, Context.MODE_PRIVATE)
         .edit().putBoolean(KEY_SETUP_DONE, true).apply()
 }
 
-private data class ToolItem(val id: String, val name: String, val size: String, val desc: String, val icon: ImageVector)
-
-/** 与 SdkInstaller.COMPONENTS 一一对应的官方真实包展示数据。 */
-private val TOOL_ITEMS = listOf(
-    ToolItem("sdk", t("Ren'Py SDK 核心"), "156 MiB", t("引擎与桌面运行时"), Icons.Filled.Memory),
-    ToolItem("rapt", t("Android 打包工具 RAPT"), "69 MiB", t("打包 APK 时需要（也可稍后在设置按需安装）"), Icons.Filled.Build),
-    ToolItem("native", t("原生符号库"), "88 MiB", t("可选调试支持，不装不影响使用"), Icons.Filled.Hardware),
-)
+private fun formatBytes(bytes: Long): String = when {
+    bytes >= 1024 * 1024 * 1024 -> "%.2f GB".format(bytes / (1024.0 * 1024 * 1024))
+    bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
+    bytes >= 1024 -> "%.0f KB".format(bytes / 1024.0)
+    else -> "$bytes B"
+}
 
 private fun formatSpeed(bps: Long): String = when {
     bps <= 0 -> ""
@@ -155,7 +154,6 @@ private fun formatSpeed(bps: Long): String = when {
     else -> "%.0f KB/s".format(bps / 1024f)
 }
 
-/** 是否已获得项目文件访问能力（按系统版本分支）。 */
 private fun hasFileAccess(context: Context): Boolean =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Environment.isExternalStorageManager()
@@ -165,7 +163,6 @@ private fun hasFileAccess(context: Context): Boolean =
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-/** 当前设备是否关闭了动画（系统「移除动画」）。 */
 private fun reduceMotion(context: Context): Boolean =
     try {
         Settings.Global.getFloat(
@@ -175,7 +172,6 @@ private fun reduceMotion(context: Context): Boolean =
         false
     }
 
-/** 空间弹簧 spec：可中断、按尺寸分级；Reduce Motion 时 snap。 */
 @Composable
 private fun <T> mSpatial(reduced: Boolean, slow: Boolean = false): FiniteAnimationSpec<T> {
     val scheme = MaterialTheme.motionScheme
@@ -183,7 +179,6 @@ private fun <T> mSpatial(reduced: Boolean, slow: Boolean = false): FiniteAnimati
     return if (slow) scheme.slowSpatialSpec() else scheme.defaultSpatialSpec()
 }
 
-/** 效果 spec：用于颜色/透明度；Reduce Motion 时 snap。 */
 @Composable
 private fun <T> mEffects(reduced: Boolean): FiniteAnimationSpec<T> {
     val scheme = MaterialTheme.motionScheme
@@ -206,12 +201,11 @@ fun SetupWizard(onEnter: () -> Unit) {
     var fileGranted by remember { mutableStateOf(hasFileAccess(context)) }
 
     // SDK 安装真实状态（由前台服务/协程驱动）
-    val installerStates by com.renpy.mobile.installer.SdkInstaller.states.collectAsState()
-    // 门槛完全由 StateFlow 派生，状态一到 INSTALLED 立即刷新，避免读 prefs/文件的时序问题
-    val toolchainDone = com.renpy.mobile.installer.SdkInstaller.allInstalledFromState(installerStates)
-    val sdkCoreReady = installerStates.firstOrNull { it.id == "sdk" }?.phase == com.renpy.mobile.installer.SdkInstaller.Phase.INSTALLED
+    val installerStates by SdkInstaller.states.collectAsState()
+    val coreState = installerStates.firstOrNull { it.id == "sdk" }
+    val corePhase = coreState?.phase ?: SdkInstaller.Phase.IDLE
+    val sdkCoreReady = corePhase == SdkInstaller.Phase.INSTALLED
 
-    // 低版本走运行时权限；高版本走 MANAGE_EXTERNAL_STORAGE 设置页
     val requestPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted -> fileGranted = granted || hasFileAccess(context) }
@@ -227,7 +221,6 @@ fun SetupWizard(onEnter: () -> Unit) {
         }
     }
 
-    // 从系统设置返回后，重新检测权限真实状态
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -237,68 +230,80 @@ fun SetupWizard(onEnter: () -> Unit) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val current = WizardStep.entries[step]
-    val canAdvance = when (current) {
-        WizardStep.WELCOME -> true
-        WizardStep.PERMISSION -> fileGranted
-        WizardStep.TOOLCHAIN -> sdkCoreReady
-    }
-    // 核心 SDK 就绪即可进入 IDE；RAPT 与原生符号可在需要打包时按需下载
-    val allDone = fileGranted && sdkCoreReady
+    val slideSpec: FiniteAnimationSpec<IntOffset> = mSpatial(reduced, slow = true)
+    val fadeSpec: FiniteAnimationSpec<Float> = mEffects(reduced)
 
-    fun advance() {
-        if (step < WizardStep.entries.lastIndex) step++
-    }
-
+    val glowPrimary = MaterialTheme.colorScheme.primary
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        // 顶部品牌光晕（Expressive 氛围层）
-        HeroGlow(reduced = reduced)
+        // 极淡顶部氛围色（不压正文）
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        glowPrimary.copy(alpha = 0.10f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.2f, size.height * 0.04f),
+                    radius = size.minDimension * 0.95f,
+                ),
+            )
+        }
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsSafe(),
         ) {
-            // ── 顶部：品牌 + 步骤进度 ──
+            // ── 顶部：品牌小标 + 步骤计数胶囊 ──
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .padding(horizontal = 22.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BrandMark(modifier = Modifier.size(34.dp))
-                Spacer(Modifier.weight(1f))
+                BrandMark(modifier = Modifier.size(22.dp), animate = false)
+                Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "${step + 1} / ${WizardStep.entries.size}",
-                    style = MaterialTheme.typography.labelLargeEmphasized,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = t("初始设置"),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
+                Spacer(Modifier.weight(1f))
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                ) {
+                    Text(
+                        text = "${step + 1} / ${WizardStep.entries.size}",
+                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                }
             }
 
-            StepIndicator(
+            // ── 轻量步骤胶囊（已完成可点回） ──
+            StepPills(
                 currentIndex = step,
                 labels = WizardStep.entries.map { it.label },
-                reduced = reduced,
-                onSelect = { index -> if (index <= step) step = index },
+                onSelect = { index -> if (index < step) step = index },
             )
 
-    // ── 步骤内容（全屏切换：slow spatial + fade）──
-    // spec 必须在 composable 上下文计算（transitionSpec lambda 非 composable）
-    val slideSpec: FiniteAnimationSpec<IntOffset> = mSpatial(reduced, slow = true)
-    val fadeSpec: FiniteAnimationSpec<Float> = mEffects(reduced)
-    AnimatedContent(
-        targetState = step,
-        modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth(),
-        transitionSpec = {
-            (slideInHorizontally(slideSpec) { it / 8 } + fadeIn(fadeSpec)) togetherWith
-                (slideOutHorizontally(slideSpec) { -it / 8 } + fadeOut(fadeSpec))
-        },
+            AnimatedContent(
+                targetState = step,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                transitionSpec = {
+                    (slideInHorizontally(slideSpec) { it / 10 } + fadeIn(fadeSpec)) togetherWith
+                        (slideOutHorizontally(slideSpec) { -it / 10 } + fadeOut(fadeSpec))
+                },
                 label = "wizardStep",
             ) { index ->
                 val contentModifier = Modifier
@@ -309,644 +314,777 @@ fun SetupWizard(onEnter: () -> Unit) {
 
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     when (WizardStep.entries[index]) {
-                        WizardStep.WELCOME -> WelcomeStep(contentModifier, reduced)
+                        WizardStep.WELCOME -> WelcomeStep(contentModifier)
                         WizardStep.PERMISSION -> PermissionStep(
                             modifier = contentModifier,
                             granted = fileGranted,
-                            reduced = reduced,
                             onRequest = { requestFileAccess() },
                         )
                         WizardStep.TOOLCHAIN -> ToolchainStep(
                             modifier = contentModifier,
-                            states = installerStates,
-                            reduced = reduced,
+                            state = coreState,
                         )
                     }
                 }
             }
 
-            // ── 底部导航 ──
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (step > 0) {
-                    Button(
-                        onClick = { step-- },
-                        shape = roundedShape(18.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(),
-                        modifier = Modifier.height(54.dp),
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(t("上一步"))
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                Button(
-                    onClick = {
-                        if (current == WizardStep.TOOLCHAIN && allDone) {
-                            markSetupComplete(context)
-                            onEnter()
-                        } else advance()
-                    },
-                    enabled = canAdvance,
-                    shape = roundedShape(18.dp),
-                    modifier = Modifier
-                        .height(54.dp)
-                        .defaultMinSize(minWidth = 130.dp),
-                ) {
-                    Text(
-                        when {
-                            current == WizardStep.TOOLCHAIN -> t("进入 IDE")
-                            current == WizardStep.WELCOME -> t("开始设置")
-                            else -> t("下一步")
-                        },
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null)
-                }
-            }
+            // ── 固定底部主操作区 ──
+            WizardBottomBar(
+                step = step,
+                fileGranted = fileGranted,
+                corePhase = corePhase,
+                coreDownloaded = coreState?.downloaded ?: 0L,
+                coreTotal = coreState?.total ?: 0L,
+                onBack = { if (step > 0) step-- },
+                onNext = { if (step < WizardStep.entries.lastIndex) step++ },
+                onEnter = {
+                    markSetupComplete(context)
+                    onEnter()
+                },
+            )
         }
     }
 }
 
-/** 顶部 pill 分段步骤指示器：当前段更宽、强调，点击可回退到已完成步骤。 */
+/** 轻量步骤胶囊：当前步骤实心圆序号 + 淡主色胶囊，已完成显示对勾，未来步骤素色。 */
 @Composable
-private fun StepIndicator(
+private fun StepPills(
     currentIndex: Int,
     labels: List<String>,
-    reduced: Boolean,
     onSelect: (Int) -> Unit,
 ) {
-    val barSpec: FiniteAnimationSpec<Float> = mSpatial(reduced)
-    val colorSpec: FiniteAnimationSpec<Color> = mEffects(reduced)
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 22.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         labels.forEachIndexed { index, label ->
-            val active = index == currentIndex
+            val current = index == currentIndex
             val done = index < currentIndex
-            val weight by animateFloatAsState(
-                targetValue = if (active) 1.6f else 1f,
-                animationSpec = barSpec,
-                label = "stepWeight",
-            )
-            val barColor by animateColorAsState(
-                targetValue = when {
-                    active || done -> MaterialTheme.colorScheme.primary
-                    else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                },
-                animationSpec = colorSpec,
-                label = "stepColor",
-            )
-            Column(
+            val bg = when {
+                current -> MaterialTheme.colorScheme.primaryContainer
+                done -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.38f)
+                else -> Color.Transparent
+            }
+            val fg = when {
+                current -> MaterialTheme.colorScheme.onPrimaryContainer
+                done -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+            }
+            Row(
                 modifier = Modifier
-                    .weight(weight)
-                    .clip(RoundedCornerShape(50))
+                    .weight(1f)
+                    .height(34.dp)
+                    .clip(CircleShape)
+                    .background(bg)
                     .clickable(enabled = done) { onSelect(index) }
-                    .padding(vertical = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                    .padding(horizontal = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = label,
-                    style = if (active) MaterialTheme.typography.labelLargeEmphasized
-                    else MaterialTheme.typography.labelMedium,
-                    color = if (active || done) MaterialTheme.colorScheme.onSurface
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(barColor),
+                        .size(19.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (current || done) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surfaceContainerHighest
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (done) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    } else {
+                        Text(
+                            text = "${index + 1}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (current) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    fontSize = 12.5.sp,
+                    fontWeight = if (current) FontWeight.Bold else FontWeight.Medium,
+                    color = fg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
 }
 
-/** 背景光晕：primary / tertiary 径向渐变，spring 入场淡入。 */
 @Composable
-private fun HeroGlow(reduced: Boolean) {
-    val primary = MaterialTheme.colorScheme.primary
-    val tertiary = MaterialTheme.colorScheme.tertiary
-    val spec: FiniteAnimationSpec<Float> = mSpatial(reduced, slow = true)
-    var started by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { started = true }
-    val appear by animateFloatAsState(
-        targetValue = if (started) 1f else 0f,
-        animationSpec = spec,
-        label = "glowAppear",
-    )
-    Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer { alpha = appear },
+private fun StepHeading(eyebrow: String, title: String, desc: String) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
     ) {
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(primary.copy(alpha = 0.18f), Color.Transparent),
-                center = Offset(size.width * 0.28f, size.height * 0.10f),
-                radius = size.minDimension * 0.85f,
-            ),
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(tertiary.copy(alpha = 0.14f), Color.Transparent),
-                center = Offset(size.width * 0.92f, size.height * 0.32f),
-                radius = size.minDimension * 0.75f,
-            ),
+        Text(
+            text = eyebrow,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary,
         )
     }
+    Spacer(Modifier.height(12.dp))
+    Text(
+        text = title,
+        fontSize = 30.sp,
+        lineHeight = 38.sp,
+        fontWeight = FontWeight.ExtraBold,
+        letterSpacing = (-0.5).sp,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(Modifier.height(10.dp))
+    Text(
+        text = desc,
+        fontSize = 14.5.sp,
+        lineHeight = 22.sp,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
-/** 步骤 0：品牌标识 + 产品名 + 简短介绍，说明这个 IDE 能做什么。 */
+/** 步骤 1：欢迎页 —— 品牌小徽章 + 非对称 Bento 能力宫格。 */
 @Composable
-private fun WelcomeStep(modifier: Modifier, reduced: Boolean) {
-    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Spacer(Modifier.height(44.dp))
-        BrandMark(modifier = Modifier.size(104.dp))
-        Spacer(Modifier.height(28.dp))
-        EnterBox(delayMs = 80) {
-            Text(
-                text = "Ren'PyndIDE",
-                style = MaterialTheme.typography.displaySmallEmphasized,
-                color = MaterialTheme.colorScheme.primary,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Spacer(Modifier.height(14.dp))
-        EnterBox(delayMs = 140) {
-            Text(
-                text = t("在手机上编写、编译并打包 Ren'Py 视觉小说"),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Spacer(Modifier.height(28.dp))
-        EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 200) {
+private fun WelcomeStep(modifier: Modifier) {
+    Column(modifier = modifier) {
+        Spacer(Modifier.height(12.dp))
+        EnterBox {
             Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = roundedShape(24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.size(68.dp),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
             ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    WelcomeFeature(Icons.Filled.Folder, t("创建与管理项目"), t("集中管理你的 Ren'Py 项目与脚本文件。"))
-                    Spacer(Modifier.height(18.dp))
-                    WelcomeFeature(Icons.Filled.Build, t("设备端编译"), t("内置 Ren'Py 引擎，直接在手机上编译预览。"))
-                    Spacer(Modifier.height(18.dp))
-                    WelcomeFeature(Icons.Filled.Extension, t("打包成 APK"), t("下载工具链，把游戏打包为 Android 应用。"))
+                Box(contentAlignment = Alignment.Center) {
+                    BrandMark(modifier = Modifier.size(36.dp), animate = true)
                 }
             }
         }
+        Spacer(Modifier.height(18.dp))
+        EnterBox(delayMs = 40) {
+            StepHeading(
+                eyebrow = "Ren'PyndIDE",
+                title = t("把视觉小说创作\n装进口袋"),
+                desc = t("在手机上编写脚本、运行游戏、调用 AI 助手并打包 APK，不需要电脑。"),
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                BentoCell(
+                    modifier = Modifier.weight(1f),
+                    title = t("专业脚本编辑"),
+                    desc = t("语法高亮、补全与快速跳转"),
+                    icon = Icons.Outlined.Code,
+                    iconBg = Color(0xFFE3E2FF),
+                    iconFg = Color(0xFF4A4AC9),
+                )
+                BentoCell(
+                    modifier = Modifier.weight(1f),
+                    title = t("设备端直接运行"),
+                    desc = t("改完剧本立刻预览效果"),
+                    icon = Icons.Outlined.PlayArrow,
+                    iconBg = SuccessBg,
+                    iconFg = SuccessBadgeFg,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                BentoCell(
+                    modifier = Modifier.weight(1f),
+                    title = t("AI 项目助手"),
+                    desc = t("读懂并修改整个项目"),
+                    icon = Icons.Outlined.AutoAwesome,
+                    iconBg = Color(0xFFFBE4D2),
+                    iconFg = Color(0xFFB45309),
+                )
+                BentoCell(
+                    modifier = Modifier.weight(1f),
+                    title = t("打包成 APK"),
+                    desc = t("直接生成安卓安装包"),
+                    icon = Icons.Outlined.Android,
+                    iconBg = Color(0xFFE3E2FF),
+                    iconFg = Color(0xFF4A4AC9),
+                )
+            }
+        }
+        Spacer(Modifier.height(24.dp))
     }
 }
 
-/** 欢迎页的一条能力介绍：图标 + 标题 + 一行说明。 */
 @Composable
-private fun WelcomeFeature(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, desc: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
+private fun BentoCell(
+    modifier: Modifier,
+    title: String,
+    desc: String,
+    icon: ImageVector,
+    iconBg: Color,
+    iconFg: Color,
+) {
+    Surface(
+        modifier = modifier.height(132.dp),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+    ) {
+        Column(
             modifier = Modifier
-                .size(40.dp)
-                .clip(roundedShape(12.dp))
-                .background(MaterialTheme.colorScheme.secondaryContainer),
-            contentAlignment = Alignment.Center,
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(22.dp))
-        }
-        Spacer(Modifier.width(14.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
-            Spacer(Modifier.height(2.dp))
-            Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(iconBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, contentDescription = null, tint = iconFg, modifier = Modifier.size(22.dp))
+            }
+            Column {
+                Text(
+                    text = title,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = desc,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
 
-/** 步骤 1：真实文件访问权限。 */
+/** 步骤 2：权限页 —— 状态徽章 + 三项用途说明 + 面板内置授权按钮。 */
 @Composable
 private fun PermissionStep(
     modifier: Modifier,
     granted: Boolean,
-    reduced: Boolean,
     onRequest: () -> Unit,
 ) {
-    val tintSpec: FiniteAnimationSpec<Color> = mEffects(reduced)
-    val tint by animateColorAsState(
-        targetValue = if (granted) MaterialTheme.colorScheme.primary
-        else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tintSpec,
-        label = "permTint",
-    )
-
     Column(modifier = modifier) {
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(12.dp))
         StepHeading(
-            eyebrow = t("第 1 步 · 共 3 步"),
-            title = t("项目文件访问"),
-            desc = t("IDE 需要读取和写入你的 Ren'Py 项目目录，才能在设备上创建、编译与调试游戏。"),
+            eyebrow = t("第 2 步 · 项目目录权限"),
+            title = t("允许访问项目文件"),
+            desc = t("用于在设备上创建、读取和编译你的 Ren'Py 项目。"),
         )
-        Spacer(Modifier.height(30.dp))
+        Spacer(Modifier.height(22.dp))
 
-        EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 80) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = roundedShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Row(modifier = Modifier.padding(22.dp), verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
-                            .clip(roundedShape(18.dp))
-                            .background(
-                                if (granted) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceContainerHighest
-                            ),
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (granted) SuccessBg else MaterialTheme.colorScheme.surfaceContainerHigh),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            Icons.Filled.Security,
+                            imageVector = Icons.Outlined.Folder,
                             contentDescription = null,
-                            tint = if (granted) MaterialTheme.colorScheme.onPrimaryContainer else tint,
-                            modifier = Modifier.size(30.dp),
+                            tint = if (granted) SuccessBadgeFg else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(25.dp),
                         )
                     }
-                    Spacer(Modifier.width(18.dp))
+                    Spacer(Modifier.width(14.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            t("全部文件访问权限"),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            text = t("全部文件访问权限"),
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(3.dp))
                         Text(
-                            if (granted) t("已授予，可访问项目文件") else t("尚未授予 · 点击右侧按钮开启"),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = if (granted) t("已授予，可读写项目目录") else t("尚未授权，需前往系统设置开启"),
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
-                    if (granted) {
-                        DoneCheck(reduced)
+                    Spacer(Modifier.width(8.dp))
+                    Surface(shape = CircleShape, color = if (granted) SuccessBg else WarnBg) {
+                        Text(
+                            text = if (granted) t("已授权") else t("未授权"),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (granted) SuccessBadgeFg else WarnFg,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(18.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                )
+                Spacer(Modifier.height(14.dp))
+
+                val tips = listOf(
+                    t("创建与管理本地游戏工程"),
+                    t("读取图片、音频与脚本资源"),
+                    t("编译生成游戏预览与缓存"),
+                )
+                tips.forEach { tip ->
+                    Row(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(9.dp))
+                        Text(text = tip, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                if (!granted) {
+                    Spacer(Modifier.height(18.dp))
+                    Button(
+                        onClick = onRequest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Icon(Icons.Filled.Security, contentDescription = null, modifier = Modifier.size(19.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(text = t("去开启文件访问权限"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
-
         Spacer(Modifier.height(20.dp))
-        EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 140) {
-            Text(
-                text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
-                    t("在 Android 11 及以上，系统会打开「所有文件访问」设置页，请为 Ren'PyndIDE 开启该权限后返回。")
-                    else t("系统会弹出运行时权限请求，请允许「写入外部存储」以便管理项目文件。"),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        if (!granted) {
-            Spacer(Modifier.height(24.dp))
-            EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 200) {
-                Button(
-                    onClick = onRequest,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                    shape = roundedShape(18.dp),
-                ) {
-                    Text(t("授予访问权限"), style = MaterialTheme.typography.titleMediumEmphasized)
-                }
-            }
-        }
-        Spacer(Modifier.height(48.dp))
     }
 }
 
-/** 步骤 2：工具链环境（真实下载：Ren'Py 官方站 SDK 组件）。 */
+/** 步骤 3：核心环境 —— 只呈现并只安装核心 SDK 这一个组件。 */
 @Composable
 private fun ToolchainStep(
     modifier: Modifier,
-    states: List<com.renpy.mobile.installer.SdkInstaller.ComponentState>,
-    reduced: Boolean,
+    state: SdkInstaller.ComponentState?,
 ) {
-    val context = LocalContext.current
-    val installer = com.renpy.mobile.installer.SdkInstaller
-    val allInstalled = installer.allInstalledFromState(states)
-    val anyRunning = states.any {
-        it.phase == com.renpy.mobile.installer.SdkInstaller.Phase.DOWNLOADING ||
-            it.phase == com.renpy.mobile.installer.SdkInstaller.Phase.VERIFYING ||
-            it.phase == com.renpy.mobile.installer.SdkInstaller.Phase.EXTRACTING
-    }
-    val anyFailed = states.any { it.phase == com.renpy.mobile.installer.SdkInstaller.Phase.FAILED }
+    val coreComp = SdkInstaller.COMPONENTS.first { it.id == "sdk" }
+    val phase = state?.phase ?: SdkInstaller.Phase.IDLE
+    val done = phase == SdkInstaller.Phase.INSTALLED
+    val running = phase == SdkInstaller.Phase.DOWNLOADING ||
+        phase == SdkInstaller.Phase.VERIFYING ||
+        phase == SdkInstaller.Phase.EXTRACTING
 
-    // 总体进度 = 各组件 downloaded/total 的加权平均
-    val overall = if (states.isEmpty()) 0f else states.map { s ->
-        if (s.total > 0) (s.downloaded.toFloat() / s.total).coerceIn(0f, 1f) else 0f
-    }.average().toFloat()
+    val fraction = if (done) 1f else if (state != null && state.total > 0) {
+        (state.downloaded.toFloat() / state.total).coerceIn(0f, 1f)
+    } else 0f
+    val pct = (fraction * 100).toInt()
+
+    val stateTitle = when (phase) {
+        SdkInstaller.Phase.DOWNLOADING -> t("正在下载核心环境")
+        SdkInstaller.Phase.VERIFYING -> t("正在校验文件…")
+        SdkInstaller.Phase.EXTRACTING -> t("正在解压安装…")
+        SdkInstaller.Phase.INSTALLED -> t("核心环境已就绪")
+        SdkInstaller.Phase.PAUSED -> t("已暂停下载")
+        SdkInstaller.Phase.FAILED -> t("下载失败")
+        SdkInstaller.Phase.IDLE -> t("准备就绪，等待安装")
+    }
+    val footLeft: String
+    var footError = false
+    when (phase) {
+        SdkInstaller.Phase.DOWNLOADING -> {
+            val totalB = if ((state?.total ?: 0L) > 0) state!!.total else coreComp.sizeBytes
+            footLeft = "${formatBytes(state?.downloaded ?: 0L)} / ${formatBytes(totalB)}"
+        }
+        SdkInstaller.Phase.PAUSED -> footLeft = t("已下载") + " ${formatBytes(state?.downloaded ?: 0L)} · " + t("可断点续传")
+        SdkInstaller.Phase.FAILED -> {
+            footLeft = state?.error ?: t("网络连接中断，请检查网络后重试")
+            footError = true
+        }
+        SdkInstaller.Phase.INSTALLED -> footLeft = t("安装完成 · 核心环境可用")
+        else -> footLeft = t("安装包大小约") + " ${formatBytes(coreComp.sizeBytes)}"
+    }
 
     Column(modifier = modifier) {
-        Spacer(Modifier.height(36.dp))
+        Spacer(Modifier.height(12.dp))
         StepHeading(
-            eyebrow = t("第 2 步 · 共 3 步"),
-            title = t("开发环境"),
-            desc = t("核心 SDK 安装完成后即可进入 IDE；RAPT（打包 APK 用）与原生符号库可稍后在「设置 → SDK 管理」按需下载，无需首启全部拉取。"),
+            eyebrow = t("最后一步 · 核心运行环境"),
+            title = t("安装核心环境"),
+            desc = t("装好核心运行库即可开始编写与预览项目，通常只需一两分钟。"),
         )
-        Spacer(Modifier.height(30.dp))
+        Spacer(Modifier.height(22.dp))
 
-        // 总体进度卡
-        EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 60) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = roundedShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                Column(Modifier.padding(22.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(30.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+            shadowElevation = 2.dp,
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 22.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(50.dp)
+                            .clip(RoundedCornerShape(17.dp))
+                            .background(if (done) SuccessBg else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         Icon(
-                            Icons.Filled.Hardware,
+                            imageVector = Icons.Outlined.Memory,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(24.dp),
+                            tint = if (done) SuccessBadgeFg else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(25.dp),
                         )
-                        Spacer(Modifier.width(12.dp))
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            t("工具链组件"),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
+                            text = t("Ren'Py SDK 核心"),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.height(3.dp))
                         Text(
-                            "${(overall * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelLargeEmphasized,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    LinearProgressIndicator(
-                        progress = { overall },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(10.dp)
-                            .clip(RoundedCornerShape(50)),
-                    )
-                    val active = states.firstOrNull {
-                        it.phase == com.renpy.mobile.installer.SdkInstaller.Phase.DOWNLOADING
-                    }
-                    if (active != null) {
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            "${formatBytes(active.downloaded)} / ${formatBytes(active.total)}  ·  ${formatSpeed(active.speedBps)}",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = t("版本") + " ${SdkInstaller.SDK_VERSION} · " + t("引擎与运行库"),
+                            fontSize = 12.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = if (done) SuccessBg else NeutralBadgeBg,
+                    ) {
+                        Text(
+                            text = if (done) t("已安装") else t("必需"),
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (done) SuccessBadgeFg else NeutralBadgeFg,
+                        )
+                    }
                 }
-            }
-        }
 
-        Spacer(Modifier.height(14.dp))
-        // 三个 SDK 组件之间保留舒适间隔，避免挤在一起
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            TOOL_ITEMS.forEachIndexed { index, item ->
-                val state = states.firstOrNull { it.id == item.id }
-                EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 120 + index * 60) {
-                    ToolRow(
-                        item = item,
-                        state = state,
-                        reduced = reduced,
+                Spacer(Modifier.height(20.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                )
+                Spacer(Modifier.height(18.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = stateTitle,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        text = "$pct%",
+                        fontSize = 30.sp,
+                        lineHeight = 32.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-1).sp,
+                        color = if (done) SuccessBadgeFg else MaterialTheme.colorScheme.primary,
                     )
                 }
-            }
-        }
+                Spacer(Modifier.height(12.dp))
 
-        Spacer(Modifier.height(24.dp))
-        EnterBox(modifier = Modifier.fillMaxWidth(), delayMs = 320) {
-            when {
-                allInstalled -> {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = roundedShape(18.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                    ) {
+                // 自绘轨道 + 填充：避免默认进度条在 0% 时绘制孤立末端圆点
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(if (done) SuccessBadgeFg else MaterialTheme.colorScheme.primary),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 18.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = footLeft,
+                        modifier = Modifier.weight(1f),
+                        fontSize = 12.5.sp,
+                        color = if (footError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (phase == SdkInstaller.Phase.DOWNLOADING && (state?.speedBps ?: 0L) > 0) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = formatSpeed(state!!.speedBps),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                if (done) {
+                    Spacer(Modifier.height(18.dp))
+                    Surface(shape = RoundedCornerShape(18.dp), color = SuccessBg) {
                         Row(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
                         ) {
                             Icon(
-                                Icons.Filled.Check,
+                                imageVector = Icons.Filled.Check,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                tint = SuccessFg,
+                                modifier = Modifier.size(19.dp),
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(10.dp))
                             Text(
-                                "SDK ${installer.SDK_VERSION} 已就绪，可进入下一步",
-                                style = MaterialTheme.typography.titleSmallEmphasized,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                text = t("核心环境已装好，现在就可以进入 IDE 开始项目。"),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 19.sp,
+                                color = SuccessFg,
                             )
                         }
                     }
                 }
-                anyRunning -> {
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Security,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = t("包来源：Ren'Py 官方发行包 · 下载后自动校验解压"),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+/** 固定底部操作栏：任何状态下主按钮都在首屏底部，不被滚屏挤掉。 */
+@Composable
+private fun WizardBottomBar(
+    step: Int,
+    fileGranted: Boolean,
+    corePhase: SdkInstaller.Phase,
+    coreDownloaded: Long,
+    coreTotal: Long,
+    onBack: () -> Unit,
+    onNext: () -> Unit,
+    onEnter: () -> Unit,
+) {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 22.dp, vertical = 12.dp),
+    ) {
+        when (step) {
+            0 -> {
+                Button(
+                    onClick = onNext,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                    shape = RoundedCornerShape(18.dp),
+                ) {
+                    Text(text = t("开始设置"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(19.dp))
+                }
+            }
+            1 -> {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Button(
-                        onClick = { installer.cancelAll() },
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                        shape = roundedShape(18.dp),
+                        onClick = onBack,
+                        modifier = Modifier.height(54.dp),
+                        shape = RoundedCornerShape(15.dp),
                         colors = ButtonDefaults.filledTonalButtonColors(),
                     ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(t("暂停下载"), style = MaterialTheme.typography.titleMediumEmphasized)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(text = t("上一步"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     }
-                }
-                else -> {
                     Button(
-                        onClick = {
-                            // 失败后重试：先清掉失败/暂停项，再启动前台服务下载
-                            installer.retryFailed()
-                            com.renpy.mobile.installer.SdkDownloadService.start(context)
-                        },
-                        modifier = Modifier.fillMaxWidth().height(56.dp),
-                        shape = roundedShape(18.dp),
+                        onClick = onNext,
+                        enabled = fileGranted,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp),
+                        shape = RoundedCornerShape(18.dp),
                     ) {
-                        Icon(
-                            if (anyFailed) Icons.Filled.Refresh else Icons.Filled.Hardware,
-                            contentDescription = null,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            if (anyFailed) t("重试下载") else t("开始下载"),
-                            style = MaterialTheme.typography.titleMediumEmphasized,
-                        )
+                        Text(text = t("下一步"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(19.dp))
+                    }
+                }
+            }
+            else -> {
+                val done = corePhase == SdkInstaller.Phase.INSTALLED
+                val running = corePhase == SdkInstaller.Phase.DOWNLOADING ||
+                    corePhase == SdkInstaller.Phase.VERIFYING ||
+                    corePhase == SdkInstaller.Phase.EXTRACTING
+                val pct = if (done) 100 else if (coreTotal > 0) {
+                    ((coreDownloaded.toFloat() / coreTotal) * 100).toInt().coerceIn(0, 100)
+                } else 0
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (running) {
+                        Button(
+                            onClick = { SdkInstaller.cancelAll() },
+                            modifier = Modifier.height(54.dp),
+                            shape = RoundedCornerShape(15.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(),
+                        ) {
+                            Icon(Icons.Filled.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(text = t("暂停"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Button(
+                            onClick = {},
+                            enabled = false,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp),
+                            shape = RoundedCornerShape(18.dp),
+                        ) {
+                            Text(
+                                text = when (corePhase) {
+                                    SdkInstaller.Phase.VERIFYING -> t("正在校验文件…")
+                                    SdkInstaller.Phase.EXTRACTING -> t("正在解压安装…")
+                                    else -> t("正在安装") + " $pct%"
+                                },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    } else if (done) {
+                        Button(
+                            onClick = onBack,
+                            modifier = Modifier.height(54.dp),
+                            shape = RoundedCornerShape(15.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(),
+                        ) {
+                            Text(text = t("上一步"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Button(
+                            onClick = onEnter,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp),
+                            shape = RoundedCornerShape(18.dp),
+                        ) {
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.width(7.dp))
+                            Text(text = t("进入 IDE"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        Button(
+                            onClick = onBack,
+                            modifier = Modifier.height(54.dp),
+                            shape = RoundedCornerShape(15.dp),
+                            colors = ButtonDefaults.filledTonalButtonColors(),
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(text = t("上一步"), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Button(
+                            onClick = {
+                                // 只重试并启动核心 SDK，RAPT 与原生符号库不被触发
+                                SdkInstaller.retryFailed(setOf("sdk"))
+                                SdkDownloadService.start(context, coreOnly = true)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(54.dp),
+                            shape = RoundedCornerShape(18.dp),
+                        ) {
+                            if (corePhase == SdkInstaller.Phase.FAILED) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(19.dp))
+                            } else {
+                                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(20.dp))
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = when (corePhase) {
+                                    SdkInstaller.Phase.PAUSED -> t("继续安装")
+                                    SdkInstaller.Phase.FAILED -> t("重新安装")
+                                    else -> t("安装核心 SDK")
+                                },
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
                     }
                 }
             }
         }
-        Spacer(Modifier.height(48.dp))
-    }
-}
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes >= 1024 * 1024 * 1024 -> "%.2f GB".format(bytes / (1024.0 * 1024 * 1024))
-    bytes >= 1024 * 1024 -> "%.1f MB".format(bytes / (1024.0 * 1024))
-    bytes >= 1024 -> "%.0f KB".format(bytes / 1024.0)
-    else -> "$bytes B"
-}
-
-/** 统一标题区：eyebrow（强调色）+ emphasized 大标题 + 描述。 */
-@Composable
-private fun StepHeading(eyebrow: String, title: String, desc: String) {
-    EnterBox {
-        Text(
-            eyebrow,
-            style = MaterialTheme.typography.labelLargeEmphasized,
-            color = MaterialTheme.colorScheme.primary,
-        )
-    }
-    Spacer(Modifier.height(10.dp))
-    EnterBox(delayMs = 50) {
-        Text(
-            title,
-            style = MaterialTheme.typography.headlineMediumEmphasized,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-    }
-    Spacer(Modifier.height(12.dp))
-    EnterBox(delayMs = 100) {
-        Text(
-            desc,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** 工具项行：图标容器 + 名称/状态 + 单项进度/完成态。 */
-@Composable
-private fun ToolRow(
-    item: ToolItem,
-    state: com.renpy.mobile.installer.SdkInstaller.ComponentState?,
-    reduced: Boolean,
-) {
-    val phase = state?.phase ?: com.renpy.mobile.installer.SdkInstaller.Phase.IDLE
-    val done = phase == com.renpy.mobile.installer.SdkInstaller.Phase.INSTALLED
-    val active = phase == com.renpy.mobile.installer.SdkInstaller.Phase.DOWNLOADING ||
-        phase == com.renpy.mobile.installer.SdkInstaller.Phase.VERIFYING ||
-        phase == com.renpy.mobile.installer.SdkInstaller.Phase.EXTRACTING
-    val cornerSpec: FiniteAnimationSpec<androidx.compose.ui.unit.Dp> = mSpatial(reduced)
-    val corner by animateDpAsState(
-        targetValue = if (done) 50.dp else 16.dp,
-        animationSpec = cornerSpec,
-        label = "toolCorner",
-    )
-    val statusText = when (phase) {
-        com.renpy.mobile.installer.SdkInstaller.Phase.DOWNLOADING ->
-            "下载中 ${if (state!!.total > 0) ((state.downloaded * 100) / state.total).toInt() else 0}%"
-        com.renpy.mobile.installer.SdkInstaller.Phase.VERIFYING -> t("校验中…")
-        com.renpy.mobile.installer.SdkInstaller.Phase.EXTRACTING -> t("解压中…")
-        com.renpy.mobile.installer.SdkInstaller.Phase.INSTALLED -> "已安装 · ${item.size}"
-        com.renpy.mobile.installer.SdkInstaller.Phase.FAILED -> "失败：${state?.error ?: "未知错误"}"
-        com.renpy.mobile.installer.SdkInstaller.Phase.PAUSED -> "已暂停 · ${item.size}"
-        com.renpy.mobile.installer.SdkInstaller.Phase.IDLE -> item.size
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = roundedShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(corner))
-                        .background(
-                            if (done) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerHigh
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        if (done) Icons.Filled.Check else item.icon,
-                        contentDescription = null,
-                        tint = if (done) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-                Spacer(Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        item.name,
-                        style = MaterialTheme.typography.titleSmallEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        statusText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (phase == com.renpy.mobile.installer.SdkInstaller.Phase.FAILED)
-                            MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-                if (done) DoneCheck(reduced)
-                if (active) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                }
-            }
-            if (active && state != null && state.total > 0) {
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { (state.downloaded.toFloat() / state.total).coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
-                )
-            }
-        }
-    }
-}
-
-/** 完成态打勾：圆形实心 + check 弹性出现。 */
-@Composable
-private fun DoneCheck(reduced: Boolean) {
-    val scaleSpec: FiniteAnimationSpec<Float> = mSpatial(reduced)
-    val scale by animateFloatAsState(
-        targetValue = 1f,
-        animationSpec = scaleSpec,
-        label = "checkScale",
-    )
-    Box(
-        modifier = Modifier
-            .size(34.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            Icons.Filled.Check,
-            contentDescription = t("已完成"),
-            tint = MaterialTheme.colorScheme.onPrimary,
-            modifier = Modifier.size(20.dp),
-        )
     }
 }
 
