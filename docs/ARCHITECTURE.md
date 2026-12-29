@@ -233,3 +233,15 @@ Shizuku 在微内核中不是插件特权通道，只属于一个系统级增强
 ### 10.6 编辑器查找/替换/跳行与日志真定位
 - 纯 JVM `core/project/EditorSearchEngine.kt`（UTF-16 Char 偏移，与 `TextRange` 一致）：非重叠匹配（上限 2 万）、循环上下一个、连续替换当前并选下一个、字面量全部替换（不解释 `$`/`\`）、CRLF/代理对安全的 1-based 跳行选区。
 - `CodeEditor` 顶部查找/替换面板通过 `EditorExternalCommand`（`OPEN_FIND`/`OPEN_GOTO`/`JUMP_TO_LINE`）与外部联动；`Toolbar` 扳手菜单新增「查找 / 替换」「跳转到行」；删除死代码假按钮 `QuickToolsBar`；`LogPanel.onLocate` 通过 `pendingErrorJump` 在目标文件标签加载完成后选中对应错误行。
+
+## 10.7 内核统一任务模型（JobCenter）与引擎官方服务模块
+
+- **JobCenter（`core/kernel/JobCenter.kt`，纯 JVM）**：所有后台长任务的唯一托管中心，注册为 `CoreServices.JobCenterService`。`tryStart(kind, domain, label, timeoutMs, initialStage, block)` 按 `domain` 互斥（同域已有 RUNNING 任务直接返回 `null` / `start` 抛 `JobDomainBusyException`），不同域可并行。
+  - 快照 `JobSnapshot`：state（`RUNNING/SUCCEEDED/FAILED/CANCELLED/TIMED_OUT`）、progress/stage/percent、stage 消息、`totalLogCount` 与 300 行环形日志；状态变更广播 `KernelJobChangedEvent` 到 `EventBus`。
+  - 取消与超时：`JobContext.cancelToken`（`ProcessCancelToken`）与 `onCancel` 钩子联动 `SupervisedProcessRunner` 异步杀整棵进程树；`finally` 里用 `NonCancellable` 完成终态落盘与 `completion.complete`。`logs(jobId)`、`resultOf(jobId)`、`storeResult` 供 UI 重进页面恢复现场与取回强类型结果（如 `EngineBridge.CompileResult`）。
+- **引擎官方模块（`kernel/EngineKernelServices.kt` + `EngineKernelModules.kt`）**：`RenPyKernel.init` 通过 `IdeKernel(extraModules = androidEngineModules(app))` 注入，遵循 `IdeModule` 生命周期（`onLoad` 注册进 `ServiceHub`，`onUnload` 显式注销，模块内只通过 `ServiceHub` 取依赖服务而不调全局单例）：
+  - `engine.compile` → `CompileEngineService`（互斥域 `engine.compile`，15 分钟超时，含 NATIVE_CRASH 自动重试一次策略；`EditorScreen` 编译与 `PackageBuildService` 预编译共用同一互斥域，杜绝并发互杀 `CompileService` 进程）。
+  - `build.package`（依赖 `engine.compile`）→ `PackageBuildService`（互斥域 `build.package`，30 分钟超时；`BuildScreen` 只调 `startBuild` / `cancelCurrent` 并订阅 `currentJob` 快照，打包任务脱离 Compose 组合生命周期，离开页面继续跑）。
+  - `preview.session`（依赖 `engine.compile`）→ `PreviewEngineService`（互斥域 `preview.session`，包装 `PreviewLauncher` 并广播状态事件）。
+  - `engine.runtime` → `RuntimeEnvService`（SDK / Termux bootstrap / 打包工具链就绪状态查询）。
+- **更新安全链（`core/update` + `VerifiedUpdateInstaller`）**：`UpdatePolicy` 过滤非 https、解析 `digest` SHA-256 并按 ABI/非 debug 优选 APK（无 APK 回退发布页 `htmlUrl`，绝不把 HTML 当 APK）；`UpdateDownloader` 手动跟随 ≤5 次重定向拒绝降级 http、写 `.part` 原子改名、支持协作取消；`VerifiedUpdateInstaller` 在后台校验 SHA-256 + 包名一致 + 签名证书 SHA-256 与当前安装应用有交集（任一失败删除 APK），通过后复用 `SilentInstaller`（可选 Shizuku 静默安装）。下载本身由 `JobCenter` 的 `app_update` 域托管。
