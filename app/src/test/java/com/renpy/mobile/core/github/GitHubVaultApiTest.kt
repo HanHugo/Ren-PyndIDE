@@ -25,6 +25,7 @@ class GitHubVaultApiTest {
     private var putCount = 0
     private var updatePutHadSha = false
     private var createBodySawPrivateTrue = false
+    private var repoCreated = false
     private val stored = mutableMapOf<String, Pair<String, Int>>() // path -> (base64, shaVer)
 
     @Before
@@ -69,12 +70,16 @@ class GitHubVaultApiTest {
             path == "/user/repos" && method == "POST" -> {
                 val body = JsonLite.parseObject(ex.requestBody.bufferedReader().readText())
                 createBodySawPrivateTrue = body["private"] as? Boolean == true
+                repoCreated = true
                 send(ex, 201, """{"name":"vault-repo","private":true,"default_branch":"main"}""")
             }
 
             path == "/repos/testuser/public-vault" -> send(ex, 200, """{"private":false,"default_branch":"main"}""")
 
-            path == "/repos/testuser/vault-repo" -> send(ex, 200, """{"private":true,"default_branch":"main"}""")
+            path == "/repos/testuser/vault-repo" -> {
+                if (repoCreated) send(ex, 200, """{"private":true,"default_branch":"main"}""")
+                else send(ex, 404, """{"message":"Not Found"}""")
+            }
 
             path.startsWith("/repos/testuser/vault-repo/contents/") -> {
                 val relDecoded = java.net.URLDecoder.decode(
