@@ -7,7 +7,6 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.renpy.mobile.core.extension.ExtLintReport
 import com.renpy.mobile.core.extension.ExtLinter
-import com.renpy.mobile.core.extension.ExtManifest
 import com.renpy.mobile.core.extension.ExtMarket
 import com.renpy.mobile.core.extension.ExtPackageReader
 import com.renpy.mobile.core.extension.ExtStore
@@ -18,7 +17,6 @@ import com.renpy.mobile.core.extension.ParsedExtPackage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -76,21 +74,31 @@ class ExtensionService(
     suspend fun inspectUri(uri: Uri): PendingInstall = withContext(Dispatchers.IO) {
         val displayName = queryDisplayName(appContext.contentResolver, uri) ?: "extension"
         val lower = displayName.lowercase()
-        val tmp = File.createTempFile("renpy_ext_", ".bin", appContext.cacheDir)
+        val ext = when {
+            lower.endsWith(".rpy") -> ".rpy"
+            lower.endsWith(".zip") -> ".zip"
+            else -> ".bin"
+        }
+        val workDir = File(appContext.cacheDir, "extimp_${System.currentTimeMillis()}").apply { mkdirs() }
+        val safeBase = if (ext == ".rpy") {
+            displayName.replace(Regex("[^A-Za-z0-9._\-\u4e00-\u9fff]"), "_").trim('.').ifBlank { "script.rpy" }.let {
+                if (it.endsWith(".rpy", true)) it else "$it.rpy"
+            }
+        } else "package$ext"
+        val tmp = File(workDir, safeBase)
         try {
             appContext.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(tmp).use { out -> input.copyTo(out) }
             } ?: throw IllegalArgumentException("无法读取所选文件")
             coroutineContext.ensureActive()
-            val pkg = when {
-                lower.endsWith(".rpy") -> ExtPackageReader.parseSingleRpy(readBytesCapped(tmp, SINGLE_RPY_MAX), displayName)
-                lower.endsWith(".zip") -> ExtPackageReader.parseZip(tmp, displayName)
+            val pkg = when (ext) {
+                ".rpy" -> ExtPackageReader.parseSingleRpy(tmp)
+                ".zip" -> ExtPackageReader.parseZip(tmp)
                 else -> {
-                    // 无扩展名时按 zip 魔数兜底（兼容 SAF 返回随机文件名）
                     val head = ByteArray(4)
                     val n = tmp.inputStream().use { it.read(head) }
                     if (n >= 2 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()) {
-                        ExtPackageReader.parseZip(tmp, displayName)
+                        ExtPackageReader.parseZip(tmp)
                     } else {
                         throw IllegalArgumentException("仅支持导入 Ren’Py 扩展 .zip 或 .rpy 文件（收到：$displayName）")
                     }
@@ -100,6 +108,7 @@ class ExtensionService(
             PendingInstall(pkg, report, "本地文件：$displayName")
         } finally {
             tmp.delete()
+            workDir.delete()
         }
     }
 
@@ -126,7 +135,7 @@ class ExtensionService(
             downloadToFile(entry.downloadUrl, tmp, ZIP_DOWNLOAD_MAX, allowShaHeader = false)
             ExtMarket.verifySha256(tmp, entry.sha256)
             coroutineContext.ensureActive()
-            val pkg = ExtPackageReader.parseZip(tmp, "${entry.name}.zip")
+            val pkg = ExtPackageReader.parseZip(tmp)
             val report = ExtLinter.analyze(pkg, projectDir, installedRuntimeIds())
             PendingInstall(pkg, report, "精选索引：${entry.name}")
         } finally {
@@ -165,12 +174,22 @@ class ExtensionService(
         val head = ByteArray(4)
         val n = file.inputStream().use { it.read(head) }
         val isZip = n >= 2 && head[0] == 'P'.code.toByte() && head[1] == 'K'.code.toByte()
-        return when {
-            isZip -> ExtPackageReader.parseZip(file, File(source).name.ifBlank { "extension.zip" })
-            source.lowercase().substringBefore('?').endsWith(".rpy") || looksLikeText(head, n) ->
-                ExtPackageReader.parseSingleRpy(readBytesCapped(file, SINGLE_RPY_MAX), file.nameWithoutExtension + ".rpy")
-            else -> throw IllegalArgumentException("下载内容既不是 .zip 包也不是 .rpy 脚本")
+        if (isZip) return ExtPackageReader.parseZip(file)
+        if (source.lowercase().substringBefore('?').endsWith(".rpy") || looksLikeText(head, n)) {
+            if (file.length() > SINGLE_RPY_MAX) throw IllegalArgumentException("单文件脚本超过 25MB 上限")
+            val rawBase = File(URL(source).path).name.takeIf { it.endsWith(".rpy", true) } ?: (file.nameWithoutExtension + ".rpy")
+            val cleanBase = rawBase.replace('/', '_').replace("..", "_")
+            val subDir = File(file.parentFile, "rpy_${file.nameWithoutExtension}").apply { mkdirs() }
+            val named = File(subDir, cleanBase)
+            file.renameTo(named)
+            return try {
+                ExtPackageReader.parseSingleRpy(named)
+            } finally {
+                named.delete()
+                subDir.delete()
+            }
         }
+        throw IllegalArgumentException("下载内容既不是 .zip 包也不是 .rpy 脚本")
     }
 
     private fun looksLikeText(head: ByteArray, n: Int): Boolean {
@@ -210,11 +229,6 @@ class ExtensionService(
         conn.setRequestProperty("User-Agent", "RenPyndIDE/0.6 (+Ren'Py Extension)")
         conn.connect()
         return conn
-    }
-
-    private fun readBytesCapped(file: File, max: Int): ByteArray {
-        if (file.length() > max) throw IllegalArgumentException("文件超过 ${max / 1024 / 1024}MB 上限")
-        return file.readBytes()
     }
 
     private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String? {

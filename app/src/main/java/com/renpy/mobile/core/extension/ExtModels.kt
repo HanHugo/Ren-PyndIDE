@@ -59,10 +59,15 @@ data class ExtManifest(
 
         /** 无 manifest 的社区散装脚本自动合成临时清单（清洗文件名成合法 id）。 */
         fun infer(sourceName: String): ExtManifest {
-            val clean = sourceName.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9_.-]"), "_")
-            val safeId = ("com.ext." + clean).trimEnd('.', '_')
-            val validId = if (ID_REGEX.matches(safeId)) safeId else "community.ext_${System.currentTimeMillis() % 1000000}"
-            return ExtManifest(id = validId, name = sourceName.substringBeforeLast('.'), version = "1.0.0")
+            val baseName = sourceName.substringBeforeLast('.')
+            val clean = baseName.replace(Regex("[^A-Za-z0-9_.-]"), "_").trim('_', '.')
+            // 纯中文名脚本清洗后只剩 "_"，必须用文件名稳定哈希区分；同一文件重导幂等、不同中文名互不碰撞
+            val hash = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(baseName.toByteArray(Charsets.UTF_8))
+                .take(4).joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val rawId = if (clean.length >= 2 && clean.any { it.isLetterOrDigit() }) "com.ext.$clean" else "com.ext.s$hash"
+            val validId = rawId.take(80).trimEnd('.', '_')
+            return ExtManifest(id = validId, name = baseName.ifBlank { sourceName }, version = "1.0.0")
         }
     }
 }

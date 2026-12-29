@@ -212,4 +212,15 @@ class ExtSystemTest {
         assertEquals(listOf("cubism-sdk"), report.runtimeMissing)
         assertTrue(report.findings.any { it.code == "risky_call" && it.severity == ExtSeverity.WARN })
     }
+
+    @Test
+    fun chineseSingleScriptNamesGetDeterministicNonCollidingIds() {
+        val a = com.renpy.mobile.core.extension.ExtManifest.infer("好感度系统.rpy")
+        val b = com.renpy.mobile.core.extension.ExtManifest.infer("立绘增强.rpy")
+        val a2 = com.renpy.mobile.core.extension.ExtManifest.infer("好感度系统.rpy")
+        assertEquals(a.id, a2.id)
+        org.junit.Assert.assertTrue(a.id != b.id)
+        org.junit.Assert.assertTrue(a.id.matches(Regex("[A-Za-z0-9_.-]{2,80}")))
+        assertEquals("好感度系统", a.name)
+    }
 }
