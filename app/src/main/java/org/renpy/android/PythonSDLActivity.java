@@ -95,8 +95,10 @@ public class PythonSDLActivity extends SDLActivity {
         // 清掉 SDK renpy/ 下陈旧字节码，强制从 .py 源码重编译，确保
         // minstore.py 的 `renpy = renpy.exports` 绑定生效。
         File renpyPkg = new File(sdkBase, "renpy");
-        int pycRemoved = cleanPyc(renpyPkg);
-        logger.log("I", TAG, "renpy/ 陈旧字节码清理: 删除 " + pycRemoved + " 个（强制从源码重编译）");
+        com.renpy.mobile.core.runtime.BytecodeCachePolicy.CleanResult pycResult =
+                com.renpy.mobile.core.runtime.BytecodeCachePolicy.INSTANCE.cleanRenpyIfNeeded(sdkBase, renpyPkg);
+        logger.log("I", TAG, "renpy/ 字节码缓存策略: " + pycResult.getReason()
+                + "，本次删除 " + pycResult.getRemovedFiles() + " 个");
 
         // CPython 嵌入式运行时把 ANDROID_PRIVATE/main.py 当作 __main__ 源码直接执行
         // （不是读它的内容当脚本名！）。官方 RAPT 与本项目 ApkBuilder 的标准做法：
@@ -291,51 +293,6 @@ public class PythonSDLActivity extends SDLActivity {
         }
     }
 
-    /**
-     * 递归删除目录下的 .pyc/.pyo 与 __pycache__。
-     *
-     * 真机日志（2026-12-11 15:33）显示：脚本层所有 `module 'renpy' has no attribute
-     * 'music'/'execute_default_statement'...` 错误的措辞是 `module 'renpy'` 而不是
-     * `module 'renpy.exports'` —— 证明 store.renpy 被绑定成了顶层 renpy 包而非
-     * renpy.exports。官方 minstore.py:55 `globals()["renpy"] = renpy.exports` 负责此绑定，
-     * 若加载到陈旧/版本不匹配的 .pyc 就会绑定错误。用户反复换 APK、SDK 目录残留多版本
-     * 字节码缓存是典型触发场景。删掉后 CPython 从 .py 源码重新编译，绑定恢复正确。
-     * 只删 renpy/ 运行时目录，不碰 lib/python3.12 标准库（那里是预编译 .pyc，无 .py 源码）。
-     */
-    private static int cleanPyc(File dir) {
-        int removed = 0;
-        if (dir == null || !dir.isDirectory()) return 0;
-        File[] files = dir.listFiles();
-        if (files == null) return 0;
-        for (File f : files) {
-            if (f.isDirectory()) {
-                if (f.getName().equals("__pycache__")) {
-                    removed += deleteTree(f);
-                } else {
-                    removed += cleanPyc(f);
-                }
-            } else {
-                String n = f.getName();
-                if (n.endsWith(".pyc") || n.endsWith(".pyo")) {
-                    if (f.delete()) removed++;
-                }
-            }
-        }
-        return removed;
-    }
-
-    private static int deleteTree(File dir) {
-        int removed = 0;
-        File[] files = dir.listFiles();
-        if (files != null) {
-            for (File f : files) {
-                if (f.isDirectory()) removed += deleteTree(f);
-                else if (f.delete()) removed++;
-            }
-        }
-        if (dir.delete()) removed++;
-        return removed;
-    }
 
     /**
      * 把崩溃钩子插入 renpy.py 生成 main.py。
