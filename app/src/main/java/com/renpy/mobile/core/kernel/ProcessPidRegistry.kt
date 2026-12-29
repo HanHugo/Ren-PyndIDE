@@ -31,7 +31,7 @@ object ProcessPidRegistry {
     /** 取 java.lang.Process 的真实 PID（优先公开 pid()，兜底反射字段）。 */
     fun pidOf(p: Process): Int {
         runCatching {
-            val v = (p.javaClass.getMethod("pid").invoke(p) as Number).toInt()
+            val v = (Process::class.java.getMethod("pid").invoke(p) as Number).toInt()
             if (v > 0) return v
         }
         for (fieldName in listOf("pid", "processId")) {

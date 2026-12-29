@@ -152,7 +152,7 @@ object ProcessRunner {
 
     private fun reflectivePid(p: Process): Int {
         runCatching {
-            val m = p.javaClass.getMethod("pid")
+            val m = Process::class.java.getMethod("pid")
             val v = (m.invoke(p) as Number).toInt()
             if (v > 0) return v
         }
