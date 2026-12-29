@@ -27,8 +27,7 @@ class ProcessRunnerTest {
     @Test
     fun hugeOutputDoesNotDeadlockOrGrowUnbounded() {
         // 持续输出约 200KB，验证管道不会因未排空而堵塞，且内存尾部缓冲不超过上限
-        val script = "i=0; while [ $i -lt 10000 ]; do printf '0123456789abcdef'; i=$((i+1)); done"
-        val r = ProcessRunner.run(listOf("/bin/sh", "-c", script), timeoutMs = 5000, maxOutputChars = 2048)
+        val r = ProcessRunner.run(listOf("/bin/sh", "-c", "seq 1 40000"), timeoutMs = 5000, maxOutputChars = 2048)
         assertFalse(r.timedOut)
         assertEquals(0, r.exitCode)
         assertTrue(r.outputTail.length <= 2048)
