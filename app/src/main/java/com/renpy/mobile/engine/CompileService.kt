@@ -43,6 +43,7 @@ class CompileService : Service() {
         const val F_CANCEL = "cancel.flag"
         const val F_FALLBACK = "fallback.flag"     // 标记本轮用了回退 Service 路径
         const val F_PROCLOG = "process.log"        // app_process  stdout/stderr
+        const val F_PROC_PID = "compiler.proc.pid"    // 外部编译进程 PID + starttime 登记
         const val STATUS_RUNNING = "RUNNING"
         const val STATUS_CANCELLED = "CANCELLED"
 
@@ -80,8 +81,10 @@ class CompileService : Service() {
         fun start(context: Context, soPath: String, sysPath: String, renpyPy: String,
                   project: String) {
             val d = workDir(context)
+            // 先杀干净上一轮可能仍在运行的外部编译进程树，避免多次点编译叠出多个 app_process 抢写 rpyc
+            cancelExternalTree(context)
             // 清理上一轮产物（含取消标志 / 进程日志 / 回退标记）
-            listOf(F_LOG, F_CRASH, F_STATUS, F_CANCEL, F_FALLBACK, F_PROCLOG)
+            listOf(F_LOG, F_CRASH, F_STATUS, F_CANCEL, F_FALLBACK, F_PROCLOG, F_PROC_PID)
                 .forEach { File(d, it).delete() }
             // 请求文件：每行一个参数（路径不含换行，安全）
             File(d, F_REQUEST).writeText(
@@ -125,6 +128,8 @@ class CompileService : Service() {
             // CLASSPATH 环境变量兜底：个别 ROM 对 -Djava.class.path 解析有差异
             pb.environment()["CLASSPATH"] = apk
             compileProcess = pb.start()
+            val pid = com.renpy.mobile.core.kernel.ProcessPidRegistry.pidOf(compileProcess!!)
+            if (pid > 0) com.renpy.mobile.core.kernel.ProcessPidRegistry.record(File(d, F_PROC_PID), pid)
             true
         } catch (t: Throwable) {
             runCatching { File(d, F_PROCLOG).writeText("APP_PROC_START_FAIL: ${t.javaClass.simpleName}: ${t.message}\n") }
@@ -136,12 +141,21 @@ class CompileService : Service() {
             val d = workDir(context)
             File(d, F_CANCEL).writeText("1")
             File(d, F_STATUS).writeText(STATUS_CANCELLED)
-            // 终止 app_process 编译进程（execve 出来的）
-            compileProcess?.destroy()
-            compileProcess = null
+            // 按 PID+starttime 身份校验终止整棵编译进程树（含孙进程 SIGKILL；句柄丢失也可靠 pid 文件清理）
+            cancelExternalTree(context)
             // 同时通知 :compiler Service（回退路径用），杀掉可能残留的 native 编译
             val intent = Intent(context, CompileService::class.java).setAction(ACTION_CANCEL)
             context.startService(intent)
+        }
+
+        fun externalPidFile(context: Context): File = File(workDir(context), F_PROC_PID)
+
+        /** 强制终止外部编译整棵进程树（不碰 :compiler Service 回退分支的状态，由 cancel() 决定额外通知）。 */
+        fun cancelExternalTree(context: Context): Int {
+            val killed = com.renpy.mobile.core.kernel.ProcessPidRegistry.killRecordedTree(externalPidFile(context))
+            compileProcess?.let { p -> runCatching { com.renpy.mobile.core.kernel.ProcessRunner.killProcessTree(p) } }
+            compileProcess = null
+            return killed
         }
 
         /** 取消标志是否存在（供主进程轮询）。 */

@@ -161,53 +161,33 @@ fun EditorScreen(
     val openingPaths = remember { mutableStateListOf<String>() }
     var conflictTab by remember { mutableStateOf<CodeTab?>(null) }
 
-    // 按文件类型在 IO 线程构造标签：图片/音频不读文本；文本读首块精确切片并记录 baseHash。
-    // 注意：读取失败直接抛异常由调用方提示，绝不返回可编辑的空白 CodeTab（否则 GBK 文件会被空保存清盘）。
-    fun tabFromSlice(node: FileNode, slice: com.renpy.mobile.core.project.TextSlice): CodeTab {
-        val fullMode = slice.totalLines <= EDITOR_CHUNK_LINES
-        return CodeTab(
-            node.name, slice.text, node.path, kind = kindOf(node.name),
-            totalLines = if (fullMode) -1 else slice.totalLines,
-            loadedLines = if (fullMode) -1 else slice.lineCount,
-            baseHash = slice.sourceHash,
-        )
-    }
+    private val MAX_EDITABLE_TEXT_BYTES = 16L * 1024 * 1024
 
+    /**
+     * 在 IO 线程读取完整文本字节并计算同源 SHA-256。
+     * 修复审计 #18：不再只读首块制造 hasMoreLines 半截缓冲，杜绝「内存上半截 + 磁盘尾部」拼接覆盖并发修改。
+     * 读取失败直接抛异常由调用方提示，绝不创建空白可编辑 CodeTab。
+     */
     suspend fun loadTabFromDisk(node: FileNode): Pair<CodeTab, String> = withContext(Dispatchers.IO) {
         val kind = kindOf(node.name)
         if (kind != FileKind.TEXT && kind != FileKind.UNKNOWN) {
             return@withContext CodeTab(node.name, "", node.path, kind = kind) to "binary"
         }
-        val slice = fileStore.readSlice(File(node.path), 1, EDITOR_CHUNK_LINES)
-        tabFromSlice(node, slice) to slice.sourceEncoding
+        val f = File(node.path)
+        if (f.length() > MAX_EDITABLE_TEXT_BYTES) {
+            throw IllegalStateException("文件 ${f.length() / 1024 / 1024}MB 超过 16MB 安全编辑上限，请用终端工具处理")
+        }
+        val bytes = f.readBytes()
+        val decoded = ProjectFileStore.decode(bytes)
+        val hash = ProjectFileStore.sha256Hex(bytes)
+        CodeTab(
+            node.name, decoded.text, node.path, kind = kind,
+            totalLines = -1, loadedLines = -1, baseHash = hash,
+        ) to decoded.sourceEncoding
     }
 
-    // 追加下一块到标签（IO 线程读取精确切片，原样保留 CRLF 与末行换行状态）
-    fun loadMore(tab: CodeTab) {
-        if (!tab.hasMoreLines || tab.path.isEmpty()) return
-        if (tab.path in loadingChunks) return
-        loadingChunks.add(tab.path)
-        scope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { fileStore.readSlice(File(tab.path), tab.loadedLines + 1, EDITOR_CHUNK_LINES) }
-            }
-            val slice = result.getOrNull()
-            if (slice != null && slice.lineCount > 0) {
-                val idx = tabs.indexOfFirst { it.path == tab.path }
-                if (idx >= 0) {
-                    val cur = tabs[idx]
-                    tabs[idx] = cur.copy(
-                        content = cur.content + slice.text,
-                        loadedLines = cur.loadedLines + slice.lineCount,
-                        totalLines = slice.totalLines,
-                    )
-                }
-            } else if (slice == null) {
-                addLog(LogLevel.ERROR, t("加载文件后续内容失败：{0}", result.exceptionOrNull()?.message ?: ""))
-            }
-            loadingChunks.remove(tab.path)
-        }
-    }
+    // 兼容保留回调：标签一律全量加载（hasMoreLines=false），不再分块拼接内存缓冲
+    fun loadMore(tab: CodeTab) { /* no-op: 全文已在 IO 线程一次性载入 */ }
 
     // 打开文件（去重）：已在标签中则切换；新打开在 IO 协程异步读取，失败只提示日志、不建空白标签。
     fun openFile(node: FileNode) {
@@ -246,6 +226,48 @@ fun EditorScreen(
         }
     }
 
+    // 外部改动自动同步：干净标签在 AI/终端改盘后自动刷新内存；脏标签仅提示一次，保存时走冲突弹窗
+    val notifiedExternalHash = remember { mutableMapOf<String, String>() }
+    LaunchedEffect(project.path) {
+        while (true) {
+            kotlinx.coroutines.delay(3500)
+            val openTextTabs = tabs.toList().filter {
+                it.path.isNotEmpty() && (it.kind == FileKind.TEXT || it.kind == FileKind.UNKNOWN)
+            }
+            for (openTab in openTextTabs) {
+                val f = File(openTab.path)
+                val diskHash = withContext(Dispatchers.IO) {
+                    if (!f.isFile || f.length() > MAX_EDITABLE_TEXT_BYTES) null
+                    else runCatching { ProjectFileStore.sha256Hex(f.readBytes()) }.getOrNull()
+                }
+                val action = com.renpy.mobile.core.project.FileSyncPolicy.decide(diskHash, openTab.baseHash, openTab.dirty)
+                when (action) {
+                    com.renpy.mobile.core.project.FileSyncPolicy.Action.UNCHANGED,
+                    com.renpy.mobile.core.project.FileSyncPolicy.Action.DELETED_ON_DISK -> Unit
+                    com.renpy.mobile.core.project.FileSyncPolicy.Action.NOTIFY_DIRTY_CONFLICT -> {
+                        val key = diskHash ?: ""
+                        if (notifiedExternalHash[openTab.path] != key) {
+                            notifiedExternalHash[openTab.path] = key
+                            addLog(LogLevel.WARNING, t("检测到外部修改：{0}（你有未保存修改，保存时可选择保留磁盘版或备份后覆盖）", openTab.fileName))
+                        }
+                    }
+                    com.renpy.mobile.core.project.FileSyncPolicy.Action.RELOAD_CLEAN -> {
+                        val node = FileNode(openTab.fileName, false, emptyList(), openTab.path)
+                        val fresh = withContext(Dispatchers.IO) { runCatching { loadTabFromDisk(node) }.getOrNull()?.first }
+                        if (fresh != null) {
+                            val idx = tabs.indexOfFirst { it.path == openTab.path }
+                            // 二次复核 dirty/baseHash，读取期间用户开始打字则放弃本次覆盖
+                            if (idx >= 0 && !tabs[idx].dirty && tabs[idx].baseHash == openTab.baseHash) {
+                                tabs[idx] = fresh
+                                notifiedExternalHash.remove(openTab.path)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // 首次进入：自动打开 game/script.rpy（若存在），异步 IO 打开
     LaunchedEffect(project.path) {
         val first = findFile(tree, "script.rpy")
@@ -261,10 +283,7 @@ fun EditorScreen(
         val file = File(tab.path)
         val outcome = withContext(Dispatchers.IO) {
             if (force) snapshots.snapshot(listOf(file))
-            val full = if (tab.hasMoreLines) {
-                tab.content + fileStore.readSlice(file, tab.loadedLines + 1, Int.MAX_VALUE).text
-            } else tab.content
-            fileStore.writeUtf8(file, full, expectedHash = if (force) null else tab.baseHash)
+            fileStore.writeUtf8(file, tab.content, expectedHash = if (force) null else tab.baseHash)
         }
         // 以下回写 Compose 状态与日志在主线程执行
         return when (val w = outcome) {

@@ -241,6 +241,7 @@ object EngineBridge {
             var lastSnapshot = LogSnapshot(emptyList(), 0, "")
             var lastFresh = -1            // 上一轮新产出的 rpyc 数，用于检测进度增量
             var exitGraceTicks = -1       // 进程消失后的宽限计数（避免文件写入竞态误判）
+            try {
             while (true) {
                 delay(300)
                 tick++
@@ -356,9 +357,15 @@ object EngineBridge {
                     exitGraceTicks++
                 }
                 if (System.currentTimeMillis() > deadline) {
+                    CompileService.cancelExternalTree(context)
+                    onLog(LogLevel.WARNING, t("编译超时，已强制终止残留编译进程树"))
                     status = t("TIMEOUT: 编译超过 15 分钟未完成（请看进度与日志，进度为 0 请查崩溃栈）")
                     break
                 }
+            }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                CompileService.cancelExternalTree(context)
+                throw ce
             }
             onLog(LogLevel.INFO, "【引擎状态】$status")
 
