@@ -22,18 +22,22 @@ class IdeKernelExtraModulesTest {
                 dependencies = setOf("core.storage"),
                 capabilities = setOf("compile"),
             )
+            private var ctxRef: ModuleContext? = null
+            private val markerKey = ServiceKey<String>("test.compile.marker")
             override fun onLoad(ctx: ModuleContext) {
+                ctxRef = ctx
                 loaded.add("engine.compile")
                 // 从 ServiceHub 获取 JobCenter 与上游存储服务，不依赖外部单例
                 assertNotNull(ctx.services.require(CoreServices.JobCenterService))
                 ctx.services.register(
-                    ServiceKey<String>("test.compile.marker"),
+                    markerKey,
                     "compile-ready",
                 )
             }
             override fun onUnload() {
                 loaded.add("engine.compile:unload")
-                // hub 卸载由 ServiceHub.unregister 负责
+                ctxRef?.services?.unregister(markerKey)
+                ctxRef = null
             }
         }
         val fakePackageModule = object : IdeModule {
