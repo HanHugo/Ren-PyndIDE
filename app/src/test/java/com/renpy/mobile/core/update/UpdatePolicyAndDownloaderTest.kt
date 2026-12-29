@@ -89,7 +89,7 @@ class UpdatePolicyAndDownloaderTest {
 
             val red = UpdateDownloader.download("$base/downgrade", dest, allowLoopbackHttpForTest = true)
             assertFalse(red.ok)
-            assertTrue(red.message)
+            assertTrue(red.message.isNotBlank())
             assertTrue(red.message.contains("http") || red.message.contains("重定向"))
             assertFalse(File(dest.parentFile, dest.name + ".part").exists())
         } finally {

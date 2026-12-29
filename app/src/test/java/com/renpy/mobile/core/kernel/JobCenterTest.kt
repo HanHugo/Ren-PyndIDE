@@ -45,7 +45,7 @@ class JobCenterTest {
                     Thread.sleep(50)
                     ctx.updateProgress(0.1f)
                 }
-            } ?: fail("首个任务不应为空")
+            } ?: error("首个任务不应为空")
             assertNotNull(jc.activeForDomain("build.package"))
             assertNull(jc.tryStart("package", "build.package", "重复打包") { })
             try {
@@ -53,7 +53,7 @@ class JobCenterTest {
                 fail("start 应抛 JobDomainBusyException")
             } catch (_: JobDomainBusyException) { }
             // 不同互斥域不受影响
-            val other = jc.tryStart("compile", "engine.compile", "另一个编译") { } ?: fail("不同 domain 应该允许并行")
+            val other = jc.tryStart("compile", "engine.compile", "另一个编译") { } ?: error("不同 domain 应该允许并行")
             jc.await(other.jobId)
 
             assertTrue(jc.cancel(slow.jobId))
@@ -61,7 +61,7 @@ class JobCenterTest {
             assertEquals(JobState.CANCELLED, slowDone.state)
             assertNull(jc.activeForDomain("build.package"))
             // 域释放后可再次启动
-            val again = jc.tryStart("package", "build.package", "再次打包") { } ?: fail("域释放后应可重启")
+            val again = jc.tryStart("package", "build.package", "再次打包") { } ?: error("域释放后应可重启")
             assertEquals(JobState.SUCCEEDED, jc.await(again.jobId).state)
         } finally {
             jc.close()
@@ -84,11 +84,11 @@ class JobCenterTest {
                 )
             }
             // 等孙进程 pid 写入文件
-            var childPid = 0L
+            var childPid = 0
             val deadline = System.currentTimeMillis() + 4000L
             while (System.currentTimeMillis() < deadline) {
                 if (childPidFile.exists()) {
-                    childPid = childPidFile.readText().trim().toLongOrNull() ?: 0L
+                    childPid = childPidFile.readText().trim().toIntOrNull() ?: 0
                     if (childPid > 0) break
                 }
                 Thread.sleep(40)
