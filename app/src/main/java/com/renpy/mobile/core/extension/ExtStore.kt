@@ -81,7 +81,7 @@ class ExtStore(private val projectRoot: File) {
 
         try {
             for (mf in filesToWrite) {
-                val target = safeGameTarget("game/" + mf.targetRelPath)
+                val target = safeGameTarget(mf.targetRelPath)
                 target.parentFile?.mkdirs()
                 var backupName: String? = null
                 if (target.isFile) {
@@ -117,7 +117,7 @@ class ExtStore(private val projectRoot: File) {
     private fun rollbackWritten(entries: List<InstalledEntry>, backupDir: File) {
         for (e in entries.asReversed()) {
             runCatching {
-                val t = safeGameTarget("game/" + e.gameRelPath)
+                val t = safeGameTarget(e.gameRelPath)
                 if (t.exists()) t.delete()
                 if (e.backupFileName != null) {
                     val bak = File(backupDir, e.backupFileName)
@@ -143,7 +143,7 @@ class ExtStore(private val projectRoot: File) {
     private fun rollbackPartial(entries: List<InstalledEntry>) {
         for (e in entries.asReversed()) {
             runCatching {
-                val t = safeGameTarget("game/" + e.gameRelPath)
+                val t = safeGameTarget(e.gameRelPath)
                 if (e.backupFileName != null) {
                     // 备份恢复由完整卸载逻辑统一处理；此处先恢复已写入部分的备份文件由外层调用 uninstall 处理
                 } else t.delete()
@@ -158,20 +158,20 @@ class ExtStore(private val projectRoot: File) {
         if (enable) {
             // 移回 game/，若目标已被用户新建文件占用则拒绝覆盖
             for (e in cur.entries) {
-                val dest = safeGameTarget("game/" + e.gameRelPath)
+                val dest = safeGameTarget(e.gameRelPath)
                 if (dest.exists()) throw IllegalStateException("无法启用：${e.gameRelPath} 已存在同名文件，请先移走冲突文件")
             }
             for (e in cur.entries) {
                 val src = disabledTarget(id, e.gameRelPath)
                 if (!src.isFile) continue
-                val dest = safeGameTarget("game/" + e.gameRelPath)
+                val dest = safeGameTarget(e.gameRelPath)
                 dest.parentFile?.mkdirs()
                 moveFile(src, dest)
             }
             pruneEmptyDirs(disabledRoot)
         } else {
             for (e in cur.entries) {
-                val src = safeGameTarget("game/" + e.gameRelPath)
+                val src = safeGameTarget(e.gameRelPath)
                 if (!src.isFile) continue
                 val dest = disabledTarget(id, e.gameRelPath)
                 dest.parentFile?.mkdirs()
@@ -212,7 +212,7 @@ class ExtStore(private val projectRoot: File) {
         val deletedOrRestored = mutableListOf<String>()
 
         for (e in cur.entries) {
-            val target = safeGameTarget("game/" + e.gameRelPath)
+            val target = safeGameTarget(e.gameRelPath)
             // 若当前扩展处于停用状态，文件实际位于 disabled 目录，恢复原文件路径也对应 disabled
             val activeFile = if (target.exists()) target else disabledTarget(id, e.gameRelPath).takeIf { it.exists() }
             val currentHash = activeFile?.let { ProjectFileStore.sha256Hex(it.readBytes()) }
@@ -225,7 +225,7 @@ class ExtStore(private val projectRoot: File) {
 
         val backupDir = File(ledgerDir, "backups")
         for (e in cur.entries) {
-            val target = safeGameTarget("game/" + e.gameRelPath)
+            val target = safeGameTarget(e.gameRelPath)
             val active = if (target.exists()) target else disabledTarget(id, e.gameRelPath).takeIf { it.exists() }
             if (active != null && active.isFile) active.delete()
             if (e.backupFileName != null) {
