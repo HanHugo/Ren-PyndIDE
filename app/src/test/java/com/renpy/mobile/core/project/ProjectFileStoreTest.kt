@@ -3,6 +3,7 @@ package com.renpy.mobile.core.project
 import com.renpy.mobile.core.kernel.DiagnosticBus
 import com.renpy.mobile.core.kernel.PathBoundaryException
 import java.io.File
+import java.nio.charset.Charset
 import java.nio.file.Files
 import java.util.zip.ZipFile
 import org.junit.Assert.*
