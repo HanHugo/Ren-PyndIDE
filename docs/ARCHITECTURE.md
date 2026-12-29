@@ -131,9 +131,9 @@ Shizuku 在微内核中不是插件特权通道，只属于一个系统级增强
    - **原生二进制拦截**：扫描 `.so` / `.pyd` / `.dll` / `.dylib`；非 Android arm64 ELF（或 Windows/macOS 二进制）直接标红警告「手机 arm64 不可加载」并默认阻止安装（允许用户在知情后仅安装纯 `.rpy` 部分）。
    - 依赖检查：`requiresRuntime` 在运行时支持包列表中是否已具备，缺失则引导一键补齐。
 4. **冲突检测**：与 `IProjectService` 索引及已启用扩展索引比对：同名 `screen`/`label`/`define` 冲突、目标文件路径覆盖、安装顺序覆盖优先级；向用户展示中文可读结论后再确认。
-5. **落盘与备份**：对每个将被覆盖的原有文件先做字节级备份；写入项目 `game/` 对应位置；写入扩展台账 `<project>/.renpy-ide/extensions/<ext-id>/manifest-state.json`（记录每个安装文件路径、SHA-256、备份路径、来源版本、启用状态）。
+5. **落盘与备份**：对每个将被覆盖的原有文件先做字节级备份；写入项目 `game/` 对应位置；写入扩展台账 `<project>/.renpyndide/extensions/<ext-id>/manifest-state.json`（记录每个安装文件路径、SHA-256、备份路径、来源版本、启用状态）。
 6. **停用与卸载**：
-   - **停用**：将该扩展文件移动到 `<project>/.renpy-ide/extensions-disabled/<ext-id>/`（保留相对目录结构），Ren’Py 不扫描即失效；启用时移回。
+   - **停用**：将该扩展文件移动到 `<project>/.renpyndide/extensions-disabled/<ext-id>/`（保留相对目录结构），Ren’Py 不扫描即失效；启用时移回。
    - **卸载**：仅删除台账中且当前 SHA-256 未被人为改动的文件（被人改过的先弹窗询问）；删除前从备份恢复原文件；最后清理空目录和台账。绝不按目录粗暴通配删除。
 
 ### 5.3 运行时支持包（高级扩展底座）
@@ -168,3 +168,10 @@ Shizuku 在微内核中不是插件特权通道，只属于一个系统级增强
 | M4 | 引擎预览与 RAPT 打包收口进 `IEngineService`/`IBuildService` 并修安全隔离；主导航、编辑器真交互、SetupWizard 按需下载与亮色 UI 重构；AI 全工具走 ToolGateway | 待开工 |
 
 > 所有里程碑在本地验证编译与测试后向负责人汇报；未经明确许可，不 push 远端、不修改 Release、不发布新版本。
+
+### M3 已落地（本地验证通过，未发版）
+- 纯 JVM 扩展核心 `core/extension/`：`JsonLite`、`ExtModels`（`renpy-ext.json` / 台账 / 报告）、`ExtPackageReader`（zip-slip 内存免疫、10k 条目/25MB 单文件/100MB 总解压上限、散装脚本落 `game/extensions/<id>/`、`.py`/`.rpy` 统一转码 UTF-8、中文文件名确定性哈希 id）、`ExtLinter`（label/screen 重复冲突排除同路径覆盖、危险 Python 调用静态告警不执行代码、运行时缺失与二进制识别）、`ExtStore`（字节级覆盖备份、失败逆序回滚、启停通过移动到 `.renpyndide/extensions-disabled/` 实现、卸载校验外部改动并按需确认强制、绝不按目录通配乱删）。
+- 市场索引 `ExtMarket`：真实拉取用户配置的 GitHub `index.json`（支持 `owner/repo[@branch]` 简写），条目 id 与 http(s) URL 严格校验、下载包 SHA-256 强制核对；不内置任何虚构扩展数据。
+- Android 服务 `extension/ExtensionService.kt` 与 M3 Expressive 页面 `ui/ExtensionsScreen.kt`（设计简报 `docs/ui-extensions-m3e-brief.md`，安装 `material-3-expressive` skill 制定）：已安装/精选与导入双视图、SAF `.zip`/`.rpy` 导入、URL 下载安装、安装前体检 `ModalBottomSheet`（冲突/缺运行时禁装、二进制需显式勾选仅装纯脚本、覆盖与静态风险透明展示）、防误删卸载确认。
+- 入口：欢迎页「扩展」卡片（替换原先只打开第一个项目的误导性「打开」卡）与编辑器扳手菜单「Ren’Py 扩展」（原 5 个 `onClick=onDismiss` 假菜单项已删除）；`MainActivity` 路由 `Stage.EXTENSIONS`（返回栈保留项目上下文）。M4 将其并入底部 5 目的地主导航。
+- 验证：37 个 JVM 单测全绿（0 失败 0 错误）+ `assembleDebug` BUILD SUCCESSFUL（`/var/tmp/renpy-m1-verify`）。
