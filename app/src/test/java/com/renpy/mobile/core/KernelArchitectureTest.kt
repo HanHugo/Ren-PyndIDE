@@ -30,7 +30,7 @@ class KernelArchitectureTest {
         val violations = mutableListOf<String>()
         for (dir in classDirs) {
             val coreRoot = File(dir, "com/renpy/mobile/core")
-            coreRoot.walkTopDown().filter { it.isFile && it.extension == "class" }.forEach { cls ->
+            coreRoot.walkTopDown().filter { it.isFile && it.extension == "class" && !it.name.endsWith("Test.class") && !it.name.endsWith("TestKt.class") }.forEach { cls ->
                 checked++
                 val raw = String(cls.readBytes(), Charsets.ISO_8859_1)
                 for (bad in forbiddenDescriptors) {
