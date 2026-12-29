@@ -48,7 +48,8 @@ class ExtensionService(
     private val store: ExtStore = com.renpy.mobile.kernel.RenPyKernel.init(appContext)
         .services.require(com.renpy.mobile.core.kernel.CoreServices.ExtStoreFactory).storeFor(projectDir)
 
-    fun getMarketIndexUrl(): String = prefs.getString(KEY_MARKET_URL, "").orEmpty()
+    /** 默认使用官方精选索引仓；用户显式清空地址（存 ""）则回到纯本地导入。 */
+    fun getMarketIndexUrl(): String = prefs.getString(KEY_MARKET_URL, DEFAULT_MARKET_INDEX_URL) ?: DEFAULT_MARKET_INDEX_URL
     fun setMarketIndexUrl(url: String) {
         prefs.edit().putString(KEY_MARKET_URL, url.trim()).apply()
     }
@@ -254,6 +255,7 @@ class ExtensionService(
     companion object {
         private const val PREFS_NAME = "renpy_extension_prefs"
         private const val KEY_MARKET_URL = "market_index_url"
+        const val DEFAULT_MARKET_INDEX_URL = "https://raw.githubusercontent.com/HanHugo/Ren-PyndIDE-extensions/main/index.json"
         private const val ZIP_DOWNLOAD_MAX = 120L * 1024L * 1024L
         private const val SINGLE_RPY_MAX = 25 * 1024 * 1024
     }

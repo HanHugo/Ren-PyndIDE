@@ -500,10 +500,11 @@ fun ExtensionsScreen(
                                 },
                             )
                         }
-                    } else if (marketUrlSaved.isBlank()) {
+                    } else {
                         item {
                             Text(
-                                t("本地导入开箱即用。若要浏览社区精选列表，点上方「设置」填入精选索引地址（如 GitHub owner/repo 或 index.json 完整链接），应用不会内置假数据。"),
+                                if (marketUrlSaved.isBlank()) t("当前为纯本地导入模式（已清空精选索引地址）。可直接导入本地 zip/文件夹/.rpy，或在上方「设置」恢复官方精选源。")
+                                else t("官方精选源已连接，目前还没有审核上架的扩展（不放假数据）。你可以直接用上方「导入」安装本地扩展包。"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

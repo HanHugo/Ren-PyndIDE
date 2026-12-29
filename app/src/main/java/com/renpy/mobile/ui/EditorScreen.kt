@@ -161,7 +161,7 @@ fun EditorScreen(
     val openingPaths = remember { mutableStateListOf<String>() }
     var conflictTab by remember { mutableStateOf<CodeTab?>(null) }
 
-    private val MAX_EDITABLE_TEXT_BYTES = 16L * 1024 * 1024
+    val MAX_EDITABLE_TEXT_BYTES = 16L * 1024 * 1024
 
     /**
      * 在 IO 线程读取完整文本字节并计算同源 SHA-256。
