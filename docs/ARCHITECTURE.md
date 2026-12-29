@@ -162,8 +162,8 @@ Shizuku 在微内核中不是插件特权通道，只属于一个系统级增强
 | 里程碑 | 内容 | 状态（2026-12-29） |
 | --- | --- | --- |
 | M0 | 本地分支 `refactor/microkernel`、Wrapper 与条件本地签名保留、版本号回到 0.6.0/32 待定版 | ✅ 本地完成（不 push） |
-| M1 | 切除旧插件体系（`bsh/` 50,777 行、`plugin/`、插件 UI 三件套、`DevDocData`、Python `tool.py` 插件与 `host_request.json` 桥、`dalvik-dx`）；Shizuku 收窄为 `SilentInstaller` 并支持三处安装入口；首启一次性清理旧 `filesDir/plugins` | ✅ 代码已提交本地，编译验证中 |
-| M2 | 落地 `core/kernel`（ModuleRegistry、EventBus、ServiceHub、ToolGateway、DiagnosticBus）+ 依赖约束测试；先收口 `IProjectService`（原子写/快照/共享索引）与终端执行服务 | 待开工 |
+| M1 | 切除旧插件体系（`bsh/` 50,777 行、`plugin/`、插件 UI 三件套、`DevDocData`、Python `tool.py` 插件与 `host_request.json` 桥、`dalvik-dx`）；Shizuku 收窄为 `SilentInstaller` 并支持三处安装入口；首启一次性清理旧 `filesDir/plugins` | ✅ 本地提交完成，`assembleDebug` 编译验证通过 |
+| M2 | 落地 `core/kernel`（ServiceHub、EventBus、ModuleRegistry 拓扑/回滚、ToolGateway 审批/超时/快照闸口、DiagnosticBus 脱敏导出）与 `LocalFileSnapshotter`、`ProjectFileStore`（原子写/乐观锁/UTF-8+GBK 编码归一），14 项纯 JVM 单测全绿；下一步把现有编辑器/终端/AI 接线到这些内核服务 | ✅ 内核核心层已提交本地，单测与打包全绿；业务模块迁移接线进行中 |
 | M3 | 实现 `ExtensionService` 与「扩展」页（导入/市场/体检/冲突/启停/卸载）+ 首批 10~20 个实机验证的纯 `.rpy` 社区扩展清单 | 待开工 |
 | M4 | 引擎预览与 RAPT 打包收口进 `IEngineService`/`IBuildService` 并修安全隔离；主导航、编辑器真交互、SetupWizard 按需下载与亮色 UI 重构；AI 全工具走 ToolGateway | 待开工 |
 
