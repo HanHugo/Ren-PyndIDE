@@ -31,6 +31,7 @@ class BytecodeCachePolicyTest {
         assertFalse(pyc.exists())
 
         // 第二次：正常生成的 pyc 不应被再删
+        cacheDir.mkdirs()
         val warmPyc = File(cacheDir, "minstore.cpython-312.pyc").apply { writeText("warm") }
         val r2 = BytecodeCachePolicy.cleanRenpyIfNeeded(sdk)
         assertFalse(r2.cleaned)
