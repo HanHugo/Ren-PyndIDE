@@ -55,7 +55,7 @@ object ToolGroups {
             "add_transform", "add_screen", "update_options_field", "set_canvas_positions",
             "set_ignored_diagnostics", "add_menu_branch", "redirect_jump", "delete_label",
             "add_pause", "add_setvar", "add_show", "add_with_effect", "add_flash",
-            "set_start_target",
+            "set_start_target", "exec_python_in_init",
         ),
         "scenario" to listOf(
             "new_project", "create_scene", "create_choice_node", "create_route",
@@ -89,7 +89,7 @@ object ToolGroups {
             appendLine("- $group：${GROUP_DESC[group] ?: ""}（${tools.size} 个）")
         }
         appendLine("提示：core 组默认已加载。需要其他组的工具时，先调用 load_tool_group(group=\"组名\")。")
-        appendLine(t("注意：编译/打包/日志/终端/读写删 rpy 文件由 ide_* 原生工具直接完成（已默认加载，无需 load_tool_group）；运行/预览游戏请用 App 底部的运行按钮。"))
+        appendLine(t("注意：编译/打包/日志/终端/读写删 rpy 文件由 ide_* 原生工具直接完成（已默认加载，无需 load_tool_group）；运行/预览游戏请直接调原生工具 ide_preview_game（用户也可点编辑器顶栏「运行」或全局「预览」按钮）。"))
     }
 
     /** 供 load_tool_group 返回的文本（列出组内工具名）。 */

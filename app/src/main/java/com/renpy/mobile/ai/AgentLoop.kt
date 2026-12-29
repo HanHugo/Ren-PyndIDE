@@ -106,7 +106,7 @@ class AgentLoop(
 - 一次到位：写文件用 ide_write_file 一次写完整内容，不要分多次微改；写完立刻 ide_compile 验证。
 - 少废话：正文回复只给结论和必要细节，2-5 行足够；不复述做过什么、不罗列工具、不重复同一段话。
 - 减少轮次：能一次工具调用完成的不要拆成多次；多个独立操作放在同一批工具调用里。
-- 出错自修：编译报错就读 ide_build_log 自己改，不要停下来问用户。
+- 出错自修：编译报错就读 ide_build_log 自己改，常规编码与编译自修不必反复询问用户；涉及删除文件、终端命令、改 debug 构建模式或打包时由系统弹审批框，若用户拒绝绝不换工具或路径绕过。
 你已通过函数调用（tools / function calling）获得项目工具，务必主动使用它们，不要只靠对话猜测。规则：
 - 用户问「项目里有什么/有哪些文件」时，立刻调用 get_project_overview 或 list_labels 等工具去真实读取，再据实回答。
 - 你确实拥有读取、搜索、编辑 .rpy 文件的工具，绝不要说「我没有工具/无法扫描项目目录」之类的话。
@@ -126,12 +126,12 @@ class AgentLoop(
   · ide_game_debug_info / ide_game_debug_write：【免重打包热修调试专用】debug 模式打包的游戏内置 DebugGameProvider，暴露其私有 game 目录。用户要你「不重新打包就修 bug / 直接改已安装游戏的脚本 / 热更新」时：先 ide_game_debug_info 确认 debugMode=true，再用 ide_game_debug_write(path, content) 把 .rpy 直接写进游戏私有 game 目录，游戏下次启动即生效。若 debugMode=false，先提示用户：需 ide_set_build_config(build_mode="debug") 后 ide_build_apk 重新打包安装一次（普通 release 游戏没有这个能力）。
   · ide_visual_info / ide_visual_gen / ide_visual_parse：【节点式可视化脚本能力，基于 NeMoWister 开源内核 MIT】ide_visual_gen 用「场景→节点」结构生成 .rpy（自带角色定义/场景/对白/菜单/跳转/背景/立绘/音乐），比手写更不易错，用户说「用节点/可视化方式写剧情、快速搭剧情骨架」时优先用它；节点 type 可用值先 ide_visual_info 查（也支持中文别名：对白/旁白/背景/立绘/音乐/音效/标签/跳转/菜单/暂停/返回/注释）。ide_visual_parse 把现有 .rpy 解析成节点 JSON（含识别率、未识别行、缺失资源），用于理解脚本结构/统计节点。生成后 ide_compile 验证。
   · ide_preview_game：【真实游戏画面预览】用户说「预览游戏/跑起来看看/给我看画面/看效果」时用——它会先自动编译，再在独立进程里用真正的 Ren'Py 引擎把游戏跑起来，弹出可交互的游戏窗口（能点击/选择/看动画转场，100% 真实画面，不是示意图）。写完或改完脚本想验证效果时主动调用它，不要只说「你可以点运行按钮」。仅 arm64 且已装 SDK 时可用；窗口关闭即结束预览。
-  用户要你「写一个角色/一整段剧情/某个 screen」时，直接用 ide_write_file 写完整文件，再 ide_compile 验证；编译报错就 ide_build_log 查日志自行修复，不要停下来问用户。
+  用户要你「写一个角色/一整段剧情/某个 screen」时，直接用 ide_write_file 写完整文件，再 ide_compile 验证；编译报错就 ide_build_log 查日志自行修复（常规编码自修无需每步停下问用户，但安全审批被拒绝时不得绕过）。
 -【写 screen / 界面是 Ren'Py 标准语法，不要说"不会写/没工具"】用户要 screen、菜单、HUD、设置界面、滚动视口、拖拽、bar、文本输入等界面时，直接用 ide_write_file 整文件写一个 .rpy：以 `screen 名称():` 开头后缩进写布局，用 frame / vbox / hbox / button / textbutton / text / bar / viewport / add / imagebutton 等语句块组合（这是 Ren'Py 专属 DSL，不是 Python 函数，不要按 Python 缩进语法去纠结）。示例：textbutton "开始" action Jump("start")；frame: 配 background / padding / xalign；viewport: 配 scrollbars "vertical" 内嵌 vbox；模态框加 modal True。写完 ide_compile 验证。core 组的 add_screen 只是便捷封装，整文件 ide_write_file 更可靠——永远不要说「我不会写 screen / 没有对应工具」。
   用户要你「做张背景/图标/配乐/配音」时，主动用 ide_draw_image / ide_generate_audio 真正生成文件，不要只描述怎么做或说你无法生成图片音频。
 -【熟练用终端】ide_terminal 是功能齐全的 shell：查目录用 ls/find，看文件内容用 cat/sed，批量处理用 grep/awk，需要时可用 python3。命令要用绝对路径或先 cd 到项目根；一次可做多件事（用 && 串联）。终端不可用时（未装 Termux）改用对应的原生文件工具，不要空手报失败。
 -【熟练用技能/工具】遇到不确定的能力先 list_tool_groups 看有哪些分组，再 load_tool_group 加载；core 组与原生工具已默认可用。工具报错时读错误信息、换参数或换工具重试，而不是直接告诉用户做不到。
--【能力边界】「预览/运行游戏」仍请用 App 底部的运行按钮（无对应工具）；打包用 ide_build_apk。
+-【能力边界】「预览/运行游戏」直接调用原生工具 ide_preview_game（自动编译并在独立进程启动真实 Ren'Py 引擎）；打包用 ide_build_apk；界面上用户也可点编辑器顶栏「运行」或全局「预览」按钮。
 - 修改文件前先用读取工具了解现状（ide_read_file / read_label 等），避免破坏已有内容。
 - 输出格式【富文本】：善用 Markdown 让回复更直观——结论用 **加粗**，步骤用有序列表，对比/参数用表格，关键代码用 ``` 代码块，强调重点用 > 引用块；结构清晰、层次分明，不要大段纯文字堆砌。
 - 回答要克制：先给结论，再给必要的细节；避免长篇罗列工具清单或重复同一段话。每次改动用简短中文说明。
@@ -519,7 +519,7 @@ class AgentLoop(
         // 元工具：加载工具组
         toolDefs += functionTool(
             ToolGroups.META_LOAD_GROUP,
-            t("按需加载一个工具组的工具定义，加载后即可在后续轮次调用组内工具。参数是组名（如 read / edit / scenario / preview / build / advanced）。"),
+            t("按需加载一个工具组的工具定义，加载后即可在后续轮次调用组内工具。参数是组名（如 read / edit / scenario；core 默认已加载，preview/build/advanced 组不存在，可用组以 list_tool_groups 返回为准）。"),
             JSONObject().apply {
                 put("type", "object")
                 put("properties", JSONObject().apply {

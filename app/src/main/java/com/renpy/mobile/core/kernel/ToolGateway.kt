@@ -27,6 +27,7 @@ enum class ActionType(
     RENAME_FILE(true, false, true),
     RUN_SHELL(true, false, true),
     CHANGE_SIGNING(true, false, true),
+    CHANGE_BUILD_MODE(true, false, true),
     BUILD_APK(false, false, false),
     INSTALL_APK(true, false, false),
     NETWORK_FETCH(true, false, false),

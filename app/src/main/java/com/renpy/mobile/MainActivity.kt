@@ -116,6 +116,7 @@ private const val KEY_MOTION_SPEED = "motion_speed"
 private const val KEY_EDITOR_FONT = "editor_font_size"
 
 class MainActivity : ComponentActivity() {
+    private val sharedExtImportUri = androidx.compose.runtime.mutableStateOf<android.net.Uri?>(null)
     /**
      * 终极拦截：屏蔽系统为文本选择弹出的浮动 ActionMode（复制/粘贴/全选黑条）。
      * 代码编辑器自绘了选择菜单，系统的这条浮动菜单必须彻底禁用。
@@ -144,26 +145,30 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 处理其他应用「分享」到 Ren'PyndIDE 的 zip：识别 Cubism SDK 包并导入。
-     * 旧代码插件包不再支持导入（仅保留 Cubism 特征识别）。
+     * 处理其他应用「分享/打开」到 Ren'PyndIDE 的包：Cubism SDK zip 走 Live2D 导入；
+     * 其余 zip（Ren'Py 扩展包）或 .rpy 脚本转交「扩展」页做冲突扫描与安装预览，不再提示死路。
      */
     private fun handleShareIntent(incoming: Intent?) {
         if (incoming?.action != Intent.ACTION_SEND) return
         @Suppress("DEPRECATION")
         val uri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+        incoming.removeExtra(Intent.EXTRA_STREAM)
         lifecycleScope.launch {
-            val message = withContext(Dispatchers.IO) {
-                try {
-                    if (classifySharedZip(uri) == SharedZipKind.LIVE2D) {
-                        Live2dManager.importFromUri(this@MainActivity, uri).message
-                    } else {
-                        com.renpy.mobile.i18n.t("无法识别这个 zip：不是可识别的 Cubism SDK 包")
-                    }
-                } catch (e: Exception) {
-                    com.renpy.mobile.i18n.t("导入失败：{0}", e.message ?: "unknown")
-                }
+            val kind = withContext(Dispatchers.IO) {
+                runCatching { classifySharedZip(uri) }.getOrDefault(SharedZipKind.UNKNOWN)
             }
-            Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+            if (kind == SharedZipKind.LIVE2D) {
+                val message = withContext(Dispatchers.IO) {
+                    try {
+                        Live2dManager.importFromUri(this@MainActivity, uri).message
+                    } catch (e: Exception) {
+                        com.renpy.mobile.i18n.t("导入失败：{0}", e.message ?: "unknown")
+                    }
+                }
+                Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+            } else {
+                sharedExtImportUri.value = uri
+            }
         }
     }
 
@@ -296,6 +301,8 @@ class MainActivity : ComponentActivity() {
                 ) {
                     Box(Modifier.fillMaxSize()) {
                         AppNav(
+                            sharedExtImportUri = sharedExtImportUri.value,
+                            onSharedExtImportConsumed = { sharedExtImportUri.value = null },
                             themeMode = themeMode,
                             onThemeModeChange = {
                                 themeMode = it
@@ -374,6 +381,8 @@ private fun AppNav(
     editorFontSize: EditorFontSize,
     onEditorFontSizeChange: (EditorFontSize) -> Unit,
     darkTheme: Boolean,
+    sharedExtImportUri: android.net.Uri? = null,
+    onSharedExtImportConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val messenger = LocalMessenger.current
@@ -433,6 +442,10 @@ private fun AppNav(
         stack.clear()
         if (target != Stage.WELCOME) stack.add(Stage.WELCOME)
         stack.add(target)
+    }
+
+    LaunchedEffect(sharedExtImportUri) {
+        if (sharedExtImportUri != null) switchTab(Stage.EXTENSIONS)
     }
 
     // 打开项目：先在 IO 线程真实扫描项目树、统计源文件，分阶段推进度，
@@ -628,6 +641,8 @@ private fun AppNav(
             }
             Stage.EXTENSIONS -> com.renpy.mobile.ui.ExtensionsScreen(
                 initialProject = currentProject,
+                sharedZipUri = sharedExtImportUri,
+                onSharedZipConsumed = onSharedExtImportConsumed,
                 onBack = { if (stack.size > 1) goBack() else switchTab(Stage.WELCOME) },
             )
             Stage.SETTINGS -> SettingsScreen(

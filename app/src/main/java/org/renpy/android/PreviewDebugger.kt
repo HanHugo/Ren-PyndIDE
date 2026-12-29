@@ -380,11 +380,33 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
     fun runConsole(expr: String): String {
         val project = intent?.getStringExtra("project_path") ?: return "未找到项目路径"
         val cmd = File(project, "game/debug_cmd.txt")
+        val out = File(project, "game/debug_out.txt")
         return try {
-            FileWriter(cmd, false).use { it.write(expr) }
+            // 先删上一次结果，防止「读取结果」读到陈旧输出
+            if (out.exists()) out.delete()
+            val tmp = File(project, "game/debug_cmd.txt.tmp")
+            FileWriter(tmp, false).use { it.write(expr) }
+            tmp.renameTo(cmd)
             logger.log("I", "RenPyPreview", "控制台命令已写入: $expr")
             "已提交: $expr\n结果写入 game/debug_out.txt，点「读取结果」查看。"
         } catch (e: Throwable) { "写入命令失败: ${e.message}" }
+    }
+
+    suspend fun runConsoleAwait(expr: String, timeoutMs: Long = 6000L): String {
+        if (expr.isBlank()) return "请输入要执行的表达式"
+        val startMsg = runConsole(expr)
+        if (startMsg.startsWith("写入命令失败")) return startMsg
+        val project = intent?.getStringExtra("project_path") ?: return "未找到项目路径"
+        val out = File(project, "game/debug_out.txt")
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(200)
+            if (out.isFile && out.length() > 0L) {
+                kotlinx.coroutines.delay(60)
+                return try { out.readText(Charsets.UTF_8) } catch (e: Throwable) { "读取失败: ${e.message}" }
+            }
+        }
+        return "（${timeoutMs / 1000} 秒内未收到返回。请确认预览已开启调试器控制台，且调试钩子 debug_console.rpy 已编译生效；也可稍后手动点「读取结果」。）"
     }
 
     fun readConsoleOut(): String {
@@ -902,11 +924,31 @@ private fun ControlPane(dbg: PreviewDebugger) {
         }
         if (dbg.onControl) {
             Button(onClick = { dbg.restart(false) }, modifier = Modifier.fillMaxWidth()) { Text("重启预览") }
+            var confirmClearSaves by remember { mutableStateOf(false) }
             Button(
-                onClick = { dbg.restart(true) },
+                onClick = { confirmClearSaves = true },
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
             ) { Text("清档并重启") }
+            if (confirmClearSaves) {
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmClearSaves = false },
+                    title = { Text("清空所有本地存档并重启？") },
+                    text = { Text("此操作会直接物理删除本项目 saves 目录下的全部存档，无法恢复。确定继续吗？") },
+                    confirmButton = {
+                        androidx.compose.material3.TextButton(
+                            onClick = {
+                                confirmClearSaves = false
+                                dbg.restart(true)
+                            },
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        ) { Text("永久删除并重启") }
+                    },
+                    dismissButton = {
+                        androidx.compose.material3.TextButton(onClick = { confirmClearSaves = false }) { Text("取消") }
+                    },
+                )
+            }
             Spacer(Modifier.height(6.dp))
             FilledTonalButton(onClick = { dbg.exitPreview() }, modifier = Modifier.fillMaxWidth()) {
                 Text("退出预览 · 返回 IDE", fontWeight = FontWeight.Bold)
@@ -931,7 +973,10 @@ private fun ConsolePane(dbg: PreviewDebugger) {
         )
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { result = dbg.runConsole(expr) }) { Text("执行") }
+            val cs = androidx.compose.runtime.rememberCoroutineScope()
+            Button(onClick = {
+                cs.launch { result = "执行中…" ; result = dbg.runConsoleAwait(expr) }
+            }) { Text("执行") }
             FilledTonalButton(onClick = { result = dbg.readConsoleOut() }) { Text("读取结果") }
         }
         Spacer(Modifier.height(12.dp))

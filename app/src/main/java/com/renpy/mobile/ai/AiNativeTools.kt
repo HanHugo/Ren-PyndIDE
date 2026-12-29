@@ -113,7 +113,7 @@ object AiNativeTools {
                 "name" to str(t("按文件名匹配附件（与 index 二选一）")),
                 "target_path" to str(t("项目内目标相对路径，如 game/images/bg.png；目录自动创建")),
             ), listOf("target_path")),
-        fn(SET_BUILD_CONFIG, t("修改游戏的构建配置：应用名称、版本号、包名、图标、加载图、构建模式(debug/release)。只传要改的字段，未传的字段保持不变。图标/加载图可传项目内已有的图片路径（如 game/images/icon.png），也可用「本轮用户发的附件」：传 icon_attachment=序号 自动复制为图标。修改后打包即生效。注意：除非用户明确要求，不要擅自改包名或构建模式。"),
+        fn(SET_BUILD_CONFIG, t("修改游戏的构建配置：应用名称、版本号、包名、图标、加载图、构建模式(debug/release)。只传要改的字段，未传的字段保持不变。图标/加载图可传项目内已有的图片路径（如 game/images/icon.png），也可用「本轮用户发的附件」：传 icon_attachment=序号 自动复制为图标。修改后打包即生效。切换构建模式会请求用户弹窗审批，除非用户明确要求，不要擅自改包名或构建模式。"),
             obj(
                 "app_name" to str(t("游戏显示名称，如「星夜物语」")),
                 "version" to str(t("版本号，如 1.2.0")),
@@ -238,7 +238,7 @@ object AiNativeTools {
             TERMINAL -> terminalGuarded(gateway, context, args)
             LIST_ATTACHMENTS -> listAttachments(attachments)
             IMPORT_ATTACHMENT -> importAttachment(context, projectPath, args, attachments)
-            SET_BUILD_CONFIG -> setBuildConfig(context, projectPath, args, attachments)
+            SET_BUILD_CONFIG -> setBuildConfigGuarded(gateway, context, projectPath, args, attachments)
             GAME_CARD -> gameCardInfo(context, projectPath)
             DRAW_IMAGE -> AiMediaTools.drawImage(context, projectPath, args)
             GENERATE_AUDIO -> AiMediaTools.generateAudio(context, projectPath, args)
@@ -331,6 +331,9 @@ object AiNativeTools {
         val f = resolveInProject(projectRoot, raw)
             ?: return ToolOutcome(false, "写入失败：路径不在项目内或属受保护元数据", "path not allowed: $raw")
         if (f.isDirectory) return ToolOutcome(false, "写入失败：目标是目录", "target is a directory")
+        val relTarget = runCatching { f.relativeTo(File(projectRoot)).path }.getOrDefault(raw)
+        if (com.renpy.mobile.core.project.AiPathPolicy.isBlockedForWrite(relTarget))
+            return ToolOutcome(false, "禁止直接改写受保护配置", "protected path: $relTarget（构建配置请用 ide_set_build_config，不能绕过审批直写 android-build.json）")
         return try {
             val content = args.optString("content")
             val expected = args.optString("expected_hash").takeIf { it.isNotBlank() }
@@ -366,13 +369,20 @@ object AiNativeTools {
         val raw = args.optString("path")
         val f = resolveInProject(projectRoot, raw)
             ?: return ToolOutcome(false, "读取失败：路径不在项目内", "path not allowed: $raw")
+        val relTarget = runCatching { f.relativeTo(File(projectRoot)).path }.getOrDefault(raw)
+        if (com.renpy.mobile.core.project.AiPathPolicy.isSecretFile(relTarget))
+            return ToolOutcome(false, "拒绝读取敏感文件：${f.name}", "keystore/password file not readable by AI ($relTarget)")
         if (!f.isFile) return ToolOutcome(false, "文件不存在：${f.name}", "not a file: $raw")
-        val max = args.optInt("max_chars", 30000)
+        val max = args.optInt("max_chars", 30000).coerceIn(200, 200_000)
         return try {
-            val decoded = ProjectFileStore.decode(f.readBytes())
+            val (bytes, byteTruncated) = com.renpy.mobile.core.project.AiPathPolicy.readBoundedBytes(
+                f, (max * 4).coerceAtMost(2_000_000)
+            )
+            val decoded = ProjectFileStore.decode(bytes)
             val text = decoded.text
-            val shown = if (text.length > max) text.take(max) + "\n…(已截断，共 ${text.length} 字符)" else text
-            ToolOutcome(true, "已读取 ${f.name}", "encoding=${decoded.sourceEncoding}\n$shown")
+            val cut = text.length > max || byteTruncated
+            val shown = if (text.length > max) text.take(max) else text
+            ToolOutcome(true, "已读取 ${f.name}", "encoding=${decoded.sourceEncoding}\n$shown" + if (cut) "\n…(已截断)" else "")
         } catch (e: Exception) {
             ToolOutcome(false, "读取失败：${e.message}", "read error: ${e.message}")
         }
@@ -383,6 +393,9 @@ object AiNativeTools {
         val f = resolveInProject(projectRoot, raw)
             ?: return ToolOutcome(false, "删除失败：路径不在项目内或属受保护元数据", "path not allowed: $raw")
         if (!f.isFile) return ToolOutcome(false, "文件不存在或不是文件：${f.name}", "not a file: $raw")
+        val relDel = runCatching { f.relativeTo(File(projectRoot)).path }.getOrDefault(raw)
+        if (com.renpy.mobile.core.project.AiPathPolicy.isBlockedForWrite(relDel))
+            return ToolOutcome(false, "禁止删除受保护配置", "protected path: $relDel")
         return try {
             val rel = runCatching { f.relativeTo(File(projectRoot)).path }.getOrDefault(f.name)
             f.delete()
@@ -404,8 +417,8 @@ object AiNativeTools {
 
     private fun listFiles(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
         val raw = args.optString("path").ifBlank { "game" }
-        val dir = resolve(context, projectRoot, raw)
-            ?: return ToolOutcome(false, "路径不在允许范围", "path not allowed: $raw")
+        val dir = resolveInProject(projectRoot, raw)
+            ?: return ToolOutcome(false, "路径不在项目内或属受保护元数据", "path not allowed: $raw")
         if (!dir.isDirectory) return ToolOutcome(false, "不是目录：${dir.name}", "not a directory: $raw")
         val depth = args.optInt("depth", 2)
         val list = dir.walkTopDown().maxDepth(depth).filter { it.isFile }
@@ -589,6 +602,28 @@ object AiNativeTools {
      * 修改游戏构建配置（名称/版本/包名/图标/加载图）。
      * 只覆盖本轮明确传入的字段；图标/加载图若来自本轮附件，先复制进项目 .apk-assets/ 再引用。
      */
+    private suspend fun setBuildConfigGuarded(
+        gateway: ToolGateway?,
+        context: Context,
+        projectRoot: String,
+        args: JSONObject,
+        attachments: List<AiAttachment>,
+    ): ToolOutcome {
+        val current = withContext(Dispatchers.IO) { ApkAssets.load(projectRoot).buildMode }
+        val requestedMode = args.optString("build_mode").trim().takeIf { it == "debug" || it == "release" }
+        val modeChanging = requestedMode != null && requestedMode != current
+        val actionType = if (modeChanging) ActionType.CHANGE_BUILD_MODE else ActionType.WRITE_FILE
+        val summary = if (modeChanging)
+            "AI 请求切换构建模式：$current → $requestedMode（debug 模式会向游戏注入私有目录调试服务）"
+        else "AI 请求修改游戏构建配置（名称/版本/包名/图标/加载图等）"
+        return runThroughGateway(
+            gateway, projectRoot, actionType, File(projectRoot, "android-build.json").absolutePath,
+            summary, 60_000L,
+        ) {
+            setBuildConfig(context, projectRoot, args, attachments)
+        }
+    }
+
     private fun setBuildConfig(
         context: Context,
         projectRoot: String,
@@ -894,22 +929,16 @@ object AiNativeTools {
             return ToolOutcome(false, "预览不可用：仅支持 arm64 设备",
                 "librenpython.so 只有 arm64-v8a，当前设备主 ABI=$abi。")
 
-        // 按需先编译（注入调试钩子需在编译前完成，故先由 PreviewLauncher 注入）
         val skip = args.optInt("skip_compile", 0) == 1
         val debug = args.optInt("debug", 1) == 1
-        if (debug) com.renpy.mobile.engine.PreviewLauncher.injectDebugHook(projectRoot)
 
-        if (!skip) {
-            val compileResult = compile(context, projectRoot)
-            if (!compileResult.ok)
-                return ToolOutcome(false, "预览失败：编译未通过",
-                    "${compileResult.detail}\n请先修复脚本错误再预览。")
-        }
-
-        val r = com.renpy.mobile.engine.PreviewLauncher.launch(context, projectRoot, debug, skip)
-        return ToolOutcome(r.ok, r.message, buildString {
-            appendLine(r.detail)
-            if (skip) appendLine("（本次跳过编译，显示的是上次编译结果）")
-        })
+        val r = com.renpy.mobile.engine.PreviewLauncher.launch(
+            context = context,
+            projectPath = projectRoot,
+            debugEnabled = debug,
+            skipCompile = skip,
+        )
+        return ToolOutcome(r.ok, r.message, r.detail)
     }
+
 }

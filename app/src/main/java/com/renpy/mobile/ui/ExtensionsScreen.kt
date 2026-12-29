@@ -95,6 +95,8 @@ import java.io.File
 @Composable
 fun ExtensionsScreen(
     initialProject: ProjectInfo? = null,
+    sharedZipUri: android.net.Uri? = null,
+    onSharedZipConsumed: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -133,6 +135,28 @@ fun ExtensionsScreen(
 
     var marketIndex by remember { mutableStateOf<MarketIndex?>(null) }
     var marketLoading by remember { mutableStateOf(false) }
+
+    // 外部「分享/打开」的 Ren'Py 扩展 zip 或 .rpy：自动解析并弹出安装预览，用户确认后才落盘
+    LaunchedEffect(sharedZipUri, service) {
+        val uri = sharedZipUri ?: return@LaunchedEffect
+        val svc = service
+        if (svc == null) {
+            messenger.show(t("请先创建或选择一个项目，再导入扩展"), MessageTone.WARNING)
+            onSharedZipConsumed()
+            return@LaunchedEffect
+        }
+        busy = true
+        try {
+            val inspected = withContext(Dispatchers.IO) { svc.inspectUri(uri) }
+            pureOnly = false
+            pending = inspected
+        } catch (e: Exception) {
+            messenger.show(e.message ?: t("无法解析扩展包"), MessageTone.ERROR)
+        } finally {
+            busy = false
+            onSharedZipConsumed()
+        }
+    }
     var marketError by remember { mutableStateOf<String?>(null) }
     var marketQuery by remember { mutableStateOf("") }
     var marketUrlSaved by remember { mutableStateOf(service?.getMarketIndexUrl().orEmpty()) }

@@ -59,12 +59,8 @@ object ApkAssets {
         val f = configFile(projectPath)
         if (!f.exists()) return Config()
         return try {
-            val text = f.readText()
-            // 极简 JSON 解析：逐字段正则，避免引入依赖。
-            fun str(key: String): String {
-                val m = Regex("\"$key\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(text) ?: return ""
-                return m.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\")
-            }
+            val obj = com.renpy.mobile.core.extension.JsonLite.parseObject(f.readText(Charsets.UTF_8))
+            fun str(key: String): String = (obj[key] as? String).orEmpty()
             Config(
                 appName = str("appName"),
                 packageName = str("packageName"),
@@ -85,24 +81,23 @@ object ApkAssets {
     }
 
     fun save(projectPath: String, config: Config) {
-        fun q(s: String) = s.replace("\\", "\\\\").replace("\"", "\\\"")
-        val json = buildString {
-            append("{\n")
-            append("  \"appName\": \"${q(config.appName)}\",\n")
-            append("  \"packageName\": \"${q(config.packageName)}\",\n")
-            append("  \"version\": \"${q(config.version)}\",\n")
-            append("  \"orientation\": \"${q(config.orientation)}\",\n")
-            append("  \"iconPath\": \"${q(config.iconPath)}\",\n")
-            append("  \"splashPath\": \"${q(config.splashPath)}\",\n")
-            append("  \"signingMode\": \"${q(config.signingMode)}\",\n")
-            append("  \"keystorePath\": \"${q(config.keystorePath)}\",\n")
-            append("  \"keyAlias\": \"${q(config.keyAlias)}\",\n")
-            append("  \"storePassword\": \"${q(config.storePassword)}\",\n")
-            append("  \"keyPassword\": \"${q(config.keyPassword)}\",\n")
-            append("  \"buildMode\": \"${q(config.buildMode)}\"\n")
-            append("}\n")
-        }
-        configFile(projectPath).writeText(json)
+        val json = com.renpy.mobile.core.extension.JsonLite.stringify(
+            linkedMapOf<String, Any?>(
+                "appName" to config.appName,
+                "packageName" to config.packageName,
+                "version" to config.version,
+                "orientation" to config.orientation,
+                "iconPath" to config.iconPath,
+                "splashPath" to config.splashPath,
+                "signingMode" to config.signingMode,
+                "keystorePath" to config.keystorePath,
+                "keyAlias" to config.keyAlias,
+                "storePassword" to config.storePassword,
+                "keyPassword" to config.keyPassword,
+                "buildMode" to config.buildMode,
+            )
+        )
+        configFile(projectPath).writeText(json + "\n", Charsets.UTF_8)
     }
 
     /** 从相册 Uri 导入图片到项目 .apk-assets/，返回落地的绝对路径。 */

@@ -292,6 +292,23 @@ object ApkBuilder {
         }
     }
 
+    /** 复制目录并跳过预览调试后门文件与 __pycache__，避免污染测试/正式 APK。 */
+    private fun copyFilteredTree(src: File, dst: File, skipDebugArtifacts: Boolean, relBase: String = "") {
+        if (!src.exists()) return
+        val rel = if (relBase.isEmpty()) src.name else relBase
+        if (com.renpy.mobile.core.project.BuildArtifactFilter.shouldSkip(rel, skipDebugArtifacts)) return
+        if (src.isDirectory) {
+            if (!dst.exists()) dst.mkdirs()
+            val children = src.listFiles() ?: return
+            for (c in children) {
+                copyFilteredTree(c, File(dst, c.name), skipDebugArtifacts, "$rel/${c.name}")
+            }
+        } else {
+            dst.parentFile?.mkdirs()
+            src.copyTo(dst, overwrite = true)
+        }
+    }
+
     /** 组装 Ren'Py distribution：game/（项目） + renpy/ + lib/（SDK） + main.py。 */
     private fun assembleDistribution(sdkBase: File, project: ProjectInfo, dist: File, onLog: (String) -> Unit) {
         if (dist.exists()) dist.deleteRecursively()
@@ -300,7 +317,7 @@ object ApkBuilder {
         // game/：直接复制项目的 game 目录（含编译后的 rpyc + 资源）
         val srcGame = File(project.path, "game")
         if (srcGame.exists()) {
-            srcGame.copyRecursively(File(dist, "game"), overwrite = true)
+            copyFilteredTree(srcGame, File(dist, "game"), skipDebugArtifacts = true)
             onLog(t("已复制游戏脚本与资源：game/"))
         } else {
             onLog(t("警告：项目 game/ 目录不存在"))
@@ -309,12 +326,12 @@ object ApkBuilder {
         // renpy/ 与 lib/：从 SDK 复制
         val sdkRenpy = File(sdkBase, "renpy")
         if (sdkRenpy.exists()) {
-            sdkRenpy.copyRecursively(File(dist, "renpy"), overwrite = true)
+            copyFilteredTree(sdkRenpy, File(dist, "renpy"), skipDebugArtifacts = false)
             onLog(t("已复制 Ren'Py 运行时：renpy/"))
         }
         val sdkLib = File(sdkBase, "lib")
         if (sdkLib.exists()) {
-            sdkLib.copyRecursively(File(dist, "lib"), overwrite = true)
+            copyFilteredTree(sdkLib, File(dist, "lib"), skipDebugArtifacts = false)
             onLog(t("已复制 Python 运行时：lib/"))
         }
 
@@ -360,6 +377,7 @@ package $pkg;
 
 import android.database.Cursor;
 import android.database.MatrixCursor;
+import android.os.Binder;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
 import android.provider.BaseColumns;
@@ -374,6 +392,21 @@ import java.io.File;
 public class DebugGameProvider extends DocumentsProvider {
     public static final String AUTHORITY = "$pkg.debuggame";
     private static final String ROOT_ID = "game";
+    private static final String IDE_PACKAGE = "com.renpy.mobile";
+
+    /** 仅允许本 IDE（同签或同 applicationId 包名进程）或本应用自身 UID 访问，阻断第三方 App 直接 ContentResolver 调用。 */
+    private void enforceCaller() {
+        int uid = Binder.getCallingUid();
+        if (uid == android.os.Process.myUid()) return;
+        String[] pkgs = getContext().getPackageManager().getPackagesForUid(uid);
+        if (pkgs != null) for (String p : pkgs) if (IDE_PACKAGE.equals(p)) return;
+        throw new SecurityException("DebugGameProvider: caller uid " + uid + " is not allowed");
+    }
+
+    private static boolean isValidDisplayName(String name) {
+        if (name == null || name.isEmpty() || name.equals(".") || name.equals("..")) return false;
+        return name.indexOf('/') < 0 && name.indexOf('\\') < 0 && name.indexOf('\0') < 0;
+    }
     private static final String[] ROOT_COLS = {
         DocumentsContract.Root.COLUMN_ROOT_ID,
         DocumentsContract.Root.COLUMN_FLAGS,
@@ -433,6 +466,7 @@ public class DebugGameProvider extends DocumentsProvider {
     }
 
     @Override public Cursor queryRoots(String[] projection) {
+        enforceCaller();
         MatrixCursor c = new MatrixCursor(projection == null ? ROOT_COLS : projection);
         c.newRow()
             .add(DocumentsContract.Root.COLUMN_ROOT_ID, ROOT_ID)
@@ -460,6 +494,7 @@ public class DebugGameProvider extends DocumentsProvider {
     }
 
     @Override public Cursor queryDocument(String documentId, String[] projection) {
+        enforceCaller();
         MatrixCursor c = new MatrixCursor(projection == null ? DOC_COLS : projection);
         File f = resolve(documentId);
         if (f != null) addRow(c, f);
@@ -467,6 +502,7 @@ public class DebugGameProvider extends DocumentsProvider {
     }
 
     @Override public Cursor queryChildDocuments(String parentId, String[] projection, String sortOrder) {
+        enforceCaller();
         MatrixCursor c = new MatrixCursor(projection == null ? DOC_COLS : projection);
         File d = resolve(parentId);
         if (d != null && d.isDirectory()) {
@@ -477,12 +513,14 @@ public class DebugGameProvider extends DocumentsProvider {
     }
 
     @Override public String getDocumentType(String documentId) {
+        enforceCaller();
         File f = resolve(documentId);
         if (f == null) return "application/octet-stream";
         return f.isDirectory() ? DocumentsContract.Document.MIME_TYPE_DIR : mime(f.getName());
     }
 
     @Override public ParcelFileDescriptor openDocument(String documentId, String mode, CancellationSignal signal) throws java.io.FileNotFoundException {
+        enforceCaller();
         File f = resolve(documentId);
         if (f == null) throw new java.io.FileNotFoundException(documentId);
         int m = ParcelFileDescriptor.MODE_READ_ONLY;
@@ -492,9 +530,15 @@ public class DebugGameProvider extends DocumentsProvider {
     }
 
     @Override public String createDocument(String parentId, String mimeType, String displayName) {
+        enforceCaller();
         File d = resolve(parentId);
-        if (d == null || !d.isDirectory()) return null;
+        if (d == null || !d.isDirectory() || !isValidDisplayName(displayName)) return null;
         File f = new File(d, displayName);
+        try {
+            File parentCanon = d.getCanonicalFile();
+            File targetCanon = f.getCanonicalFile();
+            if (targetCanon.getParentFile() == null || !targetCanon.getParentFile().equals(parentCanon)) return null;
+        } catch (Exception e) { return null; }
         try {
             if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) { if (!f.mkdirs()) return null; }
             else { if (!f.createNewFile()) return null; }
@@ -503,6 +547,7 @@ public class DebugGameProvider extends DocumentsProvider {
     }
 
     @Override public void deleteDocument(String documentId) {
+        enforceCaller();
         File f = resolve(documentId);
         if (f != null) deleteRec(f);
     }
@@ -512,9 +557,15 @@ public class DebugGameProvider extends DocumentsProvider {
     }
 
     @Override public String renameDocument(String documentId, String displayName) {
+        enforceCaller();
         File f = resolve(documentId);
-        if (f == null || f.getParentFile() == null) return null;
+        if (f == null || f.getParentFile() == null || !isValidDisplayName(displayName)) return null;
         File t = new File(f.getParentFile(), displayName);
+        try {
+            File parentCanon = f.getParentFile().getCanonicalFile();
+            File targetCanon = t.getCanonicalFile();
+            if (targetCanon.getParentFile() == null || !targetCanon.getParentFile().equals(parentCanon)) return null;
+        } catch (Exception e) { return null; }
         return f.renameTo(t) ? docId(t) : null;
     }
 }
@@ -861,8 +912,8 @@ class BuilderInterface(riface.Interface):
                 if os.path.isfile(mf):
                     mtxt = open(mf, encoding="utf-8").read()
                     if "DebugGameProvider" not in mtxt:
-                        # 不设 MANAGE_DOCUMENTS（系统签名权限）——否则 IDE 自身用 ContentResolver
-                        # 直接写 document URI 会被权限拦截，AI 热修就失败了。exported=true 即可。
+                        # exported=true 供 SAF/DocumentsUI 发现根目录；访问控制在 DebugGameProvider 内通过
+                        # Binder.getCallingUid() 包名白名单强制校验，第三方 App 无法直接读写。
                         prov = ('<provider android:name=".DebugGameProvider" '
                                 'android:authorities="' + GAME_PKG + '.debuggame" '
                                 'android:exported="true" '
