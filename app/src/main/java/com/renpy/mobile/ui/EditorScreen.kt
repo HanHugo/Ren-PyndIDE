@@ -559,7 +559,6 @@ fun EditorScreen(
                             if (!savedOk) {
                                 messenger.show(t("有文件尚未保存成功，请先处理保存冲突"), MessageTone.WARNING)
                             } else {
-                                if (compiling) return@AppToolbar
                                 compiling = true
                                 // 重置进度显示
                                 compileDone = 0
@@ -621,9 +620,23 @@ fun EditorScreen(
                     onSelect = { selectedTab = it },
                     onClose = { idx ->
                         if (idx in tabs.indices) {
-                            saveTab(tabs[idx])
-                            tabs.removeAt(idx)
-                            selectedTab = (selectedTab.coerceAtMost(tabs.lastIndex)).coerceAtLeast(0)
+                            val target = tabs[idx]
+                            val closeNow = {
+                                val i = tabs.indexOfFirst { it.path == target.path }
+                                if (i >= 0) {
+                                    tabs.removeAt(i)
+                                    selectedTab = selectedTab.coerceAtMost((tabs.lastIndex).coerceAtLeast(0))
+                                }
+                            }
+                            if (!target.dirty || target.path.isEmpty()) {
+                                closeNow()
+                            } else {
+                                // 脏标签先落盘，只有保存成功才关闭标签（杜绝点关闭丢稿）
+                                saveTabAsync(target) { ok ->
+                                    if (ok) closeNow()
+                                    else messenger.show(t("保存失败，标签未关闭"), MessageTone.WARNING)
+                                }
+                            }
                         }
                     },
                 )

@@ -162,14 +162,8 @@ class TermuxSessionManager(private val context: Context) {
         }
         val finished = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         if (!finished) {
-            // OS 级超时强杀整个进程树（只杀 bash 会把 sleep 等子进程留成孤儿继续跑）
-            runCatching {
-                p.descendants().forEach { h -> runCatching { h.destroyForcibly() } }
-            }
-            runCatching { p.destroy() }
-            if (!p.waitFor(400, java.util.concurrent.TimeUnit.MILLISECONDS)) {
-                runCatching { p.destroyForcibly() }
-            }
+            // OS 级超时强杀整个进程树（/proc children 递归，兼容 Android API 26）
+            com.renpy.mobile.core.kernel.ProcessRunner.killProcessTree(p)
             return -124 // GNU timeout 约定的超时退出码
         }
         runCatching { p.destroy() }

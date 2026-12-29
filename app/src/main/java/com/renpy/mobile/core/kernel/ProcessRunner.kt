@@ -104,13 +104,18 @@ object ProcessRunner {
         }
     }
 
-    private fun killTree(p: Process) {
-        try {
-            p.descendants().forEach { handle ->
-                runCatching { handle.destroyForcibly() }
+    /**
+     * 终止整个进程树（兼容 Android API 26+ 的 java.lang.Process，不依赖 Java 9 的 descendants()）：
+     * 从 /proc/<pid>/task/<pid>/children 自底向上收集子进程，先发 SIGKILL 杀干净孙进程再杀主进程，
+     * 防止只杀外层 bash 留下孤儿 sleep / python 子进程继续跑。
+     */
+    fun killProcessTree(p: Process) {
+        val rootPid = try { p.pid().toInt() } catch (_: Throwable) { -1 }
+        if (rootPid > 0) {
+            val children = collectDescendants(rootPid)
+            for (cpid in children.asReversed()) {
+                killPid(cpid)
             }
-        } catch (_: Throwable) {
-            // 部分老内核/受限环境不支持遍历子进程句柄，退化为直接强杀主进程
         }
         runCatching { p.destroy() }
         try {
@@ -122,7 +127,54 @@ object ProcessRunner {
             Thread.currentThread().interrupt()
             runCatching { p.destroyForcibly() }
         }
+        if (rootPid > 0) {
+            // 若主进程在收集后又有新子进程 fork 出来，再兜底扫一次
+            for (cpid in collectDescendants(rootPid).asReversed()) killPid(cpid)
+        }
     }
+
+    private fun killPid(pid: Int) {
+        val exe = when {
+            File("/system/bin/kill").canExecute() -> "/system/bin/kill"
+            File("/bin/kill").canExecute() -> "/bin/kill"
+            else -> "kill"
+        }
+        try {
+            val killer = ProcessBuilder(exe, "-9", pid.toString()).redirectErrorStream(true).start()
+            killer.waitFor(500, TimeUnit.MILLISECONDS)
+        } catch (_: Throwable) {
+            // 进程可能已自行退出
+        }
+    }
+
+    /** 读取 /proc/<pid>/task/<pid>/children 获取直接子进程 PID（Linux/Android 原生接口）。 */
+    fun directChildren(pid: Int): List<Int> = try {
+        val txt = File("/proc/$pid/task/$pid/children").readText()
+        txt.trim().split(Regex("\s+")).mapNotNull { it.toIntOrNull() }
+    } catch (_: Throwable) {
+        emptyList()
+    }
+
+    fun collectDescendants(rootPid: Int, maxNodes: Int = 512): List<Int> {
+        val result = mutableListOf<Int>()
+        val queue = ArrayDeque<Int>()
+        queue.add(rootPid)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < maxNodes) {
+            val cur = queue.removeFirst()
+            visited++
+            val kids = directChildren(cur)
+            for (k in kids) {
+                if (k != rootPid && k !in result) {
+                    result.add(k)
+                    queue.add(k)
+                }
+            }
+        }
+        return result
+    }
+
+    private fun killTree(p: Process) = killProcessTree(p)
 
     /** 线程安全的有界尾部字符串缓冲，避免输出无限增长耗尽内存。 */
     private class BoundedTail(private val maxChars: Int) {

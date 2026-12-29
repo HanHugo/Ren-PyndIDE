@@ -33,4 +33,33 @@ class ProcessRunnerTest {
         assertEquals(0, r.exitCode)
         assertTrue(r.outputTail.length <= 2048)
     }
+
+    @Test
+    fun killProcessTreeEliminatesBackgroundChildren() {
+        val proc = ProcessBuilder("/bin/sh", "-c", "sleep 20 & sleep 20 & wait").start()
+        try {
+            Thread.sleep(350)
+            val kids = ProcessRunner.collectDescendants(proc.pid().toInt())
+            assertTrue("应通过 /proc 枚举到后台 sleep 子进程，实际=$kids", kids.isNotEmpty())
+            val t0 = System.nanoTime()
+            ProcessRunner.killProcessTree(proc)
+            val elapsed = (System.nanoTime() - t0) / 1_000_000L
+            assertTrue("杀进程树耗时异常 ${elapsed}ms", elapsed < 3000)
+            Thread.sleep(200)
+            val alive = kids.filter { pid ->
+                val stat = java.io.File("/proc/$pid/stat")
+                if (!stat.exists()) false
+                else {
+                    val txt = stat.readText()
+                    val rparen = txt.lastIndexOf(')')
+                    val state = if (rparen >= 0) txt.substring(rparen + 2).firstOrNull() else '?'
+                    state != 'Z'
+                }
+            }
+            assertTrue("仍存在未被杀掉的子进程 PID：$alive", alive.isEmpty())
+        } finally {
+            proc.destroyForcibly()
+        }
+    }
+
 }
