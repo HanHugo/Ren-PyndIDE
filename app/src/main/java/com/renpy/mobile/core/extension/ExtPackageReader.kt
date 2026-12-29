@@ -151,7 +151,7 @@ object ExtPackageReader {
             for (i in segs.indices) {
                 if (segs[i] == "game" && i < segs.lastIndex) {
                     val prefix = segs.subList(0, i + 1).joinToString("/") + "/"
-                    if (entries.keys.count { it.startsWith(prefix) && it.endsWith(".rpy", true) } > 0) {
+                    if (entries.keys.count { k -> k.startsWith(prefix) && (k.endsWith(".rpy", true) || k.endsWith(".py", true)) } > 0) {
                         gamePrefixes[prefix] = (gamePrefixes[prefix] ?: 0) + 1
                     }
                     break // 只认最外层含 .rpy 的 game 目录
