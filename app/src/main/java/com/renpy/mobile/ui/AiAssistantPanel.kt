@@ -49,6 +49,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Image
@@ -79,6 +80,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenu
@@ -130,6 +132,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.renpy.mobile.ai.AgentLoop
+import com.renpy.mobile.ai.ToolRowModel
+import com.renpy.mobile.core.kernel.AiPermissionMode
+import com.renpy.mobile.core.kernel.ToolGatewayHub
 import com.renpy.mobile.ai.AiAttachment
 import com.renpy.mobile.ai.ChatAttachment
 import com.renpy.mobile.ai.AiConfig
@@ -160,6 +165,13 @@ fun AiAssistantPanel(
     modifier: Modifier = Modifier,
     onOpenSettings: () -> Unit = {},
     onOpenPreferences: () -> Unit = {},
+    /** true = 作为独立整页 AI 界面使用（配合 onClose 返回编辑器，不再与文件树挤在同一侧栏）。 */
+    standalone: Boolean = false,
+    onClose: (() -> Unit)? = null,
+    /** AI 代码块一键插入编辑器光标处（回调后由外层跳回编辑器并定位选中新插入代码）。 */
+    onInsertCode: ((String) -> Unit)? = null,
+    /** AI 批量回滚/文件外部改动后通知编辑器立即重读磁盘与刷新文件树。 */
+    onFilesExternallyChanged: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -175,6 +187,14 @@ fun AiAssistantPanel(
     var agentRef by remember { mutableStateOf<AgentLoop?>(null) }
     var currentTurn by remember { mutableStateOf(-1) }
     val messages = remember { mutableStateListOf<ChatMessage>() }
+
+    // ── 全权项目管理：权限胶囊、运行中排队队列、本轮改动一键回滚 ──
+    var permissionMode by remember { mutableStateOf(AiPrefs.getPermissionMode(context)) }
+    var showPermissionSheet by remember { mutableStateOf(false) }
+    val queuedInputs = remember { mutableStateListOf<QueuedInput>() }
+    var turnStartMs by remember { mutableStateOf(0L) }
+    var lastTurnUndoWindow by remember { mutableStateOf<Pair<Long, Int>?>(null) }
+    var undoConfirmWindow by remember { mutableStateOf<Pair<Long, Int>?>(null) }
 
     // ── 会话历史 ──
     val sessions = remember { mutableStateListOf<ChatHistory.Session>().apply { addAll(ChatHistory.load(context)) } }
@@ -448,12 +468,32 @@ fun AiAssistantPanel(
                         }
                     }
                     is AgentLoop.AgentEvent.ToolStart -> {
-                        if (ev.tool != AgentLoop.ASK_USER)
-                            messages.add(ChatMessage(ChatKind.TOOL, "${ev.tool} ${ev.args.take(80)}"))
+                        if (ev.tool != AgentLoop.ASK_USER) {
+                            val info = ToolRowModel.describe(ev.tool, ev.args)
+                            messages.add(ChatMessage(ChatKind.TOOL, "${info.verb} · ${info.target}".trimEnd(' ', '·'),
+                                toolName = ev.tool, toolArgs = ev.args, toolDone = false))
+                        }
                     }
                     is AgentLoop.AgentEvent.ToolDone -> {
-                        if (ev.tool != AgentLoop.ASK_USER)
-                            messages.add(ChatMessage(ChatKind.TOOL_DONE, "${ev.tool}: ${ev.summary.take(80)}"))
+                        if (ev.tool != AgentLoop.ASK_USER) {
+                            val openIdx = messages.indexOfLast { it.kind == ChatKind.TOOL && !it.toolDone }
+                            val targetIdx = if (openIdx >= 0) openIdx else messages.indexOfLast { it.kind == ChatKind.TOOL }
+                            if (openIdx >= 0) {
+                                val old = messages[openIdx]
+                                messages[openIdx] = old.copy(
+                                    text = ev.summary, summaryText = ev.summary, toolDone = true, toolOk = ev.ok,
+                                    added = ev.added, removed = ev.removed, diffText = ev.diffText,
+                                )
+                            } else {
+                                val info = ToolRowModel.describe(ev.tool, "{}")
+                                messages.add(ChatMessage(ChatKind.TOOL_DONE, ev.summary, toolName = ev.tool,
+                                    toolDone = true, toolOk = ev.ok, added = ev.added, removed = ev.removed,
+                                    diffText = ev.diffText, summaryText = ev.summary))
+                            }
+                        }
+                    }
+                    is AgentLoop.AgentEvent.Steered -> {
+                        messages.add(ChatMessage(ChatKind.USER, ev.text))
                     }
                     is AgentLoop.AgentEvent.ApkBuilt -> {
                         // AI 打包成功 / 主动展示 → 生成可安装/分享的游戏卡片。
@@ -515,11 +555,10 @@ fun AiAssistantPanel(
                     is AgentLoop.AgentEvent.Done -> {
                         val idx = messages.indexOfLast { it.kind == ChatKind.STATUS }
                         if (idx >= 0) messages.removeAt(idx)
-                        // 只清理内容完全相同的重复正文气泡；思考卡一律保留。
                         dedupeDuplicateBodies(messages)
-                        // 不再生成 DONE 完成卡片：它曾把 ev.summary（正文全文）再显示一遍，
-                        // 用户明确要求直接删掉这张「内容完全重复」的卡片。
-                        // 改动文件信息已由每条 TOOL_DONE 卡片逐条展示，无需额外汇总卡。
+                        if (ev.changedFiles.isNotEmpty() && turnStartMs > 0L) {
+                            lastTurnUndoWindow = turnStartMs to ev.changedFiles.size
+                        }
                     }
                 }
             },
@@ -540,21 +579,28 @@ fun AiAssistantPanel(
         return a
     }
 
-    fun send(text: String, quote: String? = null) {
+    fun send(text: String, quote: String? = null, attachedOverride: List<AiAttachment>? = null) {
         // 快照本轮附件：发送后清空 UI 暂存，但本轮 agent 与消息展示继续持有。
-        val thisAttachments = pendingAttachments.toMutableList()
+        val thisAttachments = (attachedOverride ?: pendingAttachments.toList()).toMutableList()
         var goal = text.trim()
-        // 长消息（≥500 字）自动转成 TXT 文件随消息发给 AI：
-        // 正文用一句引导语，完整内容放进 TXT 附件（LlmClient 会把文本附件正文读给模型），
-        // 这样既不让超长文本撑满聊天气泡，模型又能拿到全文。
-        if (goal.length >= LONG_MESSAGE_TO_TXT) {
+        if (attachedOverride == null && goal.length >= LONG_MESSAGE_TO_TXT) {
             val fileName = "长消息_${java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.getDefault()).format(java.util.Date())}.txt"
             thisAttachments += AiAttachment.fromText(fileName, goal)
             goal = t("我把一段 {0} 字的内容存成了 TXT 文件（附件 {1}），请读取该文件的完整内容并按其中的要求处理。", goal.length, fileName)
         }
-        // 仅附件无文字时，补一句引导语让模型分析附件内容。
         if (goal.isEmpty() && thisAttachments.isNotEmpty()) goal = t("请分析我附加的文件内容")
-        if (goal.isEmpty() || working) return
+        if (goal.isEmpty()) return
+        if (working) {
+            // 借鉴 dsh-Go queue：AI 运行中发出的消息进入队列，不再被 `if (working) return` 悄悄吞掉。
+            queuedInputs.add(QueuedInput(goal, quote, thisAttachments))
+            if (attachedOverride == null) {
+                input = ""
+                pendingQuote = null
+                pendingAttachments.clear()
+            }
+            focus.clearFocus()
+            return
+        }
         if (!AiConfig.isConfigured(context)) {
             configured = false
             onOpenSettings()
@@ -587,9 +633,12 @@ fun AiAssistantPanel(
             activeSessionId = s.id
             ChatHistory.setActiveId(context, s.id)
         }
-        input = ""
-        pendingQuote = null
-        pendingAttachments.clear()
+        if (attachedOverride == null) {
+            input = ""
+            pendingQuote = null
+            pendingAttachments.clear()
+        }
+        turnStartMs = System.currentTimeMillis()
         working = true
         // 捕获本轮会话：事件守卫用它过滤旧 agent 的在途事件；新一轮强制重建 agent 以清空内部 messages。
         val thisRunSession = activeSessionId
@@ -610,6 +659,14 @@ fun AiAssistantPanel(
             }
         }
         persistCurrent()
+    }
+
+    // AI 一轮结束且空闲时，自动按序消费运行期间排队的下一条消息（queue）
+    LaunchedEffect(working, activeSessionId) {
+        if (!working && queuedInputs.isNotEmpty()) {
+            val next = queuedInputs.removeAt(0)
+            send(next.text, next.quote, next.attachments)
+        }
     }
 
     // 搜索过滤后的消息
@@ -642,6 +699,11 @@ fun AiAssistantPanel(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (standalone && onClose != null) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(48.dp).padding(end = 6.dp)) {
+                        Icon(Icons.Filled.ArrowBack, t("返回编辑器"))
+                    }
+                }
                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.size(36.dp)) {
                     Box(contentAlignment = Alignment.Center) {
@@ -654,7 +716,7 @@ fun AiAssistantPanel(
                     Text(t("AI 助手"), style = MaterialTheme.typography.titleMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                     Text(
-                        when { working -> t("正在处理…"); configured -> t("已就绪"); else -> t("未配置") },
+                        when { working -> t("正在处理…"); configured -> runCatching { AiConfig.load(context).model }.getOrNull().orEmpty().ifBlank { t("已就绪") }; else -> t("未配置") },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (configured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         maxLines = 1,
@@ -814,6 +876,7 @@ fun AiAssistantPanel(
                                 val title = if (m.kind == ChatKind.USER) t("你发送的消息") else t("AI 的回复")
                                 fullscreenText = title to m.text
                             },
+                            onInsertCode = onInsertCode,
                         )
                     }
                 }
@@ -945,6 +1008,99 @@ fun AiAssistantPanel(
                             }
                         }
                     }
+                    // 权限胶囊 + 本轮改动撤销胶囊（借鉴 dsh-Go permission pill）
+                    Row(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Surface(shape = RoundedCornerShape(50),
+                            color = when (permissionMode) {
+                                AiPermissionMode.FULL_PROJECT -> MaterialTheme.colorScheme.primaryContainer
+                                AiPermissionMode.AUTO_EDITS -> MaterialTheme.colorScheme.secondaryContainer
+                                AiPermissionMode.APPROVE_ALL -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                            modifier = Modifier.height(34.dp).clip(RoundedCornerShape(50)).clickable { showPermissionSheet = true }) {
+                            Row(modifier = Modifier.padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    when (permissionMode) {
+                                        AiPermissionMode.FULL_PROJECT -> t("🔓 项目全权")
+                                        AiPermissionMode.AUTO_EDITS -> t("🛡 危险确认")
+                                        AiPermissionMode.APPROVE_ALL -> t("✋ 每次确认")
+                                    },
+                                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(" ›", style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        lastTurnUndoWindow?.let { window ->
+                            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.height(34.dp).clip(RoundedCornerShape(50)).clickable { undoConfirmWindow = window }) {
+                                Row(modifier = Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Undo, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(t("撤销上轮改动(${window.second})"), style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        if (working && input.isNotBlank()) {
+                            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.height(34.dp).clip(RoundedCornerShape(50)).clickable {
+                                    val steerText = input.trim()
+                                    input = ""
+                                    val ag = agentRef
+                                    if (ag != null && working) ag.steer(steerText) else send(steerText)
+                                }) {
+                                Row(modifier = Modifier.padding(horizontal = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(t("⚡ 立即插话"), style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer)
+                                }
+                            }
+                        }
+                    }
+
+                    // 排队队列：AI 运行时发送的消息在此排队，可单条立即插话或撤回
+                    if (queuedInputs.isNotEmpty()) {
+                        Surface(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            shape = roundedShape(12.dp), color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.5f)) {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(t("排队 ${queuedInputs.size} 条（本轮结束自动继续）"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = {
+                                        val all = queuedInputs.toList()
+                                        queuedInputs.clear()
+                                        val ag = agentRef
+                                        if (ag != null && working) all.forEach { q -> ag.steer(q.text) }
+                                        else queuedInputs.addAll(all)
+                                    }) { Text(t("全部插话"), style = MaterialTheme.typography.labelSmall) }
+                                }
+                                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    queuedInputs.toList().forEach { q ->
+                                        Surface(shape = roundedShape(10.dp), color = MaterialTheme.colorScheme.surface,
+                                            modifier = Modifier.height(30.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(q.text.replace('\n', ' ').take(18),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.padding(start = 8.dp).clickable {
+                                                        queuedInputs.remove(q)
+                                                        val ag = agentRef
+                                                        if (ag != null && working) ag.steer(q.text) else send(q.text, q.quote, q.attachments)
+                                                    })
+                                                IconButton(onClick = { queuedInputs.remove(q) }, modifier = Modifier.size(28.dp)) {
+                                                    Icon(Icons.Filled.Close, t("移出队列"), Modifier.size(13.dp),
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Row(verticalAlignment = Alignment.Bottom) {
                         // 附件按钮：弹出类型选择（图片 / 音频 / 文件），可多选
                         Box {
@@ -974,25 +1130,94 @@ fun AiAssistantPanel(
                         OutlinedTextField(
                             value = input, onValueChange = { input = it },
                             modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 120.dp),
-                            placeholder = { Text(t("描述你的需求…")) }, maxLines = 4,
+                            placeholder = { Text(t(if (working) "运行中可继续发：自动排队，也可立即插话…" else "让 AI 管理项目、写脚本、打包…")) }, maxLines = 4,
                             shape = roundedShape(20.dp),
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(6.dp))
                         if (working) {
-                            FilledIconButton(onClick = { cancelActiveRun() },
-                                shape = roundedShape(16.dp), modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Filled.Stop, t("停止生成"))
+                            IconButton(onClick = { cancelActiveRun() }, modifier = Modifier.size(44.dp)) {
+                                Icon(Icons.Filled.Stop, t("停止生成"), tint = MaterialTheme.colorScheme.error)
                             }
-                        } else {
-                            FilledIconButton(onClick = { send(input, pendingQuote) },
-                                enabled = input.isNotBlank() || pendingAttachments.isNotEmpty(),
-                                shape = roundedShape(16.dp), modifier = Modifier.size(48.dp)) {
-                                Icon(Icons.Filled.Send, t("发送"))
+                        }
+                        FilledIconButton(onClick = { send(input, pendingQuote) },
+                            enabled = input.isNotBlank() || pendingAttachments.isNotEmpty(),
+                            shape = roundedShape(16.dp), modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Send, t(if (working) "加入队列" else "发送"))
+                        }
+                    }
+                }
+            }
+        }
+
+        } // 结束主内容 Column(696)，下方弹层挂在根 Box 上
+
+        // ── 权限档位选择弹层 ──
+        if (showPermissionSheet) {
+            ModalBottomSheet(onDismissRequest = { showPermissionSheet = false },
+                sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+                    Text(t("AI 权限档位"), style = MaterialTheme.typography.titleLargeEmphasized)
+                    Spacer(Modifier.height(4.dp))
+                    Text(t("当前对话与新对话立即生效；项目目录之外的路径始终禁止写入。"),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(14.dp))
+                    listOf(
+                        Triple(AiPermissionMode.FULL_PROJECT, t("🔓 项目全权（推荐）"),
+                            t("直接读写、新建、移动、复制、删除项目内所有文件和目录、运行终端、编译与预览，全程不打断；仅安装 APK 和修改签名会确认。每轮改动自动快照，可一键撤销。")),
+                        Triple(AiPermissionMode.AUTO_EDITS, t("🛡 修改自动，危险确认"),
+                            t("写文件与读取直接执行；删除、移动、终端、改构建参数与打包前弹窗征求确认。")),
+                        Triple(AiPermissionMode.APPROVE_ALL, t("✋ 每次确认"),
+                            t("所有写入、删除、终端与打包操作都逐次弹窗确认。")),
+                    ).forEach { (mode, title, desc) ->
+                        val selected = permissionMode == mode
+                        Surface(
+                            shape = roundedShape(16.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(roundedShape(16.dp)).clickable {
+                                permissionMode = mode
+                                AiPrefs.setPermissionMode(context, mode)
+                                showPermissionSheet = false
+                            },
+                        ) {
+                            Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                                Text(if (selected) "●" else "○", style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(desc, style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+
+        // ── 撤销本轮 AI 改动确认框 ──
+        undoConfirmWindow?.let { window ->
+            AlertDialog(
+                onDismissRequest = { undoConfirmWindow = null },
+                title = { Text(t("撤销本轮 AI 改动？")) },
+                text = { Text(t("将用操作前自动快照恢复上一轮 AI 修改的 ${window.second} 个文件，并把本轮新建的文件删除；手动之后改过的同名文件也会回到该轮快照状态。")) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        undoConfirmWindow = null
+                        lastTurnUndoWindow = null
+                        scope.launch {
+                            val restored = withContext(Dispatchers.IO) {
+                                runCatching { ToolGatewayHub.rollbackSince(java.io.File(project.path), window.first) }.getOrDefault(0)
+                            }
+                            onFilesExternallyChanged()
+                            messages.add(ChatMessage(ChatKind.STATUS, if (restored > 0) t("已回滚恢复 ${restored} 项文件/目录改动") else t("没有可回滚的快照项")))
+                        }
+                    }) { Text(t("确认撤销"), color = MaterialTheme.colorScheme.error) }
+                },
+                dismissButton = { TextButton(onClick = { undoConfirmWindow = null }) { Text(t("取消")) } },
+            )
         }
 
         // ── 历史会话弹层 ──
@@ -1411,7 +1636,140 @@ private data class ChatMessage(
     val attachments: List<ChatAttachment> = emptyList(),
     /** APK 卡片数据（仅 ChatKind.APK 使用，不持久化）：apkPath / appName / version / packageName / iconPath / sizeBytes。 */
     val apkInfo: ApkCardInfo? = null,
+    // 紧凑工具行（借鉴 dsh-Go ToolRow）字段
+    val toolName: String = "",
+    val toolArgs: String = "",
+    val toolDone: Boolean = true,
+    val toolOk: Boolean = true,
+    val added: Int = 0,
+    val removed: Int = 0,
+    val diffText: String = "",
+    val summaryText: String = "",
 )
+
+private data class QueuedInput(
+    val text: String,
+    val quote: String?,
+    val attachments: List<AiAttachment>,
+)
+
+/** 从 Markdown 文本中提取 ``` 围栏代码块正文。 */
+private fun extractCodeBlocks(text: String): List<String> {
+    val out = mutableListOf<String>()
+    val re = Regex("```[^\\n`]*\\n([\\s\\S]*?)```")
+    for (m in re.findAll(text)) {
+        val body = m.groupValues[1].trimEnd('\n')
+        if (body.isNotBlank()) out.add(body)
+    }
+    return out
+}
+
+/**
+ * dsh-Go 风格紧凑工具行（约 36dp 单行）：状态符号 + 动作 + 目标 + +增 −删，点击展开 Diff 代码井。
+ * 代替旧的「开始一行 JSON + 完成又一行」双行刷屏。
+ */
+@Composable
+private fun CompactToolRow(msg: ChatMessage) {
+    var expanded by remember(msg.id) { mutableStateOf(false) }
+    val verb = remember(msg.toolName, msg.toolArgs, msg.text) {
+        ToolRowModel.describe(msg.toolName, msg.toolArgs, msg.summaryText.ifBlank { msg.text }).verb
+    }
+    val target = remember(msg.toolName, msg.toolArgs, msg.text) {
+        ToolRowModel.describe(msg.toolName, msg.toolArgs, msg.summaryText.ifBlank { msg.text }).target
+    }
+    val okGreen = Color(0xFF2E7D32)
+    val delRed = MaterialTheme.colorScheme.error
+    val diffGreenBg = Color(0xFF1B3A2B)
+    val diffRedBg = Color(0xFF432228)
+
+    Column(modifier = Modifier.fillMaxWidth().padding(start = 34.dp, end = 2.dp)) {
+        Surface(
+            shape = roundedShape(10.dp),
+            color = if (expanded) MaterialTheme.colorScheme.surfaceContainerHigh
+                    else MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp)
+                .clip(roundedShape(10.dp))
+                .clickable(enabled = msg.toolDone) { expanded = !expanded },
+        ) {
+            Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when {
+                        !msg.toolDone -> "▸"
+                        msg.toolOk -> "✓"
+                        else -> "!"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        !msg.toolDone -> MaterialTheme.colorScheme.primary
+                        msg.toolOk -> okGreen
+                        else -> delRed
+                    },
+                )
+                Spacer(Modifier.width(7.dp))
+                Text(verb, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface)
+                if (target.isNotBlank()) {
+                    Spacer(Modifier.width(6.dp))
+                    Text("· $target", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                }
+                Spacer(Modifier.weight(1f))
+                if (msg.added > 0 || msg.removed > 0) {
+                    if (msg.added > 0) Text("+" + msg.added,
+                        style = MaterialTheme.typography.labelSmall, color = okGreen)
+                    if (msg.removed > 0) {
+                        Spacer(Modifier.width(5.dp))
+                        Text("−${msg.removed}", style = MaterialTheme.typography.labelSmall, color = delRed)
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
+                if (msg.toolDone) {
+                    Icon(if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null,
+                        Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        if (expanded && msg.toolDone) {
+            Surface(modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
+                shape = roundedShape(10.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                val diff = msg.diffText
+                if (diff.isNotBlank()) {
+                    SelectionContainer {
+                        Column(modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())
+                            .padding(vertical = 6.dp)) {
+                            diff.lines().forEach { line ->
+                                val bg = when {
+                                    line.startsWith("+ ") -> diffGreenBg
+                                    line.startsWith("- ") -> diffRedBg
+                                    else -> Color.Transparent
+                                }
+                                val fg = when {
+                                    line.startsWith("+ ") -> Color(0xFF7CE0A3)
+                                    line.startsWith("- ") -> Color(0xFFFF9B9B)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Text(line, style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    color = if (bg != Color.Transparent) fg else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.fillMaxWidth().background(bg).padding(horizontal = 8.dp, vertical = 1.dp))
+                            }
+                        }
+                    }
+                } else {
+                    Text(
+                        msg.summaryText.ifBlank { msg.text.ifBlank { msg.toolArgs.take(400) } },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(10.dp),
+                    )
+                }
+            }
+        }
+    }
+}
 
 private data class ApkCardInfo(
     val apkPath: String,
@@ -1624,6 +1982,7 @@ private fun ChatBubble(
     onTableFullscreen: ((List<String>, List<List<String>>) -> Unit)? = null,
     onTableDownload: ((List<String>, List<List<String>>) -> Unit)? = null,
     onOpenFullText: (ChatMessage) -> Unit = {},
+    onInsertCode: ((String) -> Unit)? = null,
 ) {
     when (msg.kind) {
         ChatKind.STATUS -> {
@@ -1723,22 +2082,7 @@ private fun ChatBubble(
             }
         }
         ChatKind.TOOL, ChatKind.TOOL_DONE -> {
-            Row(modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = roundedShape(10.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)) {
-                    Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (msg.kind == ChatKind.TOOL) "▸ " else "✓ ",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontWeight = FontWeight.Bold)
-                        Text(msg.text, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+            CompactToolRow(msg)
         }
         ChatKind.APK -> {
             val info = msg.apkInfo
@@ -1859,6 +2203,31 @@ private fun ChatBubble(
                                     if (isStreaming && !isUser) {
                                         Spacer(Modifier.width(3.dp))
                                         StreamingCaret()
+                                    }
+                                }
+                            }
+                        }
+                        // AI 代码块一键插回编辑器光标处
+                        if (!isUser && !isStreaming && onInsertCode != null) {
+                            val blocks = remember(msg.text) { extractCodeBlocks(msg.text) }
+                            if (blocks.isNotEmpty()) {
+                                FlowRow(modifier = Modifier.padding(top = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    blocks.take(4).forEachIndexed { i, code ->
+                                        Surface(shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.secondaryContainer,
+                                            modifier = Modifier.height(32.dp).clip(RoundedCornerShape(50))
+                                                .clickable { onInsertCode(code) }) {
+                                            Row(modifier = Modifier.padding(horizontal = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(Icons.Filled.Edit, null, Modifier.size(13.dp),
+                                                    tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(if (blocks.size == 1) t("插入到编辑器光标处") else t("插入代码片段 ${i + 1}"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer)
+                                            }
+                                        }
                                     }
                                 }
                             }

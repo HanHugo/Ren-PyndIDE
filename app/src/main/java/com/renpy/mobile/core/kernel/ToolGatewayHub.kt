@@ -17,6 +17,7 @@ object ToolGatewayHub {
     private class Holder(
         val diagnostics: DiagnosticBus,
         val approverRef: AtomicReference<suspend (PendingApproval) -> ApprovalDecision>,
+        val modeRef: AtomicReference<() -> AiPermissionMode>,
         val gateway: ToolGateway,
     )
 
@@ -27,30 +28,50 @@ object ToolGatewayHub {
 
     fun get(
         projectRoot: File,
+        snapshotDir: File? = null,
+        modeProvider: () -> AiPermissionMode = { AiPermissionMode.APPROVE_ALL },
         approver: suspend (PendingApproval) -> ApprovalDecision,
     ): ToolGateway {
         val key = canonicalKey(projectRoot)
+        val effectiveSnapDir = snapshotDir ?: File(projectRoot.canonicalFile, ".renpyndide/snapshots")
         val existing = holders[key]
         if (existing != null) {
             existing.approverRef.set(approver)
+            existing.modeRef.set(modeProvider)
             return existing.gateway
         }
         return synchronized(rootLock) {
             holders[key]?.let {
                 it.approverRef.set(approver)
+                it.modeRef.set(modeProvider)
                 return it.gateway
             }
             val ref = AtomicReference(approver)
+            val mRef = AtomicReference(modeProvider)
             val diag = DiagnosticBus(capacity = 1000)
             val gw = ToolGateway(
                 allowedRoots = listOf(projectRoot.canonicalFile),
                 approver = Approver { req -> ref.get().invoke(req) },
-                snapshotter = LocalFileSnapshotter(File(projectRoot.canonicalFile, ".renpyndide/snapshots")),
+                snapshotter = LocalFileSnapshotter(effectiveSnapDir),
                 diagnostics = diag,
+                modeProvider = { mRef.get().invoke() },
             )
-            holders[key] = Holder(diag, ref, gw)
+            holders[key] = Holder(diag, ref, mRef, gw)
             gw
         }
+    }
+
+    fun rollbackSince(projectRoot: File, sinceMs: Long): Int {
+        val key = canonicalKey(projectRoot)
+        return holders[key]?.gateway?.rollbackSince(sinceMs) ?: 0
+    }
+
+    fun rollbackSnapshots(projectRoot: File, ids: Collection<String>): Int {
+        if (ids.isEmpty()) return 0
+        // 借助网关内记录的审计顺序回滚，保证逆序还原
+        val key = canonicalKey(projectRoot)
+        val gw = holders[key]?.gateway ?: return 0
+        return gw.rollbackSnapshots(ids)
     }
 
     fun diagnostics(projectRoot: File): DiagnosticBus? = holders[canonicalKey(projectRoot)]?.diagnostics

@@ -1,5 +1,6 @@
 package com.renpy.mobile.ai
 
+import com.renpy.mobile.core.ai.ProjectFsOps
 import com.renpy.mobile.core.kernel.ActionType
 import com.renpy.mobile.core.kernel.CallerKind
 import com.renpy.mobile.core.kernel.ToolAction
@@ -66,12 +67,18 @@ object AiNativeTools {
     const val VISUAL_GEN = "ide_visual_gen"
     const val VISUAL_PARSE = "ide_visual_parse"
     const val PREVIEW_GAME = "ide_preview_game"
+    const val MOVE_FILE = "ide_move_file"
+    const val COPY_FILE = "ide_copy_file"
+    const val MAKE_DIR = "ide_make_dir"
+    const val SEARCH_FILES = "ide_search_files"
+    const val FILE_INFO = "ide_file_info"
 
     val ALL = setOf(
         WRITE_FILE, READ_FILE, DELETE_FILE, LIST_FILES, COMPILE, BUILD_APK, BUILD_LOG, TERMINAL,
         LIST_ATTACHMENTS, IMPORT_ATTACHMENT, SET_BUILD_CONFIG, GAME_CARD, DRAW_IMAGE, GENERATE_AUDIO,
         BROWSE, WEB_SEARCH, WEB_VIEW, GAME_DEBUG_WRITE, GAME_DEBUG_INFO,
         VISUAL_INFO, VISUAL_GEN, VISUAL_PARSE, PREVIEW_GAME,
+        MOVE_FILE, COPY_FILE, MAKE_DIR, SEARCH_FILES, FILE_INFO,
     )
 
     fun handles(name: String) = name in ALL
@@ -83,18 +90,46 @@ object AiNativeTools {
                 "path" to str(t("相对项目根的路径，如 game/script.rpy；也接受绝对路径（须在项目内）")),
                 "content" to str(t("写入的完整文本内容")),
             ), listOf("path", "content")),
-        fn(READ_FILE, t("读取项目内任意文本文件的完整内容。"),
+        fn(READ_FILE, t("读取项目内任意文本文件内容（支持 UTF-8/GBK 自动识别；大文件用 offset_line 分页读取全文）。"),
             obj(
                 "path" to str(t("相对项目根的路径或绝对路径")),
-                "max_chars" to num(t("最多返回的字符数，默认 30000")),
+                "max_chars" to num(t("本次最多返回的字符数，默认 30000")),
+                "offset_line" to num(t("从第几行开始读（从 1 开始，默认 1）。读到 truncated 提示时按返回的 next 行号继续读")),
             ), listOf("path")),
-        fn(DELETE_FILE, t("删除项目内的一个文件（不可删除目录，禁止删除 .apk-assets 以外的插件元数据）。"),
-            obj("path" to str(t("相对项目根的路径或绝对路径"))), listOf("path")),
-        fn(LIST_FILES, t("列出项目内某个目录下的文件（相对路径）。"),
+        fn(DELETE_FILE, t("删除项目内的文件或文件夹。删除非空文件夹必须传 recursive=true；每次删除前自动做快照，可在 AI 面板一键回滚。"),
             obj(
-                "path" to str(t("相对项目根的目录，默认 game/ 或项目根")),
-                "depth" to num(t("递归深度，默认 2")),
+                "path" to str(t("相对项目根的路径或绝对路径")),
+                "recursive" to b("删除目录时是否递归删除全部子内容（非空目录必传 true）"),
+            ), listOf("path")),
+        fn(LIST_FILES, t("列出项目内指定目录下的目录与文件（含空目录与文件大小），用于浏览整个工程结构。"),
+            obj(
+                "path" to str(t("相对项目根的目录，默认 . 项目根")),
+                "depth" to num(t("递归深度，默认 3")),
             ), emptyList()),
+        fn(MOVE_FILE, t("移动或重命名项目内的文件或文件夹（如把 script.rpy 拆成 chapter1.rpy，或移动图片到子目录）。"),
+            obj(
+                "path" to str(t("源路径（相对项目根）")),
+                "target_path" to str(t("目标路径（相对项目根，会自动创建父目录）")),
+                "overwrite" to b("目标已存在时是否覆盖（默认 false）"),
+            ), listOf("path", "target_path")),
+        fn(COPY_FILE, t("复制项目内的文件或文件夹到另一位置（支持递归复制整个目录）。"),
+            obj(
+                "path" to str(t("源路径（相对项目根）")),
+                "target_path" to str(t("目标路径（相对项目根）")),
+                "overwrite" to b("目标已存在时是否覆盖（默认 false）"),
+            ), listOf("path", "target_path")),
+        fn(MAKE_DIR, t("在项目内创建目录（支持多级目录一次性创建）。"),
+            obj("path" to str(t("要创建的目录相对路径，如 game/images/ch2"))), listOf("path")),
+        fn(SEARCH_FILES, t("在项目中按关键词/正则搜索文件内容（返回 相对路径:行号: 内容），或按文件名模式查找文件。"),
+            obj(
+                "query" to str(t("要搜索的文本（不区分大小写）或正则表达式；只按文件名查找时留空")),
+                "sub_dir" to str(t("限定子目录，默认 . 全项目")),
+                "file_pattern" to str(t("文件名过滤，如 script 或 *.rpy（以 *. 开头按扩展名匹配）")),
+                "regex" to b("query 是否按正则匹配（默认 false）"),
+                "max_results" to num(t("最多返回条数，默认 200")),
+            ), emptyList()),
+        fn(FILE_INFO, t("查看项目内任意文件或目录的元信息（大小、修改时间、sha256、行数、子项数量、图片宽高）。"),
+            obj("path" to str(t("路径（相对项目根）"))), listOf("path")),
         fn(COMPILE, t("编译当前 Ren'Py 项目（相当于点编译按钮），返回是否成功、错误等级、消息与编译日志。改完脚本后应调用它验证。"),
             obj(), emptyList()),
         fn(BUILD_APK, t("把当前项目打包成已签名 APK，返回成功与否、APK 路径与打包日志。需先编译成功、SDK 与工具链已安装。调用前先告诉用户「请耐心等待大约 30 秒」，打包较耗时。注意：包名/应用名/版本一律读取项目已保存的构建配置，不能通过本工具修改；如用户明确要改这些，先用 ide_set_build_config。"),
@@ -193,6 +228,7 @@ object AiNativeTools {
 
     // ── schema 构造小工具 ──
     private fun str(desc: String) = JSONObject().put("type", "string").put("description", desc)
+    private fun b(desc: String) = JSONObject().put("type", "boolean").put("description", desc)
     private fun num(desc: String) = JSONObject().put("type", "number").put("description", desc)
     private fun arr(desc: String) = JSONObject().put("type", "array").put("description", desc)
         .put("items", JSONObject().put("type", "object"))
@@ -212,8 +248,22 @@ object AiNativeTools {
             })
         }
 
-    /** 执行结果：summary 给状态条，detail 作为 tool 消息回灌给模型。 */
-    data class ToolOutcome(val ok: Boolean, val summary: String, val detail: String, val changed: String? = null)
+    /** 执行结果：summary 给状态条，detail 作为 tool 消息回灌给模型；added/removed/diffText 供 UI 画紧凑工具行与 Diff。 */
+    data class ToolOutcome(
+        val ok: Boolean,
+        val summary: String,
+        val detail: String,
+        val changed: String? = null,
+        val added: Int = 0,
+        val removed: Int = 0,
+        val diffText: String = "",
+    )
+
+    private fun isFullProject(context: Context): Boolean =
+        AiPrefs.getPermissionMode(context) == com.renpy.mobile.core.kernel.AiPermissionMode.FULL_PROJECT
+
+    private fun ProjectFsOps.WriteResult.toOutcome(changed: String? = null): ToolOutcome =
+        ToolOutcome(ok, summary, detail, changed, added, removed, diffLines.joinToString("\n"))
 
     /**
      * 本地执行一个原生工具。运行在 AgentLoop 的 IO 协程里，可直接 suspend 调编译/打包。
@@ -228,14 +278,27 @@ object AiNativeTools {
     ): ToolOutcome = withContext(Dispatchers.IO) {
         val callerId = args.optString("caller_id", "ai-session")
         when (tool) {
-            WRITE_FILE -> writeFileGuarded(gateway, projectPath, args)
-            READ_FILE -> readFile(context, projectPath, args)
-            DELETE_FILE -> deleteFileGuarded(gateway, projectPath, args)
-            LIST_FILES -> listFiles(context, projectPath, args)
+            WRITE_FILE -> writeFileGuarded(gateway, context, projectPath, args)
+            READ_FILE -> ProjectFsOps.readText(
+                File(projectPath), args.optString("path"),
+                args.optInt("max_chars", 30000), args.optInt("offset_line", 1),
+            ).toOutcome()
+            DELETE_FILE -> deleteFileGuarded(gateway, context, projectPath, args)
+            LIST_FILES -> ProjectFsOps.listFiles(
+                File(projectPath), args.optString("path").ifBlank { "." }, args.optInt("depth", 3),
+            ).toOutcome()
+            MOVE_FILE -> moveFileGuarded(gateway, projectPath, args)
+            COPY_FILE -> copyFileGuarded(gateway, projectPath, args)
+            MAKE_DIR -> makeDirGuarded(gateway, projectPath, args)
+            SEARCH_FILES -> ProjectFsOps.searchFiles(
+                File(projectPath), args.optString("query"), args.optString("sub_dir"),
+                args.optString("file_pattern"), args.optBoolean("regex", false), args.optInt("max_results", 200),
+            ).toOutcome()
+            FILE_INFO -> ProjectFsOps.fileInfo(File(projectPath), args.optString("path")).toOutcome()
             COMPILE -> compile(context, projectPath)
             BUILD_APK -> buildApkGuarded(gateway, context, projectPath, args)
             BUILD_LOG -> buildLog(context, args)
-            TERMINAL -> terminalGuarded(gateway, context, args)
+            TERMINAL -> terminalGuarded(gateway, context, projectPath, args)
             LIST_ATTACHMENTS -> listAttachments(attachments)
             IMPORT_ATTACHMENT -> importAttachment(context, projectPath, args, attachments)
             SET_BUILD_CONFIG -> setBuildConfigGuarded(gateway, context, projectPath, args, attachments)
@@ -289,142 +352,105 @@ object AiNativeTools {
         targetPath: String?,
         summary: String,
         timeoutMs: Long,
+        extraTargetPaths: List<String> = emptyList(),
         block: suspend () -> ToolOutcome,
     ): ToolOutcome {
         if (gateway == null) return block()
         var blockSummary: String? = null
+        var captured: ToolOutcome? = null
         val res = gateway.execute(
             caller = ToolCaller(CallerKind.AI, "agent-loop"),
             action = ToolAction(actionType, targetPath, redactSummary(summary)),
             timeoutMs = timeoutMs,
+            extraTargetPaths = extraTargetPaths,
         ) {
             val r = block()
+            captured = r
             blockSummary = r.summary
             if (!r.ok) throw ToolExecFailureException(r.summary + "\n" + r.detail)
             r.detail
         }
-        return if (res.ok) {
-            ToolOutcome(true, blockSummary ?: res.message.take(80).ifBlank { "执行成功" }, res.message)
-        } else {
-            ToolOutcome(false, blockSummary ?: res.message.take(120), res.message)
+        val c = captured
+        return when {
+            res.ok && c != null -> c
+            res.ok -> ToolOutcome(true, blockSummary ?: res.message.take(80).ifBlank { "执行成功" }, res.message)
+            c != null -> c.copy(detail = res.message.ifBlank { c.detail })
+            else -> ToolOutcome(false, blockSummary ?: res.message.take(120), res.message)
         }
     }
 
     private fun redactSummary(raw: String): String =
         com.renpy.mobile.core.kernel.Redactor.redact(raw).take(400)
 
-    private fun resolveInProject(projectRoot: String, raw: String): File? {
-        if (raw.isBlank()) return null
-        val base = File(projectRoot).canonicalFile
-        val f = if (File(raw).isAbsolute) File(raw) else File(base, raw)
-        val canon = try { f.canonicalFile } catch (_: Exception) { return null }
-        val inside = canon.path == base.path || canon.path.startsWith(base.path + File.separator)
-        if (!inside) return null
-        // 项目私有元数据与快照目录不允许 AI 写入/删除
-        val rel = canon.path.removePrefix(base.path + File.separator)
-        if (rel == ".renpyndide" || rel.startsWith(".renpyndide" + File.separator)) return null
-        return canon
-    }
+    private fun resolveInProject(projectRoot: String, raw: String): File? =
+        ProjectFsOps.resolveInside(File(projectRoot), raw)
 
-    private fun writeFile(projectRoot: String, args: JSONObject): ToolOutcome {
-        val raw = args.optString("path")
-        val f = resolveInProject(projectRoot, raw)
-            ?: return ToolOutcome(false, "写入失败：路径不在项目内或属受保护元数据", "path not allowed: $raw")
-        if (f.isDirectory) return ToolOutcome(false, "写入失败：目标是目录", "target is a directory")
-        val relTarget = runCatching { f.relativeTo(File(projectRoot)).path }.getOrDefault(raw)
-        if (com.renpy.mobile.core.project.AiPathPolicy.isBlockedForWrite(relTarget))
-            return ToolOutcome(false, "禁止直接改写受保护配置", "protected path: $relTarget（构建配置请用 ide_set_build_config，不能绕过审批直写 android-build.json）")
-        return try {
-            val content = args.optString("content")
-            val expected = args.optString("expected_hash").takeIf { it.isNotBlank() }
-            when (val w = ProjectFileStore(File(projectRoot)).writeUtf8(f, content, expectedHash = expected)) {
-                is WriteOutcome.Written -> ToolOutcome(
-                    true, "已写入 ${f.name}",
-                    "written ${f.relativeTo(File(projectRoot))} (${content.length} chars, sha256=${w.newHash.take(16)})",
-                    changed = f.absolutePath,
-                )
-                is WriteOutcome.Conflict -> ToolOutcome(
-                    false, "写入冲突：${f.name} 已被外部修改",
-                    "conflict: file changed on disk since expected_hash; read it again before overwriting",
-                )
-                is WriteOutcome.Rejected -> ToolOutcome(false, "写入失败：${w.reason}", "write rejected: ${w.reason}")
-            }
-        } catch (e: Exception) {
-            ToolOutcome(false, "写入失败：${e.message}", "write error: ${e.message}")
-        }
-    }
-
-    private suspend fun writeFileGuarded(gateway: ToolGateway?, projectRoot: String, args: JSONObject): ToolOutcome {
+    private suspend fun writeFileGuarded(gateway: ToolGateway?, context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
         val raw = args.optString("path")
         val resolved = resolveInProject(projectRoot, raw)
         val targetPath = resolved?.absolutePath ?: File(projectRoot, raw).path
         val content = args.optString("content")
-        return runThroughGateway(gateway, projectRoot, ActionType.WRITE_FILE, targetPath,
+        val isBuildCfg = targetPath.endsWith("android-build.json")
+        val actType = if (isBuildCfg) ActionType.CHANGE_BUILD_MODE else ActionType.WRITE_FILE
+        val allowAll = isFullProject(context)
+        return runThroughGateway(gateway, projectRoot, actType, targetPath,
             "AI 写入文件 ${resolved?.name ?: raw}（${content.length} 字符）", 60_000L) {
-            writeFile(projectRoot = projectRoot, args = args)
+            val r = ProjectFsOps.writeText(File(projectRoot), raw, content,
+                expectedHash = args.optString("expected_hash").takeIf { it.isNotBlank() },
+                allowAllProjectFiles = allowAll)
+            r.toOutcome(changed = resolved?.absolutePath)
         }
     }
 
-    private fun readFile(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
-        val raw = args.optString("path")
-        val f = resolveInProject(projectRoot, raw)
-            ?: return ToolOutcome(false, "读取失败：路径不在项目内", "path not allowed: $raw")
-        val relTarget = runCatching { f.relativeTo(File(projectRoot)).path }.getOrDefault(raw)
-        if (com.renpy.mobile.core.project.AiPathPolicy.isSecretFile(relTarget))
-            return ToolOutcome(false, "拒绝读取敏感文件：${f.name}", "keystore/password file not readable by AI ($relTarget)")
-        if (!f.isFile) return ToolOutcome(false, "文件不存在：${f.name}", "not a file: $raw")
-        val max = args.optInt("max_chars", 30000).coerceIn(200, 200_000)
-        return try {
-            val (bytes, byteTruncated) = com.renpy.mobile.core.project.AiPathPolicy.readBoundedBytes(
-                f, (max * 4).coerceAtMost(2_000_000)
-            )
-            val decoded = ProjectFileStore.decode(bytes)
-            val text = decoded.text
-            val cut = text.length > max || byteTruncated
-            val shown = if (text.length > max) text.take(max) else text
-            ToolOutcome(true, "已读取 ${f.name}", "encoding=${decoded.sourceEncoding}\n$shown" + if (cut) "\n…(已截断)" else "")
-        } catch (e: Exception) {
-            ToolOutcome(false, "读取失败：${e.message}", "read error: ${e.message}")
-        }
-    }
-
-    private fun deleteFile(projectRoot: String, args: JSONObject): ToolOutcome {
-        val raw = args.optString("path")
-        val f = resolveInProject(projectRoot, raw)
-            ?: return ToolOutcome(false, "删除失败：路径不在项目内或属受保护元数据", "path not allowed: $raw")
-        if (!f.isFile) return ToolOutcome(false, "文件不存在或不是文件：${f.name}", "not a file: $raw")
-        val relDel = runCatching { f.relativeTo(File(projectRoot)).path }.getOrDefault(raw)
-        if (com.renpy.mobile.core.project.AiPathPolicy.isBlockedForWrite(relDel))
-            return ToolOutcome(false, "禁止删除受保护配置", "protected path: $relDel")
-        return try {
-            val rel = runCatching { f.relativeTo(File(projectRoot)).path }.getOrDefault(f.name)
-            f.delete()
-            ToolOutcome(true, "已删除 ${f.name}", "deleted $rel (快照已自动备份，可回滚)", changed = f.absolutePath)
-        } catch (e: Exception) {
-            ToolOutcome(false, "删除失败：${e.message}", "delete error: ${e.message}")
-        }
-    }
-
-    private suspend fun deleteFileGuarded(gateway: ToolGateway?, projectRoot: String, args: JSONObject): ToolOutcome {
+    private suspend fun deleteFileGuarded(gateway: ToolGateway?, context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
         val raw = args.optString("path")
         val resolved = resolveInProject(projectRoot, raw)
         val targetPath = resolved?.absolutePath ?: File(projectRoot, raw).path
+        val recursive = args.optBoolean("recursive", false)
         return runThroughGateway(gateway, projectRoot, ActionType.DELETE_FILE, targetPath,
-            "AI 删除文件 ${resolved?.name ?: raw}", 30_000L) {
-            deleteFile(projectRoot = projectRoot, args = args)
+            "AI 删除${if (recursive) "目录（递归）" else "文件"} ${resolved?.name ?: raw}", 30_000L) {
+            ProjectFsOps.deletePath(File(projectRoot), raw, recursive)
+                .toOutcome(changed = resolved?.absolutePath)
         }
     }
 
-    private fun listFiles(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
-        val raw = args.optString("path").ifBlank { "game" }
-        val dir = resolveInProject(projectRoot, raw)
-            ?: return ToolOutcome(false, "路径不在项目内或属受保护元数据", "path not allowed: $raw")
-        if (!dir.isDirectory) return ToolOutcome(false, "不是目录：${dir.name}", "not a directory: $raw")
-        val depth = args.optInt("depth", 2)
-        val list = dir.walkTopDown().maxDepth(depth).filter { it.isFile }
-            .map { runCatching { it.relativeTo(File(projectRoot)).path }.getOrDefault(it.name) }
-            .sorted().toList()
-        return ToolOutcome(true, "列出 ${list.size} 个文件", list.joinToString("\n").ifEmpty { "(空目录)" })
+    private suspend fun moveFileGuarded(gateway: ToolGateway?, projectRoot: String, args: JSONObject): ToolOutcome {
+        val srcRaw = args.optString("path")
+        val dstRaw = args.optString("target_path")
+        val src = resolveInProject(projectRoot, srcRaw)
+        val dst = resolveInProject(projectRoot, dstRaw)
+        val targetPath = dst?.absolutePath ?: File(projectRoot, dstRaw).path
+        val extras = listOfNotNull(src?.absolutePath)
+        val overwrite = args.optBoolean("overwrite", false)
+        return runThroughGateway(gateway, projectRoot, ActionType.RENAME_FILE, targetPath,
+            "AI 移动/重命名 $srcRaw → $dstRaw", 60_000L, extraTargetPaths = extras) {
+            ProjectFsOps.movePath(File(projectRoot), srcRaw, dstRaw, overwrite)
+                .toOutcome(changed = dst?.absolutePath)
+        }
+    }
+
+    private suspend fun copyFileGuarded(gateway: ToolGateway?, projectRoot: String, args: JSONObject): ToolOutcome {
+        val srcRaw = args.optString("path")
+        val dstRaw = args.optString("target_path")
+        val dst = resolveInProject(projectRoot, dstRaw)
+        val targetPath = dst?.absolutePath ?: File(projectRoot, dstRaw).path
+        val overwrite = args.optBoolean("overwrite", false)
+        return runThroughGateway(gateway, projectRoot, ActionType.WRITE_FILE, targetPath,
+            "AI 复制 $srcRaw → $dstRaw", 60_000L) {
+            ProjectFsOps.copyPath(File(projectRoot), srcRaw, dstRaw, overwrite)
+                .toOutcome(changed = dst?.absolutePath)
+        }
+    }
+
+    private suspend fun makeDirGuarded(gateway: ToolGateway?, projectRoot: String, args: JSONObject): ToolOutcome {
+        val raw = args.optString("path")
+        val resolved = resolveInProject(projectRoot, raw)
+        val targetPath = resolved?.absolutePath ?: File(projectRoot, raw).path
+        return runThroughGateway(gateway, projectRoot, ActionType.WRITE_FILE, targetPath,
+            "AI 创建目录 $raw", 30_000L) {
+            ProjectFsOps.makeDir(File(projectRoot), raw)
+                .toOutcome(changed = resolved?.absolutePath)
+        }
     }
 
     private suspend fun compile(context: Context, projectRoot: String): ToolOutcome {
@@ -496,23 +522,26 @@ object AiNativeTools {
         return ToolOutcome(true, "已读取 $fileName", text.ifBlank { "(日志为空)" })
     }
 
-    private suspend fun terminalGuarded(gateway: ToolGateway?, context: Context, args: JSONObject): ToolOutcome {
+    private suspend fun terminalGuarded(gateway: ToolGateway?, context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
         val script = args.optString("script")
         if (script.isBlank()) return ToolOutcome(false, "命令不能为空", "empty script")
         val timeoutMs = args.optLong("timeout_ms", 60_000L).coerceIn(1000L, 300_000L)
         return runThroughGateway(gateway, context.filesDir.path, ActionType.RUN_SHELL, null,
             "AI 执行终端命令：${script.take(240)}", timeoutMs + 5000L) {
-            withContext(Dispatchers.IO) { terminalExec(context, script, timeoutMs) }
+            withContext(Dispatchers.IO) { terminalExec(context, projectRoot, script, timeoutMs) }
         }
     }
 
-    private fun terminalExec(context: Context, script: String, timeoutMs: Long): ToolOutcome {
+    private fun terminalExec(context: Context, projectRoot: String, script: String, timeoutMs: Long): ToolOutcome {
         if (!TermuxBootstrap.isInstalled(context))
             return ToolOutcome(false, "终端不可用：Termux 环境未安装", "termux not installed")
         val log = File(context.cacheDir, "ai-native-terminal.log")
         if (log.exists()) log.delete()
+        // 默认先 cd 到当前项目根目录再执行，保证相对路径操作落在当前工程内
+        val safeRoot = projectRoot.replace("'", "'\\''")
+        val wrappedScript = "cd '$safeRoot' || exit 90\n$script\n"
         val code = try {
-            TermuxSessionManager(context).execBackground(script, log, timeoutMs = timeoutMs)
+            TermuxSessionManager(context).execBackground(wrappedScript, log, timeoutMs = timeoutMs)
         } catch (e: Exception) {
             return ToolOutcome(false, "终端执行失败：${e.message}", "terminal error: ${e.message}")
         }

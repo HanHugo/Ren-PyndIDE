@@ -20,6 +20,17 @@ object AiPrefs {
     private const val K_FONT_SCALE = "font_scale"
     private const val K_THINK_ALPHA = "think_card_alpha"
     private const val K_EFFORT = "reasoning_effort"
+    private const val K_PERMISSION_MODE = "ai_permission_mode"
+
+    /** AI 工具权限档位：默认 [com.renpy.mobile.core.kernel.AiPermissionMode.FULL_PROJECT]（项目全权）。 */
+    fun getPermissionMode(c: Context): com.renpy.mobile.core.kernel.AiPermissionMode =
+        com.renpy.mobile.core.kernel.AiPermissionMode.fromName(
+            prefs(c).getString(K_PERMISSION_MODE, null)
+        )
+
+    fun setPermissionMode(c: Context, mode: com.renpy.mobile.core.kernel.AiPermissionMode) {
+        prefs(c).edit().putString(K_PERMISSION_MODE, mode.name).apply()
+    }
 
     val FONT_OPTIONS = listOf(t("小") to 0.8f, t("标准") to 1f, t("大") to 1.2f, t("特大") to 1.4f)
 

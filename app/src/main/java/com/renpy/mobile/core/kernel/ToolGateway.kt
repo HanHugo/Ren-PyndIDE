@@ -89,6 +89,8 @@ class ToolGateway(
     private val snapshotter: LocalFileSnapshotter? = null,
     private val diagnostics: DiagnosticBus? = null,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    /** AI 权限档位提供者（默认 APPROVE_ALL 保持旧行为；路径边界检查不受档位影响）。 */
+    private val modeProvider: () -> AiPermissionMode = { AiPermissionMode.APPROVE_ALL },
 ) {
     private val sessionApprovals = HashSet<String>()
     private val audit = ArrayDeque<AuditRecord>()
@@ -131,23 +133,47 @@ class ToolGateway(
         if (ok) diagnostics?.info("Gateway", logLine) else diagnostics?.warn("Gateway", logLine)
     }
 
+    /**
+     * 按执行先后顺序（这里反转为逆序）回滚一组快照 ID，返回成功恢复/清除的总项数。
+     * 逆序保证同一文件被连续改多次时能先还原中间版本、最后回到最初版本。
+     */
+    fun rollbackSnapshots(ids: Collection<String>): Int {
+        val snap = snapshotter ?: return 0
+        if (ids.isEmpty()) return 0
+        val wanted = ids.toHashSet()
+        val ordered = auditLog().mapNotNull { it.snapshotId }.filter { it in wanted }.distinct().asReversed()
+        if (ordered.isEmpty()) {
+            // 若审计环被冲刷，兜底按 id 字典序倒序（时间戳前缀格式 yyyyMMdd-HHmmss-xxx 可字典序排序）
+            return ids.distinct().sortedDescending().sumOf { runCatching { snap.rollback(it) }.getOrDefault(0) }
+        }
+        return ordered.sumOf { runCatching { snap.rollback(it) }.getOrDefault(0) }
+    }
+
+    /** 一键撤销某个时间点之后（含）记录的所有写/删/移动快照（逆序回滚），用于「撤销本轮 AI 全部改动」。 */
+    fun rollbackSince(sinceMs: Long): Int {
+        val since = auditLog().filter { it.timestampMs >= sinceMs }.mapNotNull { it.snapshotId }
+        return rollbackSnapshots(since)
+    }
+
     suspend fun execute(
         caller: ToolCaller,
         action: ToolAction,
         timeoutMs: Long = 30_000L,
+        extraTargetPaths: List<String> = emptyList(),
         block: suspend () -> String,
     ): ToolOutcome {
         val start = clock()
 
-        // 1) 路径边界硬检查：在询问用户之前就拦截越界请求
-        if (action.targetPath != null && !canAccessPath(action.targetPath)) {
+        // 1) 路径边界硬检查：在询问用户之前就拦截越界请求（含移动操作的源路径等关联路径）
+        val allTargets = listOfNotNull(action.targetPath) + extraTargetPaths
+        if (allTargets.any { !canAccessPath(it) }) {
             record(caller, action, ApprovalDecision.DENY, false, clock() - start, null, "路径越界被网关硬拦截")
             return ToolOutcome(ok = false, message = "安全拦截：目标路径不在允许的项目目录内", approved = ApprovalDecision.DENY)
         }
 
-        // 2) 审批判断
-        val needApproval = action.type.requiresApproval ||
-            (caller.kind == CallerKind.AI && action.type == ActionType.BUILD_APK)
+        // 2) 审批判断（仅 AI 走权限档位；人类用户点击的动作保持原 ActionType 规则）
+        val needApproval = if (caller.kind == CallerKind.AI) modeProvider().needsApprovalForAi(action.type)
+            else action.type.requiresApproval
         val rKey = rememberKey(caller, action)
         val alreadyAllowed = action.type.rememberable && synchronized(sessionApprovals) { rKey in sessionApprovals }
 
@@ -177,23 +203,21 @@ class ToolGateway(
             }
         }
 
-        // 3) 写/删前快照备份
-        val snapshotId: String? = if (action.type.isMutation && action.targetPath != null && snapshotter != null) {
+        // 3) 写/删/移动前快照备份（支持目录递归与多个关联路径联合快照）
+        val snapshotTargets = allTargets.map { runCatching { File(it).canonicalFile }.getOrDefault(File(it)) }
+        val hadExistingTarget = snapshotTargets.any { it.exists() }
+        val snapshotId: String? = if (action.type.isMutation && snapshotTargets.isNotEmpty() && snapshotter != null) {
             val sn = snapshotter
-            runCatching { sn.snapshot(listOf(File(action.targetPath))) }.getOrElse {
+            runCatching { sn.snapshot(snapshotTargets) }.getOrElse {
                 diagnostics?.warn("Gateway", "快照备份失败，中止本次修改以保护原文件：${it.message}")
                 null
             }
         } else null
 
-        // 变更类操作若快照机制开启但因目标不存在而无备份，属新建文件；若目标已存在而备份失败返回 null，
-        // 上面的 snapshot() 仅对已存在 isFile 返回非空 ID。为避免原文件裸奔，目标已存在却无快照时拒绝覆盖。
-        if (action.type.isMutation && action.targetPath != null && snapshotter != null) {
-            val existing = File(action.targetPath)
-            if (existing.isFile && snapshotId == null) {
-                record(caller, action, decision, false, clock() - start, null, "快照备份失败，为保护原文件已拒绝写入")
-                return ToolOutcome(ok = false, message = "备份原文件失败，已取消本次修改以保护数据", approved = decision)
-            }
+        // 若目标原本存在（文件或目录）而快照失败，为保护数据拒绝执行本次变更。
+        if (action.type.isMutation && snapshotter != null && hadExistingTarget && snapshotId == null) {
+            record(caller, action, decision, false, clock() - start, null, "快照备份失败，为保护原文件已拒绝写入")
+            return ToolOutcome(ok = false, message = "备份原文件失败，已取消本次修改以保护数据", approved = decision)
         }
 
         // 4) 硬超时执行（RUN_SHELL 等 timeoutMs 必须真实生效）
