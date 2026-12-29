@@ -53,7 +53,7 @@ class LocalFileSnapshotter(private val rootDir: File) {
         if (!idxFile.isFile) return 0
 
         val props = Properties()
-        InputStreamReader(FileInputStream(idxFile), Charsets.UTF_8).use { it.load(props) }
+        InputStreamReader(FileInputStream(idxFile), Charsets.UTF_8).use { props.load(it) }
         val count = props.getProperty("count")?.toIntOrNull() ?: 0
         var restored = 0
         for (i in 0 until count) {

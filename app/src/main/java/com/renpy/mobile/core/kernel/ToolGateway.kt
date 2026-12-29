@@ -178,7 +178,8 @@ class ToolGateway(
 
         // 3) 写/删前快照备份
         val snapshotId: String? = if (action.type.isMutation && action.targetPath != null && snapshotter != null) {
-            runCatching { snapshotter.snapshot(listOf(File(action.targetPath))) }.getOrElse {
+            val sn = snapshotter
+            runCatching { sn.snapshot(listOf(File(action.targetPath))) }.getOrElse {
                 diagnostics?.warn("Gateway", "快照备份失败，中止本次修改以保护原文件：${it.message}")
                 null
             }
