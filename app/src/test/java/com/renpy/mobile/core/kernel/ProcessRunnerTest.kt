@@ -31,6 +31,18 @@ class ProcessRunnerTest {
         assertFalse(r.timedOut)
         assertEquals(0, r.exitCode)
         assertTrue(r.outputTail.length <= 2048)
+        assertTrue("管道必须完整排空到最后一行 40000，实际尾部=${r.outputTail.takeLast(60)}", r.outputTail.trim().endsWith("40000"))
+    }
+
+    @Test
+    fun multibyteUtf8AcrossPipeChunksIsNotCorrupted() {
+        // 生成 6000 次「中文字符」跨越任意 8192 字节块边界，验证不丢字不乱码且正常退出
+        val script = "python3 -c 'import sys; sys.stdout.write("甲乙丙丁戊己庚辛" * 6000)'"
+        val py = if (java.io.File("/usr/bin/python3").canExecute()) "/usr/bin/python3" else "python3"
+        val r = ProcessRunner.run(listOf(py, "-c", "import sys; sys.stdout.write('甲乙丙丁戊己庚辛' * 6000)"), timeoutMs = 8000, maxOutputChars = 100000)
+        assertFalse(r.timedOut)
+        assertEquals(0, r.exitCode)
+        assertEquals("甲乙丙丁戊己庚辛".repeat(6000).takeLast(r.outputTail.length), r.outputTail)
     }
 
     @Test

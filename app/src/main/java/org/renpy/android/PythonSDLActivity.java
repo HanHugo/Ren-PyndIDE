@@ -423,6 +423,12 @@ public class PythonSDLActivity extends SDLActivity {
         super.onDestroy();
         mActivity = null;
         mContext = null;
+        // 正常退出（用户返回 finish 或脚本 finish）后终结 :game 进程：
+        // 否则 CPython 解释器、Ren'Py store 模块全局变量与 SDL 上下文残留在常驻进程里，
+        // 下次预览会复用脏解释器状态导致黑屏或串档。非 finish 的配置变化不杀进程。
+        if (isFinishing()) {
+            try { android.os.Process.killProcess(android.os.Process.myPid()); } catch (Throwable ignored) { }
+        }
     }
 
     /**

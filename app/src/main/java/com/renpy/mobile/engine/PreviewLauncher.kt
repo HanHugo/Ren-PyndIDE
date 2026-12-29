@@ -156,6 +156,7 @@ object PreviewLauncher {
             intent.putExtra("dbg_console", debugEnabled)
             intent.putExtra("dbg_control", debugEnabled)
             intent.putExtra("dbg_screenshot", debugEnabled)
+            stopRunningGameProcess(context)
             context.startActivity(intent)
             Result(true, t("游戏预览已启动"),
                 buildString {
@@ -171,6 +172,20 @@ object PreviewLauncher {
                 })
         } catch (e: Exception) {
             Result(false, t("启动预览失败：{0}", e.message ?: ""), "start preview error: ${e.message}")
+        }
+    }
+
+    /** 启动新预览前清理仍在后台（如按 Home 键未退出）的旧 :game 进程，确保全新 Python/SDL 状态。 */
+    private fun stopRunningGameProcess(context: Context) {
+        runCatching {
+            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return
+            val selfPid = android.os.Process.myPid()
+            val target = context.packageName + ":game"
+            for (p in am.runningAppProcesses.orEmpty()) {
+                if (p.processName == target && p.pid != selfPid) {
+                    runCatching { android.os.Process.killProcess(p.pid) }
+                }
+            }
         }
     }
 

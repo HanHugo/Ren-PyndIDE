@@ -359,7 +359,19 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
         val next = Intent(activity, activity.javaClass)
         intent?.let { next.putExtras(it) }
         next.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        activity.startActivity(next)
+        // 用 AlarmManager 由 system_server 代管重启请求：即便本进程立刻自杀，重启意图也不会丢。
+        // 非精确 set() 延迟 350ms 投递无需 SCHEDULE_EXACT_ALARM 权限；若投递失败回退同步 startActivity。
+        val scheduled = runCatching {
+            val am = activity.getSystemService(android.content.Context.ALARM_SERVICE) as android.app.AlarmManager
+            val pi = android.app.PendingIntent.getActivity(
+                activity, 4101, next,
+                android.app.PendingIntent.FLAG_CANCEL_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+            am.set(android.app.AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 350L, pi)
+            true
+        }.getOrDefault(false)
+        if (!scheduled) runCatching { activity.startActivity(next) }
+        try { activity.finish() } catch (_: Throwable) {}
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 

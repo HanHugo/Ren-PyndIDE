@@ -85,30 +85,40 @@ object ProcessRunner {
         )
     }
 
+    /**
+     * 持续排空子进程输出：用纯字节数组切分完整 UTF-8 字符边界（残余不完整字节最多 3 字节存入 carry），
+     * 不使用固定容量 CharBuffer 池，杜绝 compact 积压 → BufferOverflow 退出读取线程 → 关管道触发子进程 SIGPIPE。
+     */
     private fun drain(input: InputStream, tail: BoundedTail) {
         val buf = ByteArray(8192)
-        val decoder = java.nio.charset.Charset.forName("UTF-8").newDecoder()
-        val cb = java.nio.CharBuffer.allocate(8192)
-        val bb = java.nio.ByteBuffer.allocate(16384)
+        var carry = ByteArray(0)
         while (true) {
             val n = input.read(buf)
             if (n < 0) {
-                bb.flip()
-                cb.clear()
-                decoder.decode(bb, cb, true)
-                cb.flip()
-                if (cb.hasRemaining()) tail.append(cb.toString())
+                if (carry.isNotEmpty()) tail.append(String(carry, Charsets.UTF_8))
                 break
             }
-            bb.put(buf, 0, n)
-            if (bb.position() > bb.capacity() - 8) {
-                bb.flip()
-                cb.clear()
-                decoder.decode(bb, cb, false)
-                cb.flip()
-                tail.append(cb.toString())
-                bb.compact()
+            val data = if (carry.isEmpty()) buf.copyOfRange(0, n) else carry + buf.copyOfRange(0, n)
+            var cut = data.size
+            var i = data.size - 1
+            var cont = 0
+            while (i >= 0 && cont < 3 && (data[i].toInt() and 0xC0) == 0x80) {
+                cont++; i--
             }
+            if (i >= 0) {
+                val lead = data[i].toInt() and 0xFF
+                val expectedLen = when {
+                    lead and 0x80 == 0 -> 1
+                    lead and 0xE0 == 0xC0 -> 2
+                    lead and 0xF0 == 0xE0 -> 3
+                    lead and 0xF8 == 0xF0 -> 4
+                    else -> 1
+                }
+                val actualLen = data.size - i
+                if (expectedLen > 1 && actualLen < expectedLen) cut = i
+            }
+            if (cut > 0) tail.append(String(data, 0, cut, Charsets.UTF_8))
+            carry = data.copyOfRange(cut, data.size)
         }
     }
 
