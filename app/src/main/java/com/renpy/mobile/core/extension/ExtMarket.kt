@@ -64,7 +64,7 @@ object ExtMarket {
                     downloadUrl = downloadUrl,
                     sha256 = (m["sha256"] as? String)?.trim()?.lowercase().orEmpty(),
                     sizeBytes = when (val s = m["sizeBytes"]) {
-                        is Double -> s.toLong()
+                        is Number -> s.toLong()
                         is String -> s.toLongOrNull() ?: 0L
                         else -> 0L
                     },
