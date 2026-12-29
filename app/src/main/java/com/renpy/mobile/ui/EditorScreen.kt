@@ -76,6 +76,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.renpy.mobile.i18n.t
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.FilledTonalButton
 
 /**
  * 编辑器主界面骨架（Expressive）+ 真实文件系统。
@@ -416,86 +424,42 @@ fun EditorScreen(
 
     val currentTab = tabs.getOrNull(selectedTab)
 
-    // 侧边面板：顶部内容随底部导航切换（文件树 / AI 助手），底部为 M3 NavigationBar。
-    // 两个页面同属「项目工作台」上下文，是同级视图，符合 M3 对 NavigationBar 的定位。
+    // 左侧/侧栏抽屉：专注「项目文件」，AI 助手独立放到右侧 / 半屏抽屉
     val treeContent: @Composable () -> Unit = {
-        // 应用启用了 edge-to-edge，内容会绘制到状态栏下面；侧栏必须自己避开状态栏，
-        // 否则顶部标题（含 AI 助手标题栏）会和状态栏时间/电量重叠。
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-            // 文件树 / AI 助手切换：两个 pane 常驻组合，仅用 alpha + 位移动画切换显隐。
-            // 关键：绝不能用 Crossfade/Events 销毁重建 AiAssistantPanel——那会让它所有
-            // remember 状态丢失，每次切换都重新从磁盘加载历史 + 重新解析上千个 Markdown span，
-            // 这正是「反复切 AI 助手卡顿」的根因。常驻后切换零重建、零重解析。
-            // 面板切换进度：用的是 effects spring（damping 1.0，平滑无回弹），
-            // 依据 m3-expressive 技能 motion.md——面板/导航切换属功能性动效，
-            // 不应像 hero 交互那样 overshoot 分散注意力。
-            val aiProgress by animateFloatAsState(
-                targetValue = if (sidePane == 1) 1f else 0f,
-                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-                label = "aiPaneProgress",
+            Text(
+                text = t("项目文件"),
+                style = MaterialTheme.typography.titleMediumEmphasized,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
             )
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                // ── 文件树 pane（progress=0 可见）──
-                // 不可见时整体移出屏幕（offset），彻底退出命中测试。既保留组合状态
-                // （切回不重建、LazyColumn 不重测量），又不会拦截/穿透可见 pane 的点击。
-                Column(modifier = Modifier.fillMaxSize()
-                    .zIndex(if (sidePane == 0) 1f else 0f)
-                    .graphicsLayer {
-                        alpha = 1f - aiProgress
-                        translationX = -aiProgress * offscreenPx
-                    }) {
-                    Text(
-                        text = t("项目文件"),
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-                    )
-                    HorizontalDivider()
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                        ProjectTree(
-                            project = project,
-                            nodes = tree,
-                            selectedPath = currentTab?.path ?: "",
-                            onFileClick = { openFile(it) },
-                            onTreeChanged = { treeVersion++ },
-                        )
-                    }
-                }
-                // ── AI 助手 pane（progress=1 可见）——常驻，状态不丢失 ──
-                Box(modifier = Modifier.fillMaxSize()
-                    .zIndex(if (sidePane == 1) 1f else 0f)
-                    .graphicsLayer {
-                        alpha = aiProgress
-                        translationX = (1f - aiProgress) * offscreenPx
-                    }) {
-                    AiAssistantPanel(
-                        project = project,
-                        modifier = Modifier.fillMaxSize(),
-                        onOpenSettings = onOpenAiProviders,
-                        onOpenPreferences = onOpenAiPreferences,
-                    )
-                }
+            HorizontalDivider()
+            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                ProjectTree(
+                    project = project,
+                    nodes = tree,
+                    selectedPath = currentTab?.path ?: "",
+                    onFileClick = { openFile(it) },
+                    onTreeChanged = { treeVersion++ },
+                )
             }
-
-            // 底部导航：文件树 / AI 助手
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                tonalElevation = 0.dp,
+            HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                NavigationBarItem(
-                    selected = sidePane == 0,
-                    onClick = { onSidePaneChange(0) },
-                    icon = { Icon(Icons.Filled.Folder, contentDescription = null) },
-                    label = { Text(t("文件树")) },
-                    alwaysShowLabel = true,
-                )
-                NavigationBarItem(
-                    selected = sidePane == 1,
-                    onClick = { onSidePaneChange(1) },
-                    icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null) },
-                    label = { Text(t("AI 助手")) },
-                    alwaysShowLabel = true,
-                )
+                FilledTonalButton(
+                    onClick = {
+                        onSidePaneChange(1)
+                        if (!useDualPane && drawerState.isOpen) scope.launch { drawerState.close() }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(t("打开 AI 助手"))
+                }
             }
         }
     }
@@ -506,7 +470,10 @@ fun EditorScreen(
             topBar = {
                 AppToolbar(
                     drawerOpen = drawerState.isOpen,
-                    onToggleDrawer = if (useDualPane) { {} } else toggleDrawer,
+                    onToggleDrawer = toggleDrawer,
+                    showDrawerButton = !useDualPane,
+                    onToggleAi = { onSidePaneChange(if (sidePane == 1) 0 else 1) },
+                    aiActive = sidePane == 1,
                     quickToolsOpen = showQuickTools,
                     onToggleQuickTools = { showQuickTools = !showQuickTools },
                     onToggleLayoutAssistant = {
@@ -749,43 +716,121 @@ fun EditorScreen(
     )
     val codeBlur = drawerFocus * 9f
 
-    if (useDualPane) {
-        Row(modifier = Modifier.fillMaxSize()) {
-            Surface(
-                modifier = Modifier.width(dualPaneWidth).fillMaxSize(),
-                shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shadowElevation = 4.dp,
-            ) {
-                treeContent()
-            }
-            Column(modifier = Modifier.weight(1f).fillMaxSize()) {
-                editorContent()
-            }
-        }
-    } else {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            drawerContent = {
+    // 系统返回键优先关闭 AI 抽屉，再退回上一页
+    androidx.activity.compose.BackHandler(enabled = sidePane == 1) {
+        onSidePaneChange(0)
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val maxW = maxWidth
+        val maxH = maxHeight
+
+        if (useDualPane) {
+            Row(modifier = Modifier.fillMaxSize()) {
                 Surface(
-                    modifier = Modifier.width(drawerWidth).fillMaxSize(),
-                    shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                    modifier = Modifier.width(dualPaneWidth).fillMaxSize(),
+                    shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shadowElevation = 8.dp,
+                    shadowElevation = 4.dp,
                 ) {
                     treeContent()
                 }
-            },
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.fillMaxSize().blur(codeBlur.dp)) {
+                Column(modifier = Modifier.weight(1f).fillMaxSize()) {
                     editorContent()
                 }
-                // 半透明压暗层：让代码区退到后景，抽屉更有"浮起"感。alpha 与模糊同步。
-                if (drawerFocus > 0.001f) {
-                    Box(
-                        modifier = Modifier.fillMaxSize()
-                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f * drawerFocus)),
+            }
+        } else {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                drawerContent = {
+                    Surface(
+                        modifier = Modifier.width(drawerWidth).fillMaxSize(),
+                        shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shadowElevation = 8.dp,
+                    ) {
+                        treeContent()
+                    }
+                },
+            ) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    Box(modifier = Modifier.fillMaxSize().blur(codeBlur.dp)) {
+                        editorContent()
+                    }
+                    if (drawerFocus > 0.001f) {
+                        Box(
+                            modifier = Modifier.fillMaxSize()
+                                .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f * drawerFocus)),
+                        )
+                    }
+                }
+            }
+        }
+
+        // ── AI 抽屉（宽屏右侧停靠 / 手机半屏底部抽屉）──
+        // 常驻组合不销毁 AiAssistantPanel：关闭时滑出屏幕并隐藏 alpha，避免反复重读历史与解析 Markdown
+        val aiOpen = sidePane == 1
+        val aiProgress by animateFloatAsState(
+            targetValue = if (aiOpen) 1f else 0f,
+            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+            label = "aiDrawerProgress",
+        )
+        val scrimColor = MaterialTheme.colorScheme.scrim
+        if (aiProgress > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(4f)
+                    .background(scrimColor.copy(alpha = 0.28f * aiProgress))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onSidePaneChange(0) },
+            )
+        }
+        val aiPanelWidth = if (useDualPane) (maxW * 0.44f).coerceAtMost(460.dp) else maxW * 0.95f
+        val aiPanelHeight = if (useDualPane) maxH else (maxH * 0.64f).coerceAtLeast(280.dp)
+        val aiPanelShape = if (useDualPane) RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
+            else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        val translateOffscreen = with(androidx.compose.ui.platform.LocalDensity.current) {
+            if (useDualPane) (aiPanelWidth + 32.dp).toPx() else (aiPanelHeight + 32.dp).toPx()
+        }
+        Surface(
+            modifier = Modifier
+                .then(
+                    if (useDualPane) Modifier.align(Alignment.CenterEnd).width(aiPanelWidth).fillMaxHeight()
+                    else Modifier.align(Alignment.BottomCenter).width(aiPanelWidth).height(aiPanelHeight)
+                )
+                .zIndex(if (aiOpen) 5f else 1f)
+                .graphicsLayer {
+                    alpha = aiProgress.coerceIn(0f, 1f)
+                    if (useDualPane) translationX = (1f - aiProgress) * translateOffscreen
+                    else translationY = (1f - aiProgress) * translateOffscreen
+                }
+                .imePadding(),
+            shape = aiPanelShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shadowElevation = 8.dp,
+        ) {
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(t("AI 助手"), style = MaterialTheme.typography.titleMediumEmphasized, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { onSidePaneChange(0) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(t("收起"))
+                    }
+                }
+                HorizontalDivider()
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    AiAssistantPanel(
+                        project = project,
+                        modifier = Modifier.fillMaxSize(),
+                        onOpenSettings = onOpenAiProviders,
+                        onOpenPreferences = onOpenAiPreferences,
                     )
                 }
             }

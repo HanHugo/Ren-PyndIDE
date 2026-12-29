@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.renpy.mobile.ui.theme.IdeShapes
 import com.renpy.mobile.i18n.t
+import androidx.compose.material.icons.filled.AutoAwesome
 
 /**
  * 顶部工具栏（Expressive）：
@@ -55,6 +56,9 @@ fun AppToolbar(
     onToggleLayoutAssistant: () -> Unit = {},
     onOpenManual: () -> Unit = {},
     onOpenExtensions: () -> Unit = {},
+    onToggleAi: () -> Unit = {},
+    aiActive: Boolean = false,
+    showDrawerButton: Boolean = true,
     onZoomIn: () -> Unit = {},
     onZoomOut: () -> Unit = {},
     onResetFont: () -> Unit = {},
@@ -68,20 +72,22 @@ fun AppToolbar(
     TopAppBar(
         title = {},
         navigationIcon = {
-            IconButton(onClick = onToggleDrawer) {
-                Icon(
-                    imageVector = if (drawerOpen) Icons.AutoMirrored.Filled.MenuOpen else Icons.Filled.Menu,
-                    contentDescription = t("项目树"),
-                )
+            if (showDrawerButton) {
+                IconButton(onClick = onToggleDrawer) {
+                    Icon(
+                        imageVector = if (drawerOpen) Icons.AutoMirrored.Filled.MenuOpen else Icons.Filled.Menu,
+                        contentDescription = t("项目树"),
+                    )
+                }
             }
         },
         actions = {
-            // 手册：打开应用内离线手册
-            IconButton(onClick = onOpenManual) {
+            // AI 助手：打开右侧 / 半屏抽屉
+            IconButton(onClick = onToggleAi) {
                 Icon(
-                    Icons.Filled.MenuBook,
-                    contentDescription = t("手册"),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Icons.Filled.AutoAwesome,
+                    contentDescription = t("AI 助手"),
+                    tint = if (aiActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             // 布局助手：可视化面板编辑
@@ -120,6 +126,7 @@ fun AppToolbar(
                     onZoomOut = onZoomOut,
                     onResetFont = onResetFont,
                     onOpenExtensions = onOpenExtensions,
+                    onOpenManual = onOpenManual,
                 )
             }
             // 打包：把游戏打成 Android APK
@@ -182,6 +189,7 @@ private fun QuickToolsMenu(
     onZoomOut: () -> Unit,
     onResetFont: () -> Unit,
     onOpenExtensions: () -> Unit = {},
+    onOpenManual: () -> Unit = {},
 ) {
     DropdownMenu(
         expanded = expanded,
@@ -189,6 +197,12 @@ private fun QuickToolsMenu(
         // 命令面板圆角对齐 M3 CornerMedium token（shape 为 DropdownMenu 稳定参数）
         shape = IdeShapes.Medium,
     ) {
+        DropdownMenuItem(
+            text = { Text(t("手册")) },
+            leadingIcon = { Icon(Icons.Filled.MenuBook, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            onClick = { onOpenManual(); onDismiss() },
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
         DropdownMenuItem(
             text = { Text(t("Ren’Py 扩展")) },
             leadingIcon = { Icon(Icons.Filled.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },

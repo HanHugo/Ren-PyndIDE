@@ -302,6 +302,7 @@ fun SettingsScreen(
                     }
                 },
                 scrollBehavior = scrollBehavior,
+                actions = { com.renpy.mobile.ui.GlobalPreviewNavAction() },
             )
         },
     ) { padding ->
