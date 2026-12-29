@@ -198,3 +198,5 @@ Shizuku 在微内核中不是插件特权通道，只属于一个系统级增强
 - 发行 distribution 组装过滤预览调试后门文件（`debug_console.rpy/.rpyc`、`debug_cmd.txt`、`debug_out.txt`）与 `__pycache__`；预览启动前保证钩子 `.rpyc` 已编译，`debug=false` 清理残留钩子。
 - `ActionType.CHANGE_BUILD_MODE` 非记忆审批；AI 文件工具通过 `AiPathPolicy` 禁读密钥与 `android-build.json`、禁直写配置绕过审批、有界读取防 OOM；`ApkAssets` 使用 `JsonLite` 编解码配置。
 - 支持外部「分享/打开」非 Cubism 扩展 zip 或 `.rpy` 直接进入扩展页安装预览流程。
+
+- 补充（`71398eb`）：`EngineBridge.sdkBase` 通过 `SdkLocator` 校验完整 SDK 结构（`renpy.py`+`renpy/`+`lib/python3.12/encodings`）并缓存 30s，避免主线程全量遍历；`WebViewPanel` 禁混合内容与 `file:`/`javascript:`/`data:` 协议（`WebUrlPolicy`）；AI HTML 画图等待字体/图片真实就绪后截图并只输出相对 `game/` 的引用路径。当前 HEAD `71398eb` 全量 `--rerun-tasks` 89/89 任务执行通过，46 个 JVM 单测全绿。
