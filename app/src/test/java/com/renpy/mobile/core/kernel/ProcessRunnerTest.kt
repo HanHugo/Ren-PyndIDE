@@ -39,7 +39,10 @@ class ProcessRunnerTest {
         val proc = ProcessBuilder("/bin/sh", "-c", "sleep 20 & sleep 20 & wait").start()
         try {
             Thread.sleep(350)
-            val kids = ProcessRunner.collectDescendants(proc.pid().toInt())
+            val rootPid = try { proc.javaClass.getMethod("pid").invoke(proc) as Int } catch (_: Exception) {
+                val f = proc.javaClass.getDeclaredField("pid"); f.isAccessible = true; f.getInt(proc)
+            }
+            val kids = ProcessRunner.collectDescendants(rootPid)
             assertTrue("应通过 /proc 枚举到后台 sleep 子进程，实际=$kids", kids.isNotEmpty())
             val t0 = System.nanoTime()
             ProcessRunner.killProcessTree(proc)

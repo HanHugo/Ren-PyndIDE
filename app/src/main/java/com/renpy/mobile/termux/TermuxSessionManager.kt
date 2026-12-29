@@ -145,7 +145,13 @@ class TermuxSessionManager(private val context: Context) {
      */
     fun execBackground(script: String, logFile: File, append: Boolean = false, timeoutMs: Long = 0L): Int {
         val shell = "${prefix()}/bin/bash"
-        val pb = ProcessBuilder(shell, "--norc", "-c", script)
+        val pidFile = if (timeoutMs > 0L) File(context.cacheDir, "termux-exec-${System.nanoTime()}.pid") else null
+        val runScript = if (pidFile != null) {
+            val dl = "$"
+            "echo $dl$dl > '" + pidFile.absolutePath.replace("'", "") + "'
+" + script
+        } else script
+        val pb = ProcessBuilder(shell, "--norc", "-c", runScript)
         pb.environment().clear()
         buildEnv().forEach { kv ->
             val i = kv.indexOf('=')
@@ -162,10 +168,15 @@ class TermuxSessionManager(private val context: Context) {
         }
         val finished = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
         if (!finished) {
-            // OS 级超时强杀整个进程树（/proc children 递归，兼容 Android API 26）
-            com.renpy.mobile.core.kernel.ProcessRunner.killProcessTree(p)
+            // OS 级超时强杀整个进程树（读取 bash 自身 $$ 写入的 pid 文件 + /proc children 递归，兼容 API 26）
+            val knownPid = pidFile?.let {
+                runCatching { it.readText().trim().toIntOrNull() }.getOrNull()
+            }
+            runCatching { pidFile?.delete() }
+            com.renpy.mobile.core.kernel.ProcessRunner.killProcessTree(p, knownPid)
             return -124 // GNU timeout 约定的超时退出码
         }
+        runCatching { pidFile?.delete() }
         runCatching { p.destroy() }
         return p.exitValue()
     }

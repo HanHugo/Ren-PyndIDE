@@ -30,7 +30,13 @@ object ProcessRunner {
     ): ProcessRunResult {
         require(argv.isNotEmpty()) { "argv 不能为空" }
         val start = System.nanoTime()
-        val pb = ProcessBuilder(argv)
+        val pidFile = try { java.io.File.createTempFile("renpy-run-", ".pid") } catch (_: Throwable) { null }
+        val d = "$"
+        val pidScript = "echo " + d + d + " > \"" + "$1" + "\"; shift; exec \"" + "$@" + "\""
+        val realArgv = if (pidFile != null) {
+            listOf("/bin/sh", "-c", pidScript, "renpy-pid-wrapper", pidFile.absolutePath) + argv
+        } else argv
+        val pb = ProcessBuilder(realArgv)
         if (workingDir != null) pb.directory(workingDir)
         if (env != null) {
             pb.environment().clear()
@@ -38,6 +44,7 @@ object ProcessRunner {
         }
         pb.redirectErrorStream(true)
         val process = pb.start()
+        val knownPid = pidFile?.let { readPidFile(it) }
 
         val tail = BoundedTail(maxOutputChars)
         val readerDone = AtomicLong(0L)
@@ -58,16 +65,17 @@ object ProcessRunner {
             !process.waitFor(timeoutMs.coerceAtLeast(1L), TimeUnit.MILLISECONDS)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            killTree(process)
+            killTree(process, knownPid)
             throw e
         }
 
         if (timedOut) {
-            killTree(process)
+            killTree(process, knownPid)
             readerThread.join(1500L)
         } else {
             readerThread.join(3000L)
         }
+        runCatching { pidFile?.delete() }
         val durationMs = (System.nanoTime() - start) / 1_000_000L
         return ProcessRunResult(
             exitCode = if (timedOut) -1 else process.exitValue(),
@@ -109,8 +117,8 @@ object ProcessRunner {
      * 从 /proc/<pid>/task/<pid>/children 自底向上收集子进程，先发 SIGKILL 杀干净孙进程再杀主进程，
      * 防止只杀外层 bash 留下孤儿 sleep / python 子进程继续跑。
      */
-    fun killProcessTree(p: Process) {
-        val rootPid = try { p.pid().toInt() } catch (_: Throwable) { -1 }
+    fun killProcessTree(p: Process, knownRootPid: Int? = null) {
+        val rootPid = knownRootPid ?: reflectivePid(p)
         if (rootPid > 0) {
             val children = collectDescendants(rootPid)
             for (cpid in children.asReversed()) {
@@ -133,6 +141,32 @@ object ProcessRunner {
         }
     }
 
+    private fun readPidFile(f: File): Int? {
+        repeat(30) {
+            val v = runCatching { f.readText().trim().toIntOrNull() }.getOrNull()
+            if (v != null && v > 0) return v
+            Thread.sleep(20L)
+        }
+        return null
+    }
+
+    private fun reflectivePid(p: Process): Int {
+        runCatching {
+            val m = p.javaClass.getMethod("pid")
+            val v = (m.invoke(p) as Number).toInt()
+            if (v > 0) return v
+        }
+        for (fieldName in listOf("pid", "processId")) {
+            runCatching {
+                val f = p.javaClass.getDeclaredField(fieldName)
+                f.isAccessible = true
+                val v = (f.get(p) as Number).toInt()
+                if (v > 0) return v
+            }
+        }
+        return -1
+    }
+
     private fun killPid(pid: Int) {
         val exe = when {
             File("/system/bin/kill").canExecute() -> "/system/bin/kill"
@@ -150,7 +184,7 @@ object ProcessRunner {
     /** 读取 /proc/<pid>/task/<pid>/children 获取直接子进程 PID（Linux/Android 原生接口）。 */
     fun directChildren(pid: Int): List<Int> = try {
         val txt = File("/proc/$pid/task/$pid/children").readText()
-        txt.trim().split(Regex("\s+")).mapNotNull { it.toIntOrNull() }
+        txt.trim().split(' ', '\t', '\n', '\r').mapNotNull { it.trim().toIntOrNull() }
     } catch (_: Throwable) {
         emptyList()
     }
@@ -174,7 +208,7 @@ object ProcessRunner {
         return result
     }
 
-    private fun killTree(p: Process) = killProcessTree(p)
+    private fun killTree(p: Process, knownPid: Int? = null) = killProcessTree(p, knownPid)
 
     /** 线程安全的有界尾部字符串缓冲，避免输出无限增长耗尽内存。 */
     private class BoundedTail(private val maxChars: Int) {
