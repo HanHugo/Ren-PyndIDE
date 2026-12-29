@@ -42,6 +42,6 @@ class ToolSchemaGroupCoverageTest {
 
         assertEquals("GROUPS 不允许包含 schema 中不存在的幽灵工具", emptySet<String>(), grouped - schemaNames)
         assertEquals("schema 中每个工具必须归属某组或显式列入设备黑名单", emptySet<String>(), schemaNames - grouped - unsupported)
-        assertEquals("GROUP_CORE 引用应完整解析出 5 组工具列表", 5, Regex("listOf\\(").findAll(grpBlock).count())
+        assertEquals("GROUP_CORE 引用应完整解析出 4 组工具列表", 4, Regex("listOf\\(").findAll(grpBlock).count())
     }
 }

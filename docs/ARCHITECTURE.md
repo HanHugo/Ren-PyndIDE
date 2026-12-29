@@ -175,3 +175,26 @@ Shizuku 在微内核中不是插件特权通道，只属于一个系统级增强
 - Android 服务 `extension/ExtensionService.kt` 与 M3 Expressive 页面 `ui/ExtensionsScreen.kt`（设计简报 `docs/ui-extensions-m3e-brief.md`，安装 `material-3-expressive` skill 制定）：已安装/精选与导入双视图、SAF `.zip`/`.rpy` 导入、URL 下载安装、安装前体检 `ModalBottomSheet`（冲突/缺运行时禁装、二进制需显式勾选仅装纯脚本、覆盖与静态风险透明展示）、防误删卸载确认。
 - 入口：欢迎页「扩展」卡片（替换原先只打开第一个项目的误导性「打开」卡）与编辑器扳手菜单「Ren’Py 扩展」（原 5 个 `onClick=onDismiss` 假菜单项已删除）；`MainActivity` 路由 `Stage.EXTENSIONS`（返回栈保留项目上下文）。M4 将其并入底部 5 目的地主导航。
 - 验证：37 个 JVM 单测全绿（0 失败 0 错误）+ `assembleDebug` BUILD SUCCESSFUL（`/var/tmp/renpy-m1-verify`）。
+
+
+---
+
+## M4 微内核运行时、全局导航与原生扩展安全收口（2026-12-29，`refactor/microkernel` 本地分支）
+
+### 微内核运行时落地
+- `core/kernel/IdeKernel.kt` 组装 `ServiceHub` + `DiagnosticBus`（2000 条环形）+ `EventBus`（订阅者异常隔离写诊断）+ `ToolGateway`（支持运行时替换 approver）+ `ModuleRegistry`。内置官方模块 `core.storage`（注册 `ProjectFileStoreFactory`）与 `extension.catalog`（依赖 `core.storage`，注册 `ExtensionStoreFactory`）。
+- Android 进程级持有 `com.renpy.mobile.kernel.RenPyKernel`（`Application` 上下文初始化，`MainActivity.onCreate` 调 `init`）。`ExtensionService` 的 `ExtStore` 改由内核 `ServiceHub` 工厂创建；扩展安装/启停/卸载通过内核广播 `ExtensionLifecycleEvent`，编辑器订阅事件后自动刷新项目文件树（卸载扩展移动走的文件即时从树消失）。微内核模块指随 App 编译的官方内部模块，区别于已删除的第三方 Android 代码插件。
+
+### 全局 5 目的地与 AI 抽屉（M3 Expressive）
+- 底部 5 目的地：项目 / 编辑 / 扩展 / 打包 / 设置（`IdeGlobalChrome.kt`，`NavigationBar` 标签全显，重选当前项滚回顶，各 tab 状态用 `SaveableStateProvider` 保留，不横滑切主页）。编辑/打包 tab 无当前项目时显示项目选择兜底而非弹回。
+- 顶栏全局「预览」走 `EngineBridge.compile` → `PreviewLauncher.launch`；AI 助手从左侧抽屉移入右侧宽屏抽屉（宽 44% 上限 460dp）/ 窄屏半屏抽屉（高 64%），关闭时仅位移动画隐藏不销毁组合，保留对话状态。`Toolbar` 原 5 个假菜单项已删，手册移入真实快捷菜单。
+
+### 首启引导与 i18n 去假
+- 首启门禁只要求核心 `sdk`（164MB），`rapt`（打包用）与 `native`（调试符号，全项目零业务引用）改为可稍后在设置 → SDK 管理按需下载；缺 RAPT 打包时报错明确指引下载位置。
+- `assets/translations/source_keys.json` 由源码扫描器生成（1093 个真实 `t()`/`tr()` 首参字面量 key）。`Strings.sourceEntryCount()` 返回真实分母，`coverageOf` 只计命中源码 key 的非空条目（排除过期死 key），英文包不再显示假 100%（约 68%）；导出语言模板用 `fullSourceTemplate()`（简中模式下不再导出空 `{}`）。
+
+### 安全与预览收口（`57bb59f`）
+- 构建期 debug 模式注入的 `DebugGameProvider` 强制校验调用方 UID 包名（仅 `com.renpy.mobile`），`createDocument`/`renameDocument` 校验 displayName 与 canonical 父目录。
+- 发行 distribution 组装过滤预览调试后门文件（`debug_console.rpy/.rpyc`、`debug_cmd.txt`、`debug_out.txt`）与 `__pycache__`；预览启动前保证钩子 `.rpyc` 已编译，`debug=false` 清理残留钩子。
+- `ActionType.CHANGE_BUILD_MODE` 非记忆审批；AI 文件工具通过 `AiPathPolicy` 禁读密钥与 `android-build.json`、禁直写配置绕过审批、有界读取防 OOM；`ApkAssets` 使用 `JsonLite` 编解码配置。
+- 支持外部「分享/打开」非 Cubism 扩展 zip 或 `.rpy` 直接进入扩展页安装预览流程。
