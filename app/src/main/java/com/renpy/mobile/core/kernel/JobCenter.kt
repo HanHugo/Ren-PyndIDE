@@ -209,7 +209,7 @@ class JobCenter(
                     cancelRecord(rec, killProcessesOnly = false)
                 }
             }
-            var finalState: JobState
+            var finalState: JobState = JobState.FAILED
             var caught: Throwable? = null
             try {
                 block(ctx)

@@ -199,6 +199,11 @@ fun BuildScreen(
         }
     }
 
+    fun addLog(s: String) {
+        logs.add(s)
+        while (logs.size > 300) logs.removeAt(0)
+    }
+
     fun currentBuildConfig(live2d: Boolean) = ApkBuilder.BuildConfig(
         packageName = packageName.trim(),
         appName = appName.trim(),
