@@ -99,12 +99,15 @@ object BytecodeCachePolicy {
         return removed
     }
 
+    /** 删除目录树，但返回值只统计删除的字节码文件数（不把空目录算成文件）。 */
     private fun deleteTree(f: File): Int {
         var count = 0
         if (f.isDirectory) {
             for (c in f.listFiles() ?: emptyArray()) count += deleteTree(c)
+            f.delete()
+        } else if (f.name.endsWith(".pyc") || f.name.endsWith(".pyo")) {
+            if (f.delete()) count++
         }
-        if (f.delete()) count++
         return count
     }
 }
