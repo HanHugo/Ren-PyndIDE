@@ -12,6 +12,21 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import com.renpy.mobile.core.project.EditorSearchEngine
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -19,11 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.FindInPage
-import androidx.compose.material.icons.filled.Numbers
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -92,6 +102,11 @@ const val EDITOR_CHUNK_LINES = 200
  * - 文本选择菜单用 TextFieldValue + TextLayoutResult 自己算局部坐标，
  *   不依赖系统 TextToolbar 的全局 rect（新版 Compose 坐标系不一致会跑偏）。
  */
+/** 编辑器外部命令：打开查找、打开跳行、直接跳到指定行（带唯一 id 保证同一动作可重复触发）。 */
+data class EditorExternalCommand(val id: Long, val kind: Kind, val line: Int = 0) {
+    enum class Kind { OPEN_FIND, OPEN_GOTO, JUMP_TO_LINE }
+}
+
 @Composable
 fun CodeEditor(
     code: String,
@@ -111,6 +126,9 @@ fun CodeEditor(
     /** 待插入的外部代码片段；非空时插入到光标处，随后回调 onInsertConsumed。 */
     pendingInsert: String? = null,
     onInsertConsumed: () -> Unit = {},
+    filePath: String = "",
+    externalCommand: EditorExternalCommand? = null,
+    onExternalCommandConsumed: () -> Unit = {},
 ) {
     val syntaxPalette = com.renpy.mobile.ui.theme.LocalSyntaxPalette.current
     val gutterColor = syntaxPalette?.gutter ?: if (darkTheme) SyntaxDark.gutter else SyntaxLight.gutter
@@ -190,6 +208,105 @@ fun CodeEditor(
     val digits = lineCount.toString().length.coerceAtLeast(2)
     // 等宽字体单字符约 0.6em，乘 0.72 留余量；左右各 12dp padding
     val gutterWidth = (digits * 0.72f * fontSizeSp + 24f).dp
+
+    val scope = rememberCoroutineScope()
+
+    // ── 查找 / 替换 / 跳行真实状态（按文件隔离） ──
+    var searchVisible by remember(filePath) { mutableStateOf(false) }
+    var query by remember(filePath) { mutableStateOf("") }
+    var replacement by remember(filePath) { mutableStateOf("") }
+    var caseSensitive by remember(filePath) { mutableStateOf(false) }
+    var wholeWord by remember(filePath) { mutableStateOf(false) }
+    var showReplaceRow by remember(filePath) { mutableStateOf(false) }
+    var activeMatchIndex by remember { mutableStateOf(-1) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+    var goToVisible by remember { mutableStateOf(false) }
+    var lineInput by remember { mutableStateOf("") }
+    val searchFocusRequester = remember { FocusRequester() }
+
+    val matches = remember(fieldValue.text, query, caseSensitive, wholeWord) {
+        EditorSearchEngine.findAll(fieldValue.text, query, caseSensitive, wholeWord)
+    }
+
+    fun jumpToRange(start: Int, end: Int) {
+        val text = fieldValue.text
+        val s = start.coerceIn(0, text.length)
+        val e = end.coerceIn(s, text.length)
+        updateText(TextFieldValue(text, TextRange(s, e)))
+        val lineIdx = text.substring(0, s).count { it == '\n' }
+        val targetY = (lineIdx * lineHeightSp * density.density - 90f).toInt().coerceAtLeast(0)
+        scope.launch { vertScroll.scrollTo(targetY) }
+    }
+
+    fun goToLineNumber(n: Int) {
+        val (s, e) = EditorSearchEngine.lineSelectionRange(fieldValue.text, n)
+        jumpToRange(s, e)
+    }
+
+    fun nextMatch() {
+        if (matches.isEmpty()) return
+        val idx = EditorSearchEngine.nextMatchIndex(matches, fieldValue.selection.end)
+        activeMatchIndex = idx
+        jumpToRange(matches[idx].start, matches[idx].end)
+    }
+
+    fun prevMatch() {
+        if (matches.isEmpty()) return
+        val idx = EditorSearchEngine.prevMatchIndex(matches, fieldValue.selection.start)
+        activeMatchIndex = idx
+        jumpToRange(matches[idx].start, matches[idx].end)
+    }
+
+    fun replaceCurrentAction() {
+        if (query.isEmpty() || matches.isEmpty()) return
+        val sel = fieldValue.selection
+        val currentIdx = matches.indexOfFirst { it.start == sel.start && it.end == sel.end }
+        val target = if (currentIdx >= 0) matches[currentIdx] else {
+            val nextIdx = EditorSearchEngine.nextMatchIndex(matches, sel.end)
+            matches[nextIdx]
+        }
+        val out = EditorSearchEngine.replaceCurrentAndFindNext(
+            fieldValue.text, target, replacement, query, caseSensitive, wholeWord,
+        )
+        updateText(TextFieldValue(out.newText, TextRange(out.nextStart, out.nextEnd)))
+        feedback = t("已替换 1 处，剩余 {0} 处", (out.newText.let { EditorSearchEngine.findAll(it, query, caseSensitive, wholeWord).size } - 1).coerceAtLeast(0))
+    }
+
+    fun replaceAllAction() {
+        if (query.isEmpty()) return
+        val (newText, count) = EditorSearchEngine.replaceAll(fieldValue.text, query, replacement, caseSensitive, wholeWord)
+        if (count > 0) updateText(TextFieldValue(newText, TextRange(0)))
+        feedback = t("已全部替换 {0} 处", count)
+    }
+
+    // 输入查询实时跳到光标附近第一个匹配（只跟随查询参数变化，不在编辑代码时乱跳）
+    LaunchedEffect(query, caseSensitive, wholeWord, filePath) {
+        if (query.isNotEmpty() && matches.isNotEmpty()) {
+            val idx = EditorSearchEngine.nextMatchIndex(matches, fieldValue.selection.start)
+            activeMatchIndex = idx
+            val m = matches[idx]
+            jumpToRange(m.start, m.end)
+        } else {
+            activeMatchIndex = -1
+        }
+    }
+
+    LaunchedEffect(searchVisible) {
+        if (searchVisible) {
+            delay(80L)
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
+
+    LaunchedEffect(externalCommand?.id) {
+        val cmd = externalCommand ?: return@LaunchedEffect
+        when (cmd.kind) {
+            EditorExternalCommand.Kind.OPEN_FIND -> { goToVisible = false; searchVisible = true }
+            EditorExternalCommand.Kind.OPEN_GOTO -> { searchVisible = false; goToVisible = true }
+            EditorExternalCommand.Kind.JUMP_TO_LINE -> goToLineNumber(cmd.line)
+        }
+        onExternalCommandConsumed()
+    }
 
     // ── 选区矩形（相对根 Box 的局部坐标），用于定位自绘菜单 ──
     val selectionRect: Rect? = remember(
@@ -276,17 +393,93 @@ fun CodeEditor(
         fieldValue = fieldValue.copy(selection = TextRange(0, fieldValue.text.length))
     }
 
-    CompositionLocalProvider(
-        // 旧路径：TextFieldValue 重载的 BasicTextField 仍走 LocalTextToolbar
-        LocalTextToolbar provides emptyToolbar,
-        // 新路径：Compose 1.10+/BOM 2026 的系统文本菜单走这两个新 Local，
-        // 只屏蔽旧的已不够——这正是一直弹出系统菜单的原因。
-        LocalTextContextMenuToolbarProvider provides NoOpTextContextMenuProvider,
-        LocalTextContextMenuDropdownProvider provides NoOpTextContextMenuProvider,
-    ) {
+    Column(modifier = modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)) {
+        if (searchVisible) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 3.dp,
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it; feedback = null },
+                            modifier = Modifier.weight(1f).focusRequester(searchFocusRequester),
+                            placeholder = { Text(t("查找脚本内容")) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { nextMatch() }),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = when {
+                                query.isEmpty() -> ""
+                                matches.isEmpty() -> t("无结果")
+                                activeMatchIndex in matches.indices -> "${activeMatchIndex + 1}/${matches.size}"
+                                else -> "${matches.size}"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                        TextButton(onClick = { searchVisible = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(t("关闭"))
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                    ) {
+                        FilterChip(selected = caseSensitive, onClick = { caseSensitive = !caseSensitive }, label = { Text(t("区分大小写")) })
+                        FilterChip(selected = wholeWord, onClick = { wholeWord = !wholeWord }, label = { Text(t("全词匹配")) })
+                        FilterChip(selected = showReplaceRow, onClick = { showReplaceRow = !showReplaceRow }, label = { Text(t("替换")) })
+                        TextButton(onClick = { prevMatch() }, enabled = matches.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(t("上一个"))
+                        }
+                        TextButton(onClick = { nextMatch() }, enabled = matches.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(t("下一个"))
+                        }
+                    }
+                    if (showReplaceRow) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = replacement,
+                                onValueChange = { replacement = it },
+                                modifier = Modifier.weight(1f),
+                                placeholder = { Text(t("替换为")) },
+                                singleLine = true,
+                            )
+                            TextButton(onClick = { replaceCurrentAction() }, enabled = matches.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(t("替换当前"))
+                            }
+                            TextButton(onClick = { replaceAllAction() }, enabled = matches.isNotEmpty(), modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(t("全部替换"))
+                            }
+                        }
+                    }
+                    if (feedback != null) {
+                        Text(feedback!!, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+
+        CompositionLocalProvider(
+            // 旧路径：TextFieldValue 重载的 BasicTextField 仍走 LocalTextToolbar
+            LocalTextToolbar provides emptyToolbar,
+            // 新路径：Compose 1.10+/BOM 2026 的系统文本菜单走这两个新 Local
+            LocalTextContextMenuToolbarProvider provides NoOpTextContextMenuProvider,
+            LocalTextContextMenuDropdownProvider provides NoOpTextContextMenuProvider,
+        ) {
         Box(
-            modifier = modifier
-                .fillMaxSize()
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
                 .onGloballyPositioned { rootWindowOrigin = it.positionInRoot() }
                 // ── 统一手势：单指拖动 → 手动驱动滚动；双指 → 捏合缩放 ──
@@ -445,52 +638,32 @@ fun CodeEditor(
                 )
             }
         }
-    }
-}
+        }
 
-/**
- * 快捷工具小栏：由顶栏扳手展开，悬浮在代码区上方。
- * 撤销 / 缩进 / 搜索 / 跳行 / Lint，纯展示。
- */
-@Composable
-fun QuickToolsBar(modifier: Modifier = Modifier) {
-    val items = listOf(
-        Icons.AutoMirrored.Filled.Undo to t("撤销"),
-        Icons.AutoMirrored.Filled.FormatIndentIncrease to t("缩进"),
-        Icons.Filled.FindInPage to t("搜索"),
-        Icons.Filled.Numbers to t("跳行"),
-        Icons.Filled.Checklist to "Lint",
-    )
-    Surface(
-        modifier = modifier
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = roundedShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 8.dp,
-        tonalElevation = 3.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            items.forEachIndexed { index, (icon, label) ->
-                if (index > 0) Spacer(Modifier.width(4.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(roundedShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                        .clickable { }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(6.dp))
-                    Text(label, style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                        overflow = TextOverflow.Clip)
-                }
-            }
+        if (goToVisible) {
+            AlertDialog(
+                onDismissRequest = { goToVisible = false },
+                title = { Text(t("跳转到行")) },
+                text = {
+                    OutlinedTextField(
+                        value = lineInput,
+                        onValueChange = { s -> lineInput = s.filter { it.isDigit() }.take(8) },
+                        label = { Text(t("输入行号（共 {0} 行）", lineCount)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = { goToVisible = false; goToLineNumber(lineInput.toIntOrNull() ?: 1) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(t("跳转")) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { goToVisible = false }, modifier = Modifier.heightIn(min = 48.dp)) { Text(t("取消")) }
+                },
+            )
         }
     }
 }
+

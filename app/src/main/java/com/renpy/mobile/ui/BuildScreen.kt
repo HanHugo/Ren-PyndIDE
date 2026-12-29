@@ -56,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -138,7 +139,7 @@ fun BuildScreen(
     var bootstrapInstalled by remember { mutableStateOf(TermuxBootstrap.isInstalled(context)) }
     val toolReady = BuildToolchainInstaller.isInstalled()
 
-    var building by remember { mutableStateOf(false) }
+    var building by rememberSaveable { mutableStateOf(ApkBuilder.isBuildRunning()) }
     var stage by remember { mutableStateOf("") }
     var progress by remember { mutableStateOf(0f) }
     val logs = remember { mutableStateListOf<String>() }
@@ -167,13 +168,17 @@ fun BuildScreen(
         ))
         building = true
         logs.clear(); apkPath = null
+        if (ApkBuilder.isBuildRunning()) {
+            messenger.show(t("已有打包任务正在运行，请先取消或等待完成"), MessageTone.WARNING)
+            return
+        }
         stage = t("准备中…"); progress = 0f
-        scope.launch {
+        ApkBuilder.uiBuildScope.launch {
             addLog(t("检查并编译最新脚本…"))
             val compiled = onEnsureCompiled(
-                { msg -> scope.launch(Dispatchers.Main) { addLog(msg) } },
+                { msg -> launch(Dispatchers.Main) { addLog(msg) } },
                 { done, total, phase ->
-                    scope.launch(Dispatchers.Main) {
+                    launch(Dispatchers.Main) {
                         stage = "编译：$phase"
                         progress = if (total > 0) done.toFloat() / total else progress
                     }
@@ -200,11 +205,16 @@ fun BuildScreen(
                 keyPassword = keyPassword,
                 buildMode = buildMode,
             )
-            val result = ApkBuilder.build(
-                context = context, project = project, config = cfg,
-                onLog = { s -> addLog(s) },
-                onProgress = { st, pct -> stage = st.label; progress = pct / 100f },
-            )
+            val result = try {
+                ApkBuilder.build(
+                    context = context, project = project, config = cfg,
+                    onLog = { s -> addLog(s) },
+                    onProgress = { st, pct -> stage = st.label; progress = pct / 100f },
+                )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                building = false
+                throw ce
+            }
             building = false
             if (result.success) {
                 apkPath = result.apkPath
@@ -541,6 +551,18 @@ fun BuildScreen(
                         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(12.dp))
                         LogBox(logs, title = t("构建日志"))
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(
+                            onClick = {
+                                ApkBuilder.cancelCurrentBuildAsync(context)
+                                com.renpy.mobile.engine.CompileService.cancel(context)
+                                stage = t("正在取消打包…")
+                                addLog(t("正在终止打包/编译子进程树…"))
+                            },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                        ) {
+                            Text(t("取消打包（终止全部子进程）"))
+                        }
                         Spacer(Modifier.height(24.dp))
                     }
                 }

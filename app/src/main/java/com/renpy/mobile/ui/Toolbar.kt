@@ -40,11 +40,13 @@ import androidx.compose.ui.unit.dp
 import com.renpy.mobile.ui.theme.IdeShapes
 import com.renpy.mobile.i18n.t
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.FindInPage
+import androidx.compose.material.icons.filled.Numbers
 
 /**
  * 顶部工具栏（Expressive）：
  * - 左：项目树开关
- * - 右：手册 / 布局助手（占位）/ 扳手（弹出快捷菜单，含字号缩放）/ 保存 / 运行（无背景 CTA）
+ * - 右：手册 / 布局助手（占位）/ 扳手（弹出快捷菜单：查找替换/跳行/手册/字号）/ 保存 / 运行（无背景 CTA）
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,6 +58,8 @@ fun AppToolbar(
     onToggleLayoutAssistant: () -> Unit = {},
     onOpenManual: () -> Unit = {},
     onOpenExtensions: () -> Unit = {},
+    onOpenFind: () -> Unit = {},
+    onOpenGoToLine: () -> Unit = {},
     onToggleAi: () -> Unit = {},
     aiActive: Boolean = false,
     showDrawerButton: Boolean = true,
@@ -126,6 +130,8 @@ fun AppToolbar(
                     onZoomOut = onZoomOut,
                     onResetFont = onResetFont,
                     onOpenExtensions = onOpenExtensions,
+                    onOpenFind = onOpenFind,
+                    onOpenGoToLine = onOpenGoToLine,
                     onOpenManual = onOpenManual,
                 )
             }
@@ -180,7 +186,7 @@ fun AppToolbar(
     )
 }
 
-/** 扳手锚定的竖向快捷菜单：撤销 / 缩进 / 搜索 / 跳行 / Lint / 字号缩放。 */
+/** 扳手锚定的竖向快捷菜单：手册、扩展、真实查找替换 / 跳行 / 字号缩放。 */
 @Composable
 private fun QuickToolsMenu(
     expanded: Boolean,
@@ -189,6 +195,8 @@ private fun QuickToolsMenu(
     onZoomOut: () -> Unit,
     onResetFont: () -> Unit,
     onOpenExtensions: () -> Unit = {},
+    onOpenFind: () -> Unit = {},
+    onOpenGoToLine: () -> Unit = {},
     onOpenManual: () -> Unit = {},
 ) {
     DropdownMenu(
@@ -207,6 +215,18 @@ private fun QuickToolsMenu(
             text = { Text(t("Ren’Py 扩展")) },
             leadingIcon = { Icon(Icons.Filled.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
             onClick = { onOpenExtensions(); onDismiss() },
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+        DropdownMenuItem(
+            text = { Text(t("查找 / 替换")) },
+            leadingIcon = { Icon(Icons.Filled.FindInPage, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            onClick = { onOpenFind(); onDismiss() },
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+        DropdownMenuItem(
+            text = { Text(t("跳转到行")) },
+            leadingIcon = { Icon(Icons.Filled.Numbers, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            onClick = { onOpenGoToLine(); onDismiss() },
             modifier = Modifier.padding(vertical = 2.dp),
         )
         Spacer(Modifier.height(6.dp))

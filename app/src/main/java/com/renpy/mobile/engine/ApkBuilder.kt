@@ -7,7 +7,16 @@ import com.renpy.mobile.installer.Live2dManager
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.termux.TermuxBootstrap
 import com.renpy.mobile.termux.TermuxSessionManager
+import com.renpy.mobile.core.kernel.ActiveBuildRegistry
+import com.renpy.mobile.core.kernel.ProcessCancelToken
+import com.renpy.mobile.core.kernel.ProcessPidRegistry
+import com.renpy.mobile.core.kernel.SupervisedProcessRunner
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -81,6 +90,25 @@ object ApkBuilder {
     /** 打包工作目录。 */
     fun workDir(context: Context) = File(context.cacheDir, "apk-build").apply { mkdirs() }
 
+    private const val BUILD_PID_FILE = "package-build.pid"
+    const val DEFAULT_BUILD_TIMEOUT_MS = 25L * 60_000L
+
+    /** 应用级 UI 打包协程域：切换底部标签不销毁，避免后台打包变成无主孤儿。 */
+    val uiBuildScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    fun isBuildRunning(): Boolean = ActiveBuildRegistry.isActive()
+
+    /** 非阻塞取消打包：先置取消令牌触发异步杀树，再异步清理任何跨进程重启残留的 pid 记录树。 */
+    fun cancelCurrentBuildAsync(context: Context): Boolean {
+        val pidFile = File(workDir(context), BUILD_PID_FILE)
+        val hadRecorded = ProcessPidRegistry.isRecordedAlive(pidFile)
+        val activeCancelled = ActiveBuildRegistry.cancelActive()
+        Thread({
+            runCatching { ProcessPidRegistry.killRecordedTree(pidFile) }
+        }, "apk-build-cancel-cleanup").apply { isDaemon = true; start() }
+        return activeCancelled || hadRecorded
+    }
+
     /**
      * 执行一次打包。调用方需保证：SDK 已装、工具链已装、项目已编译（有 rpyc）。
      * 本函数阻塞式跑在调用方的 IO 协程里。
@@ -91,7 +119,12 @@ object ApkBuilder {
         config: BuildConfig,
         onLog: (String) -> Unit,
         onProgress: (stage: Stage, percent: Int) -> Unit,
+        timeoutMs: Long = DEFAULT_BUILD_TIMEOUT_MS,
     ): BuildResult = withContext(Dispatchers.IO) {
+        val buildToken = ProcessCancelToken()
+        if (!ActiveBuildRegistry.tryAcquire(buildToken)) {
+            return@withContext BuildResult(false, t("已有另一个打包任务正在运行，请先取消或等待其完成"))
+        }
         try {
             if (!BuildToolchainInstaller.isInstalled()) {
                 return@withContext BuildResult(false, t("打包工具链未安装，请先在设置中安装"))
@@ -257,6 +290,9 @@ object ApkBuilder {
             scriptFile.writeText(script)
             onLog(t("已生成打包驱动脚本"))
 
+            // 清理上次异常退出或进程重启留下的打包进程记录树（按 starttime 校验，不误杀无关进程）
+            ProcessPidRegistry.killRecordedTree(File(workDir(context), BUILD_PID_FILE))
+
             // ── 4) 在 Termux 执行 ──
             onProgress(Stage.GENERATE_PROJECT, 45)
             val prefix = TermuxBootstrap.prefixDir(context).absolutePath
@@ -264,7 +300,23 @@ object ApkBuilder {
             val command = "cd '$prefix/bin' && $py '${scriptFile.absolutePath}' >> '${logFile.absolutePath}' 2>&1"
 
             onLog(t("开始运行打包（日志：build.log）…"))
-            val exitCode = runTermuxCommand(context, command, logFile, onLog, onProgress)
+            val runRes = try {
+                runTermuxCommand(context, command, logFile, onLog, onProgress, buildToken, timeoutMs)
+            } catch (ce: CancellationException) {
+                buildToken.cancel()
+                ProcessPidRegistry.killRecordedTree(File(workDir(context), BUILD_PID_FILE))
+                throw ce
+            }
+            if (runRes.cancelled) {
+                onLog(t("打包已取消，全部打包子进程已终止"))
+                return@withContext BuildResult(false, t("打包已取消"))
+            }
+            if (runRes.timedOut) {
+                val mins = timeoutMs / 60_000L
+                onLog(t("打包超时（超过 {0} 分钟），已终止全部打包子进程", mins))
+                return@withContext BuildResult(false, t("打包超时（超过 {0} 分钟），已自动清理子进程", mins))
+            }
+            val exitCode = runRes.exitCode
 
             onProgress(Stage.FINISH, 95)
             val tail = runCatching { if (logFile.exists()) logFile.readText().takeLast(3000) else "" }.getOrDefault("")
@@ -286,9 +338,17 @@ object ApkBuilder {
                 onLog("--- 日志尾部 ---\n$tail")
                 BuildResult(false, msg)
             }
+        } catch (ce: CancellationException) {
+            buildToken.cancel()
+            ProcessPidRegistry.killRecordedTree(File(workDir(context), BUILD_PID_FILE))
+            throw ce
         } catch (e: Exception) {
+            buildToken.cancel()
+            ProcessPidRegistry.killRecordedTree(File(workDir(context), BUILD_PID_FILE))
             onLog(t("打包异常：{0}", e.message ?: ""))
             BuildResult(false, t("打包异常：{0}", e.message ?: t("未知错误")))
+        } finally {
+            ActiveBuildRegistry.release(buildToken)
         }
     }
 
@@ -1187,52 +1247,73 @@ log("DONE")
         }
     }
 
-    /** 在后台执行 Termux 命令，实时把日志回传；返回退出码。 */
+    /** 在后台执行 Termux 打包命令，纳入 SupervisedProcessRunner 生命周期监管并轮询日志推进度。 */
     private suspend fun runTermuxCommand(
         context: Context,
         command: String,
         logFile: File,
         onLog: (String) -> Unit,
         onProgress: (Stage, Int) -> Unit,
-    ): Int = withContext(Dispatchers.IO) {
+        token: ProcessCancelToken,
+        timeoutMs: Long,
+    ): SupervisedProcessRunner.Result = withContext(Dispatchers.IO) {
         val mgr = TermuxSessionManager(context)
-        // execBackground 阻塞；在后台协程执行，同时本协程轮询日志推进度。
-        var exitCode = -1
-        val buildJob = launch(Dispatchers.IO) {
-            exitCode = try { mgr.execBackground(command, logFile, append = true) } catch (e: Exception) {
-                onLog(t("命令执行异常：{0}", e.message ?: "")); -1
-            }
+        val envMap = mgr.buildEnv().associate { kv ->
+            val idx = kv.indexOf('=')
+            if (idx > 0) kv.substring(0, idx) to kv.substring(idx + 1) else kv to ""
         }
-        var lastLen = if (logFile.exists()) logFile.length().toInt() else 0
+        val prefix = TermuxBootstrap.prefixDir(context).absolutePath
+        val pidFile = File(workDir(context), BUILD_PID_FILE)
+        val def = async(Dispatchers.IO) {
+            SupervisedProcessRunner.run(
+                argv = listOf("$prefix/bin/bash", "--norc", "-c", command),
+                workingDir = TermuxBootstrap.homeDir(context),
+                env = envMap,
+                logFile = logFile,
+                pidFile = pidFile,
+                timeoutMs = timeoutMs,
+                cancelToken = token,
+            )
+        }
+        var lastLen = 0
         var pct = 45
-        while (buildJob.isActive) {
-            val text = if (logFile.exists()) runCatching { logFile.readText() }.getOrDefault("") else ""
-            if (text.length > lastLen) {
-                val fresh = text.substring(lastLen)
-                lastLen = text.length
-                fresh.lineSequence().forEach { line: String ->
-                    val l = line.trim()
-                    if (l.isBlank()) return@forEach
-                    if (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]")) onLog(l.take(280))
-                    when {
-                        l.contains("STAGE=CONFIGURE", true) -> { pct = 55; onProgress(Stage.GENERATE_PROJECT, 55) }
-                        l.contains("STAGE=BUILD", true) -> { pct = 70; onProgress(Stage.BUILD_APK, 70) }
-                        l.contains("BUILD SUCCESSFUL", true) -> { pct = 90; onProgress(Stage.FINISH, 90) }
+        try {
+            while (def.isActive) {
+                val text = if (logFile.exists()) runCatching { logFile.readText() }.getOrDefault("") else ""
+                if (text.length > lastLen) {
+                    val fresh = text.substring(lastLen)
+                    lastLen = text.length
+                    fresh.lineSequence().forEach { line: String ->
+                        val l = line.trim()
+                        if (l.isBlank()) return@forEach
+                        if (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]")) onLog(l.take(280))
+                        when {
+                            l.contains("STAGE=CONFIGURE", true) -> { pct = 55; onProgress(Stage.GENERATE_PROJECT, 55) }
+                            l.contains("STAGE=BUILD", true) -> { pct = 70; onProgress(Stage.BUILD_APK, 70) }
+                            l.contains("BUILD SUCCESSFUL", true) -> { pct = 90; onProgress(Stage.FINISH, 90) }
+                        }
                     }
                 }
+                delay(400)
             }
-            kotlinx.coroutines.delay(400)
-        }
-        buildJob.join()
-        // 收尾日志
-        val finalText = if (logFile.exists()) runCatching { logFile.readText() }.getOrDefault("") else ""
-        if (finalText.length > lastLen) {
-            finalText.substring(lastLen).lineSequence().forEach { line: String ->
-                val l = line.trim()
-                if (l.isNotBlank() && (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]"))) onLog(l.take(280))
+            val res = def.await()
+            val finalText = if (logFile.exists()) runCatching { logFile.readText() }.getOrDefault("") else ""
+            if (finalText.length > lastLen) {
+                finalText.substring(lastLen).lineSequence().forEach { line: String ->
+                    val l = line.trim()
+                    if (l.isNotBlank() && (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]"))) onLog(l.take(280))
+                }
             }
+            res
+        } catch (ce: CancellationException) {
+            token.cancel()
+            ProcessPidRegistry.killRecordedTree(pidFile)
+            throw ce
+        } catch (t: Throwable) {
+            token.cancel()
+            ProcessPidRegistry.killRecordedTree(pidFile)
+            SupervisedProcessRunner.Result(SupervisedProcessRunner.EXIT_LAUNCH_FAILED, false, false, 0L, t.message)
         }
-        exitCode
     }
 
 }

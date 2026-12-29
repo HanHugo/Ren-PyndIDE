@@ -120,6 +120,8 @@ fun EditorScreen(
     var selectedTab by remember { mutableIntStateOf(0) }
     var showExitDialog by remember { mutableStateOf(false) }
     var showQuickTools by remember { mutableStateOf(false) }
+    var editorExternalCommand by remember { mutableStateOf<EditorExternalCommand?>(null) }
+    var pendingErrorJump by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var showLayoutAssistant by remember { mutableStateOf(false) }
     var showCompileActions by remember { mutableStateOf(false) }
     var compiling by remember { mutableStateOf(false) }
@@ -456,6 +458,13 @@ fun EditorScreen(
     }
 
     val currentTab = tabs.getOrNull(selectedTab)
+    LaunchedEffect(pendingErrorJump, currentTab?.path) {
+        val pj = pendingErrorJump
+        if (pj != null && currentTab?.path == pj.first) {
+            pendingErrorJump = null
+            editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.JUMP_TO_LINE, pj.second)
+        }
+    }
 
     // 左侧/侧栏抽屉：专注「项目文件」，AI 助手独立放到右侧 / 半屏抽屉
     val treeContent: @Composable () -> Unit = {
@@ -522,6 +531,8 @@ fun EditorScreen(
                     },
                     onOpenManual = onOpenManual,
                     onOpenExtensions = onOpenExtensions,
+                    onOpenFind = { editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.OPEN_FIND) },
+                    onOpenGoToLine = { editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.OPEN_GOTO) },
                     onZoomIn = { editorFontSize = (editorFontSize + 1f).coerceAtMost(EDITOR_MAX_FONT_SP) },
                     onZoomOut = { editorFontSize = (editorFontSize - 1f).coerceAtLeast(EDITOR_MIN_FONT_SP) },
                     onResetFont = { editorFontSize = defaultFontSizeSp },
@@ -678,6 +689,9 @@ fun EditorScreen(
                                     loadedLines = currentTab.loadedLines,
                                     loadingMore = currentTab.path in loadingChunks,
                                     onLoadMore = { loadMore(currentTab) },
+                                    filePath = currentTab.path,
+                                    externalCommand = editorExternalCommand,
+                                    onExternalCommandConsumed = { editorExternalCommand = null },
                                 )
                             }
                         } else {
@@ -698,14 +712,18 @@ fun EditorScreen(
                             compilePhase = compilePhase,
                             onClear = { logs.clear() },
                             onLocate = { entry ->
-                                // 跳转到错误关联的文件与行号
-                                val node = FileNode(
-                                    name = entry.file.substringAfterLast('/'),
-                                    isDirectory = false,
-                                    path = entry.file,
-                                )
-                                openFile(node)
-                                addLog(LogLevel.INFO, "已定位到 ${node.name}:${entry.line}")
+                                if (entry.file.isNotBlank()) {
+                                    pendingErrorJump = entry.file to entry.line.coerceAtLeast(1)
+                                    val node = FileNode(
+                                        name = entry.file.substringAfterLast('/'),
+                                        isDirectory = false,
+                                        path = entry.file,
+                                    )
+                                    openFile(node)
+                                    addLog(LogLevel.INFO, t("正在定位到 {0}:{1}", node.name, entry.line.coerceAtLeast(1)))
+                                } else {
+                                    messenger.show(t("该日志没有关联源文件位置"), MessageTone.INFO)
+                                }
                             },
                         )
                     }
