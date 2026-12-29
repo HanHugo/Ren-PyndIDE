@@ -68,7 +68,7 @@ class ExtStore(private val projectRoot: File) {
         if (report.runtimeMissing.isNotEmpty()) {
             throw IllegalStateException("缺少运行时支持包：${report.runtimeMissing.joinToString()}")
         }
-        if (pkg.binaries.isNotEmpty() && !allowPureScriptsOnly) {
+        if (pkg.binaryPaths.isNotEmpty() && !allowPureScriptsOnly) {
             throw IllegalStateException("包含原生二进制文件，安装前需确认仅安装纯脚本部分")
         }
         val filesToWrite: List<MappedExtFile> = pkg.gameFiles

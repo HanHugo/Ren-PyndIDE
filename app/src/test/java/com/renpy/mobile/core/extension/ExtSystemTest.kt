@@ -93,7 +93,7 @@ class ExtSystemTest {
             "myext/game/win_only.pyd" to byteArrayOf(77, 90, 1),
         ))
         val pkg = ExtPackageReader.parseZip(zip)
-        assertEquals(1, pkg.binaries.size)
+        assertEquals(1, pkg.binaryPaths.size)
         val report = ExtLinter.analyze(pkg, sdir, emptySet())
         assertFalse(report.isInstallableByDefault)
         val store = ExtStore(sdir)

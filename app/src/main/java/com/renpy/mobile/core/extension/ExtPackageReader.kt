@@ -126,7 +126,7 @@ object ExtPackageReader {
     fun parseSingleRpy(file: File, preferredId: String? = null): ParsedExtPackage {
         require(file.isFile && file.name.endsWith(".rpy", true)) { "仅支持 .rpy 文件" }
         val manifest = if (!preferredId.isNullOrBlank() && ExtManifest.ID_REGEX.matches(preferredId)) {
-            ExtManifest(id = preferredId, name = file.nameWithoutExtension)
+            ExtManifest(id = preferredId, name = file.nameWithoutExtension, version = "1.0.0")
         } else ExtManifest.infer(file.name)
         val dec = ProjectFileStore.decode(file.readBytes())
         val bytes = dec.text.toByteArray(Charsets.UTF_8)

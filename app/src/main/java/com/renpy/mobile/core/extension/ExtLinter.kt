@@ -97,7 +97,7 @@ object ExtLinter {
         for (miss in runtimeMissing) {
             findings.add(ExtFinding(ExtSeverity.ERROR, "runtime_missing", "缺少运行时支持包「$miss」，需先由官方运行时包管理器安装"))
         }
-        for (b in pkg.binaries) {
+        for (b in pkg.binaryPaths) {
             findings.add(ExtFinding(ExtSeverity.ERROR, "binary", "包含桌面/非 arm64 原生二进制「$b」，手机 Android 无法加载（可选择仅安装纯脚本部分）", b))
         }
 
@@ -107,7 +107,7 @@ object ExtLinter {
             findings = findings,
             conflicts = conflicts.distinct(),
             runtimeMissing = runtimeMissing,
-            binaries = pkg.binaries,
+            binaries = pkg.binaryPaths,
             overwriteExisting = overwrites,
         )
     }
