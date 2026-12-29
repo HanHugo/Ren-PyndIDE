@@ -53,6 +53,9 @@ def _emit(payload: dict) -> None:
     sys.stdout.flush()
 
 
+_READ_ONLY_NAMES: set[str] = set()
+
+
 def _build_registry(project_root: str, sdk_root: str):
     from renpy_mcp.config import ServerConfig
     from renpy_mcp.project.scanner import ProjectIndex
@@ -67,6 +70,7 @@ def _build_registry(project_root: str, sdk_root: str):
     index = ProjectIndex(config)
     registry = ToolRegistry()
     tier1_read.register(registry, config, index)
+    _READ_ONLY_NAMES.update(t.name for t in registry.list())
     lifecycle.register(registry, config, index)
     tier2_write.register(registry, config, index)
     tier3_intents.register(registry, config, index)
@@ -128,6 +132,7 @@ def _run() -> dict:
                 "name": t.name,
                 "description": t.description,
                 "inputSchema": getattr(t, "inputSchema", None) or getattr(t, "input_schema", {}),
+                "read_only": t.name in _READ_ONLY_NAMES,
             })
         return {"ok": True, "tools": tools}
 

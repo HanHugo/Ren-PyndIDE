@@ -27,7 +27,7 @@ object AiToolBridge {
     const val F_PROCLOG = "process.log"
     const val STATUS_RUNNING = "RUNNING"
 
-    data class ToolSchema(val name: String, val description: String, val inputSchema: JSONObject)
+    data class ToolSchema(val name: String, val description: String, val inputSchema: JSONObject, val readOnly: Boolean = false)
     data class ToolResult(
         val ok: Boolean,
         val result: JSONObject?,
@@ -114,6 +114,7 @@ object AiToolBridge {
                         name = o.optString("name"),
                         description = o.optString("description"),
                         inputSchema = o.optJSONObject("inputSchema") ?: JSONObject(),
+                        readOnly = o.optBoolean("read_only", false),
                     )
                 }
             }
@@ -131,6 +132,7 @@ object AiToolBridge {
                         name = o.optString("name"),
                         description = o.optString("description"),
                         inputSchema = o.optJSONObject("inputSchema") ?: JSONObject(),
+                        readOnly = o.optBoolean("read_only", false),
                     )
                 }
             }

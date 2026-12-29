@@ -9,6 +9,9 @@ import com.renpy.mobile.model.ProjectTemplates
 import com.renpy.mobile.engine.ApkAssets
 import com.renpy.mobile.termux.TermuxBootstrap
 import org.json.JSONObject
+import com.renpy.mobile.core.project.ProjectFileStore
+import com.renpy.mobile.core.project.TextSlice
+import com.renpy.mobile.core.project.WriteOutcome
 import java.io.BufferedReader
 import java.io.File
 import com.renpy.mobile.i18n.t
@@ -383,39 +386,38 @@ object ProjectManager {
         return readMeta(target) ?: ProjectInfo(target.name, target.absolutePath, project.template, project.createdAt)
     }
 
-    fun readFile(path: String): String = File(path).readText()
+    fun readFile(path: String): String = readDecodedText(path)
 
-    /** 统计文件总行数（流式，不把全文读进内存）。 */
+    private fun readDecodedText(path: String): String =
+        ProjectFileStore.decode(File(path).readBytes()).text
+
+    /** 统计文件总行数（按解码后字符统计，与精确行切片行号口径完全一致）。 */
     fun countLines(path: String): Int = try {
-        var n = 0
-        File(path).forEachLine { n++ }
-        n
+        ProjectFileStore.sliceLines(readDecodedText(path), 1, 0).totalLines
     } catch (e: Exception) {
         0
     }
 
     /**
-     * 读取文件的行区间 [fromLine, fromLine + maxLines)，返回拼接文本（保留行尾换行）。
-     * 这是分块加载的核心：只扫描并读取指定区间的行，不一次性把整文件加载进内存。
+     * 读取行区间 [fromLine, fromLine + maxLines)，原样保留原始换行符（CRLF/LF）与末行无换行状态。
+     * 兼容 GBK/GB18030 文件；各分块直接拼接即可还原完整原文。
      */
     fun readLines(path: String, fromLine: Int, maxLines: Int): String {
-        val sb = StringBuilder()
-        var lineNo = 0
-        var taken = 0
-        File(path).forEachLine { line ->
-            lineNo++
-            if (lineNo >= fromLine && taken < maxLines) {
-                sb.append(line).append('\n')
-                taken++
-            }
-        }
-        return sb.toString()
+        return ProjectFileStore.sliceLines(readDecodedText(path), fromLine, maxLines).text
     }
 
+    /** 编辑器分块读取：一次 IO 同时返回精确文本片段、真实总行数、原始编码与原始字节 SHA-256。 */
+    fun readEditorSlice(path: String, fromLine: Int, maxLines: Int): TextSlice {
+        val bytes = File(path).readBytes()
+        val dec = ProjectFileStore.decode(bytes)
+        val s = ProjectFileStore.sliceLines(dec.text, fromLine, maxLines)
+        return s.copy(sourceHash = ProjectFileStore.sha256Hex(bytes), sourceEncoding = dec.sourceEncoding)
+    }
+
+    /** 原子写入 UTF-8（无 BOM）：临时文件 fsync 后原子替换，杜绝写到一半崩溃留下半截文件。 */
     fun writeFile(path: String, content: String) {
-        val f = File(path)
-        f.parentFile?.mkdirs()
-        f.writeText(content)
+        val w = ProjectFileStore.writeAtomicDirect(File(path), content)
+        if (w is WriteOutcome.Rejected) throw IllegalStateException(w.reason)
     }
 
     /** 文件名/目录名合法性：不允许分隔符与路径穿越。 */
@@ -456,7 +458,7 @@ object ProjectManager {
     ): String {
         val f = File(safeParent(project, parentPath), safeNodeName(name))
         require(!f.exists()) { t("同名文件/文件夹已存在") }
-        f.writeText(content)
+        writeFile(f.absolutePath, content)
         return f.absolutePath
     }
 

@@ -108,7 +108,7 @@ fun CodeEditor(
     loadingMore: Boolean = false,
     /** 滚动接近底部时请求加载下一块。 */
     onLoadMore: () -> Unit = {},
-    /** 待插入的片段（来自插件）；非空时插入到光标处，随后回调 onInsertConsumed。 */
+    /** 待插入的外部代码片段；非空时插入到光标处，随后回调 onInsertConsumed。 */
     pendingInsert: String? = null,
     onInsertConsumed: () -> Unit = {},
 ) {

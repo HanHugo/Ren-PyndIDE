@@ -143,7 +143,7 @@ class TermuxSessionManager(private val context: Context) {
      * shebang 重映射照常生效。stdout/stderr 合并写入 [logFile]（追加）。
      * 适用于工具链安装、APK 打包等非交互命令。
      */
-    fun execBackground(script: String, logFile: File, append: Boolean = false): Int {
+    fun execBackground(script: String, logFile: File, append: Boolean = false, timeoutMs: Long = 0L): Int {
         val shell = "${prefix()}/bin/bash"
         val pb = ProcessBuilder(shell, "--norc", "-c", script)
         pb.environment().clear()
@@ -153,11 +153,27 @@ class TermuxSessionManager(private val context: Context) {
         }
         pb.directory(homeDirFile())
         pb.redirectErrorStream(true)
-        pb.redirectOutput(ProcessBuilder.Redirect.appendTo(logFile))
+        pb.redirectOutput(if (append) ProcessBuilder.Redirect.appendTo(logFile) else ProcessBuilder.Redirect.to(logFile))
         val p = pb.start()
-        val code = p.waitFor()
-        try { p.destroy() } catch (_: Exception) {}
-        return code
+        if (timeoutMs <= 0L) {
+            val code = p.waitFor()
+            runCatching { p.destroy() }
+            return code
+        }
+        val finished = p.waitFor(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        if (!finished) {
+            // OS 级超时强杀整个进程树（只杀 bash 会把 sleep 等子进程留成孤儿继续跑）
+            runCatching {
+                p.descendants().forEach { h -> runCatching { h.destroyForcibly() } }
+            }
+            runCatching { p.destroy() }
+            if (!p.waitFor(400, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                runCatching { p.destroyForcibly() }
+            }
+            return -124 // GNU timeout 约定的超时退出码
+        }
+        runCatching { p.destroy() }
+        return p.exitValue()
     }
 
     private fun homeDirFile(): File = TermuxBootstrap.homeDir(context).apply { mkdirs() }

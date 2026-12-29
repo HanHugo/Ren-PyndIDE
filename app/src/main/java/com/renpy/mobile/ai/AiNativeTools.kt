@@ -1,5 +1,16 @@
 package com.renpy.mobile.ai
 
+import com.renpy.mobile.core.kernel.ActionType
+import com.renpy.mobile.core.kernel.CallerKind
+import com.renpy.mobile.core.kernel.ToolAction
+import com.renpy.mobile.core.kernel.ToolCaller
+import com.renpy.mobile.core.kernel.ToolGateway
+import com.renpy.mobile.core.kernel.ToolGatewayHub
+import com.renpy.mobile.core.project.ProjectFileStore
+import com.renpy.mobile.core.project.WriteOutcome
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 import android.content.Context
 import android.content.ContentResolver
 import android.net.Uri
@@ -214,16 +225,18 @@ object AiNativeTools {
         tool: String,
         args: JSONObject,
         attachments: List<AiAttachment> = emptyList(),
+        gateway: ToolGateway? = null,
     ): ToolOutcome = withContext(Dispatchers.IO) {
+        val callerId = args.optString("caller_id", "ai-session")
         when (tool) {
-            WRITE_FILE -> writeFile(context, projectPath, args)
+            WRITE_FILE -> writeFileGuarded(gateway, projectPath, args)
             READ_FILE -> readFile(context, projectPath, args)
-            DELETE_FILE -> deleteFile(context, projectPath, args)
+            DELETE_FILE -> deleteFileGuarded(gateway, projectPath, args)
             LIST_FILES -> listFiles(context, projectPath, args)
             COMPILE -> compile(context, projectPath)
-            BUILD_APK -> buildApk(context, projectPath, args)
+            BUILD_APK -> buildApkGuarded(gateway, context, projectPath, args)
             BUILD_LOG -> buildLog(context, args)
-            TERMINAL -> terminal(context, args)
+            TERMINAL -> terminalGuarded(gateway, context, args)
             LIST_ATTACHMENTS -> listAttachments(attachments)
             IMPORT_ATTACHMENT -> importAttachment(context, projectPath, args, attachments)
             SET_BUILD_CONFIG -> setBuildConfig(context, projectPath, args, attachments)
@@ -234,7 +247,7 @@ object AiNativeTools {
             WEB_SEARCH -> AiBrowserTools.webSearch(args)
             WEB_VIEW -> webViewTool(args)
             GAME_DEBUG_INFO -> gameDebugInfo(context, projectPath)
-            GAME_DEBUG_WRITE -> gameDebugWrite(context, projectPath, args)
+            GAME_DEBUG_WRITE -> gameDebugWriteGuarded(gateway, context, projectPath, args)
             VISUAL_INFO -> visualInfo(context)
             VISUAL_GEN -> visualGen(context, projectPath, args)
             VISUAL_PARSE -> visualParse(context, projectPath, args)
@@ -268,50 +281,125 @@ object AiNativeTools {
         return if (inside) f else null
     }
 
-    private fun writeFile(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+    private class ToolExecFailureException(message: String) : Exception(message)
+
+    private suspend fun runThroughGateway(
+        gateway: ToolGateway?,
+        projectRoot: String,
+        actionType: ActionType,
+        targetPath: String?,
+        summary: String,
+        timeoutMs: Long,
+        block: suspend () -> ToolOutcome,
+    ): ToolOutcome {
+        if (gateway == null) return block()
+        var blockSummary: String? = null
+        val res = gateway.execute(
+            caller = ToolCaller(CallerKind.AI, "agent-loop"),
+            action = ToolAction(actionType, targetPath, redactSummary(summary)),
+            timeoutMs = timeoutMs,
+        ) {
+            val r = block()
+            blockSummary = r.summary
+            if (!r.ok) throw ToolExecFailureException(r.summary + "\n" + r.detail)
+            r.detail
+        }
+        return if (res.ok) {
+            ToolOutcome(true, blockSummary ?: res.message.take(80).ifBlank { "执行成功" }, res.message)
+        } else {
+            ToolOutcome(false, blockSummary ?: res.message.take(120), res.message)
+        }
+    }
+
+    private fun redactSummary(raw: String): String =
+        com.renpy.mobile.core.kernel.Redactor.redact(raw).take(400)
+
+    private fun resolveInProject(projectRoot: String, raw: String): File? {
+        if (raw.isBlank()) return null
+        val base = File(projectRoot).canonicalFile
+        val f = if (File(raw).isAbsolute) File(raw) else File(base, raw)
+        val canon = try { f.canonicalFile } catch (_: Exception) { return null }
+        val inside = canon.path == base.path || canon.path.startsWith(base.path + File.separator)
+        if (!inside) return null
+        // 项目私有元数据与快照目录不允许 AI 写入/删除
+        val rel = canon.path.removePrefix(base.path + File.separator)
+        if (rel == ".renpyndide" || rel.startsWith(".renpyndide" + File.separator)) return null
+        return canon
+    }
+
+    private fun writeFile(projectRoot: String, args: JSONObject): ToolOutcome {
         val raw = args.optString("path")
-        val f = resolve(context, projectRoot, raw)
-            ?: return ToolOutcome(false, "写入失败：路径不在允许范围", "path not allowed: $raw")
+        val f = resolveInProject(projectRoot, raw)
+            ?: return ToolOutcome(false, "写入失败：路径不在项目内或属受保护元数据", "path not allowed: $raw")
         if (f.isDirectory) return ToolOutcome(false, "写入失败：目标是目录", "target is a directory")
-        if (f.name == "manifest.json" || f.name == ".api_version")
-            return ToolOutcome(false, "不允许改写插件元数据文件", "metadata file protected")
         return try {
-            f.parentFile?.mkdirs()
             val content = args.optString("content")
-            f.writeText(content, Charsets.UTF_8)
-            ToolOutcome(true, "已写入 ${f.name}", "written ${f.relativeTo(File(projectRoot))} (${content.length} chars)",
-                changed = f.absolutePath)
+            val expected = args.optString("expected_hash").takeIf { it.isNotBlank() }
+            when (val w = ProjectFileStore(File(projectRoot)).writeUtf8(f, content, expectedHash = expected)) {
+                is WriteOutcome.Written -> ToolOutcome(
+                    true, "已写入 ${f.name}",
+                    "written ${f.relativeTo(File(projectRoot))} (${content.length} chars, sha256=${w.newHash.take(16)})",
+                    changed = f.absolutePath,
+                )
+                is WriteOutcome.Conflict -> ToolOutcome(
+                    false, "写入冲突：${f.name} 已被外部修改",
+                    "conflict: file changed on disk since expected_hash; read it again before overwriting",
+                )
+                is WriteOutcome.Rejected -> ToolOutcome(false, "写入失败：${w.reason}", "write rejected: ${w.reason}")
+            }
         } catch (e: Exception) {
             ToolOutcome(false, "写入失败：${e.message}", "write error: ${e.message}")
         }
     }
 
+    private suspend fun writeFileGuarded(gateway: ToolGateway?, projectRoot: String, args: JSONObject): ToolOutcome {
+        val raw = args.optString("path")
+        val resolved = resolveInProject(projectRoot, raw)
+        val targetPath = resolved?.absolutePath ?: File(projectRoot, raw).path
+        val content = args.optString("content")
+        return runThroughGateway(gateway, projectRoot, ActionType.WRITE_FILE, targetPath,
+            "AI 写入文件 ${resolved?.name ?: raw}（${content.length} 字符）", 60_000L) {
+            writeFile(projectRoot = projectRoot, args = args)
+        }
+    }
+
     private fun readFile(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
         val raw = args.optString("path")
-        val f = resolve(context, projectRoot, raw)
-            ?: return ToolOutcome(false, "读取失败：路径不在允许范围", "path not allowed: $raw")
+        val f = resolveInProject(projectRoot, raw)
+            ?: return ToolOutcome(false, "读取失败：路径不在项目内", "path not allowed: $raw")
         if (!f.isFile) return ToolOutcome(false, "文件不存在：${f.name}", "not a file: $raw")
         val max = args.optInt("max_chars", 30000)
         return try {
-            val text = f.readText(Charsets.UTF_8)
+            val decoded = ProjectFileStore.decode(f.readBytes())
+            val text = decoded.text
             val shown = if (text.length > max) text.take(max) + "\n…(已截断，共 ${text.length} 字符)" else text
-            ToolOutcome(true, "已读取 ${f.name}", shown)
+            ToolOutcome(true, "已读取 ${f.name}", "encoding=${decoded.sourceEncoding}\n$shown")
         } catch (e: Exception) {
             ToolOutcome(false, "读取失败：${e.message}", "read error: ${e.message}")
         }
     }
 
-    private fun deleteFile(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+    private fun deleteFile(projectRoot: String, args: JSONObject): ToolOutcome {
         val raw = args.optString("path")
-        val f = resolve(context, projectRoot, raw)
-            ?: return ToolOutcome(false, "删除失败：路径不在允许范围", "path not allowed: $raw")
+        val f = resolveInProject(projectRoot, raw)
+            ?: return ToolOutcome(false, "删除失败：路径不在项目内或属受保护元数据", "path not allowed: $raw")
         if (!f.isFile) return ToolOutcome(false, "文件不存在或不是文件：${f.name}", "not a file: $raw")
         return try {
             val rel = runCatching { f.relativeTo(File(projectRoot)).path }.getOrDefault(f.name)
             f.delete()
-            ToolOutcome(true, "已删除 ${f.name}", "deleted $rel", changed = f.absolutePath)
+            ToolOutcome(true, "已删除 ${f.name}", "deleted $rel (快照已自动备份，可回滚)", changed = f.absolutePath)
         } catch (e: Exception) {
             ToolOutcome(false, "删除失败：${e.message}", "delete error: ${e.message}")
+        }
+    }
+
+    private suspend fun deleteFileGuarded(gateway: ToolGateway?, projectRoot: String, args: JSONObject): ToolOutcome {
+        val raw = args.optString("path")
+        val resolved = resolveInProject(projectRoot, raw)
+        val targetPath = resolved?.absolutePath ?: File(projectRoot, raw).path
+        return runThroughGateway(gateway, projectRoot, ActionType.DELETE_FILE, targetPath,
+            "AI 删除文件 ${resolved?.name ?: raw}", 30_000L) {
+            deleteFile(projectRoot = projectRoot, args = args)
         }
     }
 
@@ -396,23 +484,41 @@ object AiNativeTools {
         return ToolOutcome(true, "已读取 $fileName", text.ifBlank { "(日志为空)" })
     }
 
-    private fun terminal(context: Context, args: JSONObject): ToolOutcome {
-        if (!TermuxBootstrap.isInstalled(context))
-            return ToolOutcome(false, "终端不可用：Termux 环境未安装", "termux not installed")
+    private suspend fun terminalGuarded(gateway: ToolGateway?, context: Context, args: JSONObject): ToolOutcome {
         val script = args.optString("script")
         if (script.isBlank()) return ToolOutcome(false, "命令不能为空", "empty script")
+        val timeoutMs = args.optLong("timeout_ms", 60_000L).coerceIn(1000L, 300_000L)
+        return runThroughGateway(gateway, context.filesDir.path, ActionType.RUN_SHELL, null,
+            "AI 执行终端命令：${script.take(240)}", timeoutMs + 5000L) {
+            withContext(Dispatchers.IO) { terminalExec(context, script, timeoutMs) }
+        }
+    }
+
+    private fun terminalExec(context: Context, script: String, timeoutMs: Long): ToolOutcome {
+        if (!TermuxBootstrap.isInstalled(context))
+            return ToolOutcome(false, "终端不可用：Termux 环境未安装", "termux not installed")
         val log = File(context.cacheDir, "ai-native-terminal.log")
         if (log.exists()) log.delete()
         val code = try {
-            TermuxSessionManager(context).execBackground(script, log)
+            TermuxSessionManager(context).execBackground(script, log, timeoutMs = timeoutMs)
         } catch (e: Exception) {
             return ToolOutcome(false, "终端执行失败：${e.message}", "terminal error: ${e.message}")
         }
         val output = if (log.exists()) {
-            val txt = log.readText(Charsets.UTF_8)
+            val txt = String(log.readBytes(), Charsets.UTF_8)
             if (txt.length > 8000) txt.takeLast(8000) else txt
         } else ""
-        return ToolOutcome(code == 0, "终端退出码 $code", "exit=$code\n$output".ifBlank { "exit=$code" })
+        if (code == -124) {
+            return ToolOutcome(false, "终端执行超时（${timeoutMs}ms，已终止进程树）", "timed_out=true timeout_ms=$timeoutMs exit=-124\n$output")
+        }
+        return ToolOutcome(code == 0, "终端退出码 $code", "exit=$code\n$output")
+    }
+
+    private suspend fun buildApkGuarded(gateway: ToolGateway?, context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+        return runThroughGateway(gateway, projectRoot, ActionType.BUILD_APK, null,
+            "AI 请求打包游戏 APK（使用当前项目已保存的包名与签名配置）", 600_000L) {
+            withContext(Dispatchers.IO) { buildApk(context, projectRoot, args) }
+        }
     }
 
     /** 列出本轮用户随消息发送的图片/音频/文件附件，供 AI 按 index 或 name 取用。 */
@@ -617,6 +723,13 @@ object AiNativeTools {
      * 通过 SAF 直接写脚本到已安装 debug 游戏的私有 game 目录，免重打包。
      * documentId 为相对 game 目录的路径，ROOT_ID="game"；逐段确保父目录存在后写入。
      */
+    private suspend fun gameDebugWriteGuarded(gateway: ToolGateway?, context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
+        return runThroughGateway(gateway, projectRoot, ActionType.WRITE_FILE, null,
+            "AI 请求热修已安装游戏私有目录脚本：${args.optString("path")}", 30_000L) {
+            gameDebugWrite(context, projectRoot, args)
+        }
+    }
+
     private fun gameDebugWrite(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
         val cfg = ApkAssets.load(projectRoot)
         if (cfg.buildMode != "debug")

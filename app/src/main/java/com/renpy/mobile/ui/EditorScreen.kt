@@ -32,6 +32,7 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +59,11 @@ import com.renpy.mobile.model.LogLevel
 import com.renpy.mobile.model.kindOf
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.project.ProjectManager
+import com.renpy.mobile.core.project.ProjectFileStore
+import com.renpy.mobile.core.project.WriteOutcome
+import com.renpy.mobile.core.snapshot.LocalFileSnapshotter
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import com.renpy.mobile.ui.theme.LocalMessenger
 import com.renpy.mobile.ui.theme.MessageTone
 import com.renpy.mobile.ui.theme.expressiveEffectsSpec
@@ -93,9 +99,6 @@ fun EditorScreen(
     // EditorScreen 会被 AnimatedContent 销毁重建，若状态存在这里会退回文件树。
     sidePane: Int = 0,
     onSidePaneChange: (Int) -> Unit = {},
-    /** 插件片段插入请求；非空时插入到当前光标，随后回调 onInsertConsumed。 */
-    pendingInsert: String? = null,
-    onInsertConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val messenger = LocalMessenger.current
@@ -129,109 +132,181 @@ fun EditorScreen(
         logs.add(LogEntry(level, nowTime(), msg))
     }
 
-    // 按文件类型构造标签：图片/音频不读文本；文本只加载第一块，其余按需加载
-    fun makeTab(node: FileNode): CodeTab {
-        val kind = kindOf(node.name)
-        if (kind != FileKind.TEXT && kind != FileKind.UNKNOWN) {
-            return CodeTab(node.name, "", node.path, kind = kind)
-        }
-        return try {
-            val total = ProjectManager.countLines(node.path)
-            if (total <= EDITOR_CHUNK_LINES) {
-                // 小文件：一次性全文加载，走普通模式
-                CodeTab(node.name, ProjectManager.readFile(node.path), node.path, kind = kind)
-            } else {
-                // 大文件：只加载第一块，剩余滚动时再读
-                val head = ProjectManager.readLines(node.path, 1, EDITOR_CHUNK_LINES)
-                CodeTab(
-                    node.name, head, node.path, kind = kind,
-                    totalLines = total, loadedLines = EDITOR_CHUNK_LINES,
-                )
-            }
-        } catch (e: Exception) {
-            CodeTab(node.name, "", node.path, kind = kind)
-        }
+    // 内核原子文件存储与快照（项目根内 canonical 校验、乐观锁、原子替换）
+    val fileStore = remember(project.path) { ProjectFileStore(File(project.path)) }
+    val snapshots = remember(project.path) { LocalFileSnapshotter(File(project.path, ".renpyndide/snapshots")) }
+    val openingPaths = remember { mutableStateListOf<String>() }
+    var conflictTab by remember { mutableStateOf<CodeTab?>(null) }
+
+    // 按文件类型在 IO 线程构造标签：图片/音频不读文本；文本读首块精确切片并记录 baseHash。
+    // 注意：读取失败直接抛异常由调用方提示，绝不返回可编辑的空白 CodeTab（否则 GBK 文件会被空保存清盘）。
+    fun tabFromSlice(node: FileNode, slice: com.renpy.mobile.core.project.TextSlice): CodeTab {
+        val fullMode = slice.totalLines <= EDITOR_CHUNK_LINES
+        return CodeTab(
+            node.name, slice.text, node.path, kind = kindOf(node.name),
+            totalLines = if (fullMode) -1 else slice.totalLines,
+            loadedLines = if (fullMode) -1 else slice.lineCount,
+            baseHash = slice.sourceHash,
+        )
     }
 
-    // 追加下一块到标签。读取在 IO 线程，写回 tabs 在主线程。
+    suspend fun loadTabFromDisk(node: FileNode): Pair<CodeTab, String> = withContext(Dispatchers.IO) {
+        val kind = kindOf(node.name)
+        if (kind != FileKind.TEXT && kind != FileKind.UNKNOWN) {
+            return@withContext CodeTab(node.name, "", node.path, kind = kind) to "binary"
+        }
+        val slice = fileStore.readSlice(File(node.path), 1, EDITOR_CHUNK_LINES)
+        tabFromSlice(node, slice) to slice.sourceEncoding
+    }
+
+    // 追加下一块到标签（IO 线程读取精确切片，原样保留 CRLF 与末行换行状态）
     fun loadMore(tab: CodeTab) {
         if (!tab.hasMoreLines || tab.path.isEmpty()) return
         if (tab.path in loadingChunks) return
         loadingChunks.add(tab.path)
         scope.launch {
-            val nextCount = minOf(EDITOR_CHUNK_LINES, tab.totalLines - tab.loadedLines)
             val result = withContext(Dispatchers.IO) {
-                runCatching { ProjectManager.readLines(tab.path, tab.loadedLines + 1, nextCount) }
+                runCatching { fileStore.readSlice(File(tab.path), tab.loadedLines + 1, EDITOR_CHUNK_LINES) }
             }
-            val chunk = result.getOrNull()
-            if (!chunk.isNullOrEmpty()) {
+            val slice = result.getOrNull()
+            if (slice != null && slice.lineCount > 0) {
                 val idx = tabs.indexOfFirst { it.path == tab.path }
                 if (idx >= 0) {
                     val cur = tabs[idx]
                     tabs[idx] = cur.copy(
-                        content = cur.content + chunk,
-                        loadedLines = cur.loadedLines + nextCount,
+                        content = cur.content + slice.text,
+                        loadedLines = cur.loadedLines + slice.lineCount,
+                        totalLines = slice.totalLines,
                     )
                 }
-            } else if (chunk == null) {
-                addLog(LogLevel.ERROR, "加载文件失败：${result.exceptionOrNull()?.message}")
+            } else if (slice == null) {
+                addLog(LogLevel.ERROR, t("加载文件后续内容失败：{0}", result.exceptionOrNull()?.message ?: ""))
             }
             loadingChunks.remove(tab.path)
         }
     }
 
-    // 首次进入：自动打开 game/script.rpy（若存在）
-    remember(project.path) {
-        if (tabs.isEmpty()) {
-            val first = findFile(tree, "script.rpy")
-                ?: flattenFiles(tree).firstOrNull { kindOf(it.name) == FileKind.TEXT }
-            if (first != null) {
-                tabs.add(makeTab(first))
-                addLog(LogLevel.INFO, "已打开 ${first.name}")
-            }
-        }
-    }
-
-    // 打开文件（去重）：已在标签中则切换，否则按类型读取加入
+    // 打开文件（去重）：已在标签中则切换；新打开在 IO 协程异步读取，失败只提示日志、不建空白标签。
     fun openFile(node: FileNode) {
         if (node.path.isEmpty()) return
         val idx = tabs.indexOfFirst { it.path == node.path }
         if (idx >= 0) {
             selectedTab = idx
-        } else {
-            tabs.add(makeTab(node))
-            selectedTab = tabs.lastIndex
-            addLog(LogLevel.INFO, "已打开 ${node.name}")
+            return
         }
-    }
-
-    // 保存单个标签，返回是否真正写入。
-    // 分块模式下只加载了前 loadedLines 行：直接写回会截断未加载部分，
-    // 因此保存时从磁盘补上剩余的行，再整体写回，避免数据丢失。
-    fun saveTab(tab: CodeTab): Boolean {
-        if (tab.path.isEmpty() || !tab.dirty) return false
-        return try {
-            var full = tab.content
-            if (tab.hasMoreLines) {
-                val tail = ProjectManager.readLines(
-                    tab.path, tab.loadedLines + 1, tab.totalLines - tab.loadedLines,
-                )
-                full += tail
+        if (node.path in openingPaths) return
+        openingPaths.add(node.path)
+        scope.launch {
+            val result = withContext(Dispatchers.IO) { runCatching { loadTabFromDisk(node) } }
+            openingPaths.remove(node.path)
+            val pair = result.getOrNull()
+            if (pair != null) {
+                val loaded = pair.first
+                val enc = pair.second
+                val exist = tabs.indexOfFirst { it.path == loaded.path }
+                if (exist >= 0) {
+                    selectedTab = exist
+                } else {
+                    tabs.add(loaded)
+                    selectedTab = tabs.lastIndex
+                }
+                if (enc != "binary" && enc != "utf-8") {
+                    addLog(LogLevel.INFO, t("已打开 {0}（原编码 {1}，保存后将转为标准 UTF-8）", node.name, enc))
+                } else {
+                    addLog(LogLevel.INFO, t("已打开 {0}", node.name))
+                }
+            } else {
+                val msg = t("无法打开 {0}：{1}", node.name, result.exceptionOrNull()?.message ?: "")
+                addLog(LogLevel.ERROR, msg)
+                messenger.show(msg, MessageTone.ERROR)
             }
-            ProjectManager.writeFile(tab.path, full)
-            val i = tabs.indexOfFirst { it.path == tab.path }
-            if (i >= 0) tabs[i] = tabs[i].copy(dirty = false)
-            addLog(LogLevel.SUCCESS, "已保存 ${tab.fileName}")
-            true
-        } catch (e: Exception) {
-            addLog(LogLevel.ERROR, "保存失败：${e.message}")
-            false
         }
     }
 
-    // 保存全部
-    fun saveAll() {
-        tabs.filter { it.dirty }.forEach { saveTab(it) }
+    // 首次进入：自动打开 game/script.rpy（若存在），异步 IO 打开
+    LaunchedEffect(project.path) {
+        val first = findFile(tree, "script.rpy")
+            ?: flattenFiles(tree).firstOrNull { kindOf(it.name) == FileKind.TEXT }
+        if (first != null) openFile(first)
+    }
+
+    /**
+     * 同步在 IO 线程执行一次保存（不在主线程拼大文件/写盘）。
+     * expectedHash 乐观锁：若打开后磁盘被 AI/终端改过，返回 CONFLICT 由 UI 弹窗让用户选择。
+     */
+    suspend fun doSaveNow(tab: CodeTab, force: Boolean): String {
+        val file = File(tab.path)
+        val outcome = withContext(Dispatchers.IO) {
+            if (force) snapshots.snapshot(listOf(file))
+            val full = if (tab.hasMoreLines) {
+                tab.content + fileStore.readSlice(file, tab.loadedLines + 1, Int.MAX_VALUE).text
+            } else tab.content
+            fileStore.writeUtf8(file, full, expectedHash = if (force) null else tab.baseHash)
+        }
+        // 以下回写 Compose 状态与日志在主线程执行
+        return when (val w = outcome) {
+            is WriteOutcome.Written -> {
+                val i = tabs.indexOfFirst { it.path == tab.path }
+                if (i >= 0) {
+                    val cur = tabs[i]
+                    tabs[i] = cur.copy(baseHash = w.newHash, dirty = cur.content != tab.content)
+                }
+                addLog(LogLevel.SUCCESS, t("已保存 {0}", tab.fileName))
+                "OK"
+            }
+            is WriteOutcome.Conflict -> "CONFLICT"
+            is WriteOutcome.Rejected -> {
+                addLog(LogLevel.ERROR, t("保存失败：{0}", w.reason))
+                "REJECTED:" + w.reason
+            }
+        }
+    }
+
+    fun saveTabAsync(tab: CodeTab, onDone: (Boolean) -> Unit = {}) {
+        if (tab.path.isEmpty() || !tab.dirty) {
+            onDone(true)
+            return
+        }
+        scope.launch {
+            val r = runCatching { doSaveNow(tab, force = false) }.getOrDefault("REJECTED:exception")
+            when {
+                r == "OK" -> onDone(true)
+                r == "CONFLICT" -> {
+                    conflictTab = tab
+                    onDone(false)
+                }
+                else -> {
+                    messenger.show(t("保存 {0} 失败，请查看日志", tab.fileName), MessageTone.ERROR)
+                    onDone(false)
+                }
+            }
+        }
+    }
+
+    // 保存全部脏标签：全部在 IO 线程顺序完成后在主线程回调，编译/打包入口据此等待落盘结果。
+    fun saveAll(onDone: (Boolean) -> Unit = {}) {
+        val dirtyTabs = tabs.filter { it.dirty && it.path.isNotEmpty() }
+        if (dirtyTabs.isEmpty()) {
+            onDone(true)
+            return
+        }
+        scope.launch {
+            var allOk = true
+            for (tab in dirtyTabs) {
+                // 已不在标签列表或已变干净则跳过
+                val latest = tabs.firstOrNull { it.path == tab.path } ?: continue
+                if (!latest.dirty) continue
+                val r = runCatching { doSaveNow(latest, force = false) }.getOrDefault("REJECTED:exception")
+                if (r == "CONFLICT") {
+                    allOk = false
+                    conflictTab = latest
+                    break
+                } else if (r != "OK") {
+                    allOk = false
+                }
+            }
+            onDone(allOk)
+        }
     }
 
     // ── 布局计算 ──
@@ -268,11 +343,50 @@ fun EditorScreen(
         ExitProjectDialog(
             onDismiss = { showExitDialog = false },
             onSaveExit = {
-                saveAll()
-                showExitDialog = false
-                onBack()
+                saveAll { ok ->
+                    if (ok) {
+                        showExitDialog = false
+                        onBack()
+                    } else {
+                        messenger.show(t("存在未保存成功的文件，请处理后再退出"), MessageTone.WARNING)
+                    }
+                }
             },
             projectName = project.name,
+        )
+    }
+
+    // 外部修改冲突弹窗：不拿编辑器缓存盲盖磁盘
+    val currentConflict = conflictTab
+    if (currentConflict != null) {
+        AlertDialog(
+            onDismissRequest = { conflictTab = null },
+            title = { Text(t("文件已被外部修改")) },
+            text = { Text(t("「{0}」在你打开后被 AI 或终端改动过。直接保存会覆盖那些改动，你希望怎么处理？", currentConflict.fileName)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    conflictTab = null
+                    scope.launch {
+                        val r = runCatching { doSaveNow(currentConflict, force = true) }.getOrDefault("REJECTED")
+                        if (r == "OK") messenger.show(t("已备份原盘版本并保存 {0}", currentConflict.fileName), MessageTone.SUCCESS)
+                        else messenger.show(t("覆盖保存失败"), MessageTone.ERROR)
+                    }
+                }) { Text(t("备份后覆盖")) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    conflictTab = null
+                    scope.launch {
+                        val node = FileNode(currentConflict.fileName, false, emptyList(), currentConflict.path)
+                        val fresh = withContext(Dispatchers.IO) { runCatching { loadTabFromDisk(node) } }.getOrNull()?.first
+                        val idx = tabs.indexOfFirst { it.path == currentConflict.path }
+                        if (fresh != null && idx >= 0) {
+                            tabs[idx] = fresh
+                            messenger.show(t("已重新加载磁盘最新内容"), MessageTone.INFO)
+                        }
+                    }
+                }) { Text(t("保留磁盘版")) }
+            },
         )
     }
 
@@ -397,9 +511,14 @@ fun EditorScreen(
                     onToggleQuickTools = { showQuickTools = !showQuickTools },
                     onToggleLayoutAssistant = {
                         // 打开布局助手前先保存当前文件，确保解析器读到最新脚本
-                        saveAll()
-                        showLayoutAssistant = true
-                        addLog(LogLevel.INFO, t("布局助手已打开"))
+                        saveAll { ok ->
+                            if (ok) {
+                                showLayoutAssistant = true
+                                addLog(LogLevel.INFO, t("布局助手已打开"))
+                            } else {
+                                messenger.show(t("有文件尚未保存成功，请先处理保存冲突"), MessageTone.WARNING)
+                            }
+                        }
                     },
                     onOpenManual = onOpenManual,
                     onZoomIn = { editorFontSize = (editorFontSize + 1f).coerceAtMost(EDITOR_MAX_FONT_SP) },
@@ -412,10 +531,11 @@ fun EditorScreen(
                                 messenger.show(t("没有打开的文件"), MessageTone.WARNING)
                             !tab.dirty ->
                                 messenger.show(t("「{0}」没有未保存的更改", tab.fileName), MessageTone.INFO)
-                            saveTab(tab) ->
-                                messenger.show(t("已保存 {0}", tab.fileName), MessageTone.SUCCESS)
-                            else ->
-                                messenger.show(t("保存失败，请查看日志"), MessageTone.ERROR)
+                            else -> {
+                                saveTabAsync(tab) { ok ->
+                                    if (ok) messenger.show(t("已保存 {0}", tab.fileName), MessageTone.SUCCESS)
+                                }
+                            }
                         }
                     },
                     compiling = compiling,
@@ -427,55 +547,64 @@ fun EditorScreen(
                     },
                     onBuild = {
                         // 进入打包界面前先保存，避免打包到旧脚本
-                        saveAll()
-                        onNavigateToBuild()
+                        saveAll { ok ->
+                            if (ok) onNavigateToBuild()
+                            else messenger.show(t("有文件尚未保存成功，请先处理保存冲突"), MessageTone.WARNING)
+                        }
                     },
                     building = false,
                     onRun = {
                         if (compiling) return@AppToolbar
-                        compiling = true
-                        // 重置进度显示
-                        compileDone = 0
-                        compileTotal = 0
-                        compileFile = ""
-                        compilePhase = t("准备编译环境")
-                        // 清空上次日志：否则上轮的错误会被计入本次，
-                        // 导致编译成功后胶囊仍显示"构建失败"（或反之）。
-                        logs.clear()
-                        // 编译前先保存全部脏文件，保证编译器读到的是最新脚本
-                        saveAll()
-                        scope.launch {
-                            // 唯一编译路径：内置 librenpython.so 引擎（无 Termux / pkg / hook / root）
-                            val runCompile = suspend {
-                                EngineBridge.compile(
-                                    context, project,
-                                    onLog = { level, msg ->
-                                        scope.launch(Dispatchers.Main) { addLog(level, msg) }
-                                    },
-                                    onProgress = { done, total, file, phase ->
-                                        scope.launch(Dispatchers.Main) {
-                                            compileDone = done
-                                            compileTotal = total
-                                            compileFile = file
-                                            compilePhase = phase
-                                        }
-                                    },
-                                )
+                        saveAll { savedOk ->
+                            if (!savedOk) {
+                                messenger.show(t("有文件尚未保存成功，请先处理保存冲突"), MessageTone.WARNING)
+                            } else {
+                                if (compiling) return@AppToolbar
+                                compiling = true
+                                // 重置进度显示
+                                compileDone = 0
+                                compileTotal = 0
+                                compileFile = ""
+                                compilePhase = t("准备编译环境")
+                                // 清空上次日志：否则上轮的错误会被计入本次，
+                                // 导致编译成功后胶囊仍显示"构建失败"（或反之）。
+                                logs.clear()
+                                // 编译前先保存全部脏文件，保证编译器读到的是最新脚本
+                                saveAll()
+                                scope.launch {
+                                    // 唯一编译路径：内置 librenpython.so 引擎（无 Termux / pkg / hook / root）
+                                    val runCompile = suspend {
+                                        EngineBridge.compile(
+                                            context, project,
+                                            onLog = { level, msg ->
+                                                scope.launch(Dispatchers.Main) { addLog(level, msg) }
+                                            },
+                                            onProgress = { done, total, file, phase ->
+                                                scope.launch(Dispatchers.Main) {
+                                                    compileDone = done
+                                                    compileTotal = total
+                                                    compileFile = file
+                                                    compilePhase = phase
+                                                }
+                                            },
+                                        )
+                                    }
+                                    var result = runCompile()
+                                    // 偶发 native SIGSEGV 重试一次（子进程崩溃后状态干净，重跑通常能过）。
+                                    // 只重试一次，避免确定性崩溃掩盖真实错误、让等待翻倍。
+                                    if (!result.success && result.message.contains("NATIVE_CRASH")) {
+                                        addLog(LogLevel.WARNING, t("引擎 native 崩溃，自动重试一次…"))
+                                        result = runCompile()
+                                    }
+                                    messenger.show(
+                                        result.message,
+                                        if (result.success) MessageTone.SUCCESS else MessageTone.ERROR,
+                                    )
+                                    compiling = false
+                                    // 编译成功：弹出「预览 / 打包」选择卡
+                                    if (result.success) showCompileActions = true
+                                }
                             }
-                            var result = runCompile()
-                            // 偶发 native SIGSEGV 重试一次（子进程崩溃后状态干净，重跑通常能过）。
-                            // 只重试一次，避免确定性崩溃掩盖真实错误、让等待翻倍。
-                            if (!result.success && result.message.contains("NATIVE_CRASH")) {
-                                addLog(LogLevel.WARNING, t("引擎 native 崩溃，自动重试一次…"))
-                                result = runCompile()
-                            }
-                            messenger.show(
-                                result.message,
-                                if (result.success) MessageTone.SUCCESS else MessageTone.ERROR,
-                            )
-                            compiling = false
-                            // 编译成功：弹出「预览 / 打包」选择卡
-                            if (result.success) showCompileActions = true
                         }
                     },
                 )
@@ -535,8 +664,6 @@ fun EditorScreen(
                                     loadedLines = currentTab.loadedLines,
                                     loadingMore = currentTab.path in loadingChunks,
                                     onLoadMore = { loadMore(currentTab) },
-                                    pendingInsert = pendingInsert,
-                                    onInsertConsumed = onInsertConsumed,
                                 )
                             }
                         } else {
@@ -578,10 +705,15 @@ fun EditorScreen(
                     currentFilePath = currentTab.path,
                     onDismiss = { showLayoutAssistant = false },
                     onApplyCode = { newCode ->
-                        // 布局助手回写了当前打开的文件：同步内存标签 + 标记脏
+                        // 布局助手回写了当前打开的文件：同步内存标签 + 标记脏，并刷新磁盘哈希防止误判外部冲突
                         val idx = tabs.indexOfFirst { it.path == currentTab.path }
                         if (idx >= 0) {
                             tabs[idx] = tabs[idx].copy(content = newCode, dirty = true)
+                        }
+                        scope.launch {
+                            val h = withContext(Dispatchers.IO) { runCatching { fileStore.hashOf(currentTab.path.let { File(it) }) }.getOrNull() }
+                            val i2 = tabs.indexOfFirst { it.path == currentTab.path }
+                            if (i2 >= 0) tabs[i2] = tabs[i2].copy(baseHash = h)
                         }
                     },
                     onToast = { msg ->

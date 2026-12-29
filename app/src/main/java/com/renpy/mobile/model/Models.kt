@@ -55,6 +55,8 @@ data class CodeTab(
     val totalLines: Int = -1,
     /** 当前已加载的行数；-1 表示全文已加载。 */
     val loadedLines: Int = -1,
+    /** 最近一次从磁盘读取/写入时的 SHA-256，用于保存时乐观锁防盲覆盖。 */
+    val baseHash: String? = null,
 ) {
     /** 是否还有未加载的行（分块模式且未到文件末尾）。 */
     val hasMoreLines: Boolean
