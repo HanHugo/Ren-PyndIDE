@@ -31,7 +31,7 @@ object EditorSearchEngine {
         var from = 0
         val limit = minOf(maxMatches, MAX_MATCHES)
         while (from <= text.length - query.length && out.size < limit) {
-            val idx = text.indexOf(query, from, caseSensitive)
+            val idx = text.indexOf(query, from, ignoreCase = !caseSensitive)
             if (idx < 0) break
             val end = idx + query.length
             val ok = !wholeWord ||
