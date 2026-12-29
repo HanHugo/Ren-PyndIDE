@@ -1,26 +1,18 @@
 package com.renpy.mobile.ui
 
 import android.content.Context
-import java.io.File
 import com.renpy.mobile.i18n.t
+import java.io.File
 
 /**
  * 预览调试器（:game 进程）与设置界面（主进程）共享的外观偏好。
  *
- * 复用主进程的 renpyndide_prefs，保证「设置 → 外观 → 调试器外观」里改的选项，
- * 下次启动预览时 :game 进程能读到最新值。写入统一用 commit() 落盘，
- * 避免 apply() 异步写导致「刚改完就开预览读不到」的竞态。
- *
- * 同时读取主 App 的主题/动效偏好（theme_mode / palette / motion_level / motion_speed），
- * 供调试器真正跟随软件配色与动效设置。
- *
- * 【跨进程一致性修复】SharedPreferences 在 :game 读进程缓存的是启动时的内存快照，
+ * 【跨进程一致性模型】SharedPreferences 在 :game 读进程缓存的是启动时的内存快照，
  * 主进程 commit() 落盘后 :game 永远读不到新值；且多进程同时写同一 XML 会互相覆盖。
- * 此处采用单写入者模型（仅主进程通过 SharedPreferences 写），读取端直接读磁盘 XML
- * 并按 (lastModified, length) 做轻量缓存：文件未变零解析，文件已变立即读最新值。
+ * 因此采用单写入者模型：仅主进程通过 SharedPreferences.commit() 写入（仅 UI 外观页调用 set*），
+ * 读取端直接读磁盘 XML 并按 (lastModified, length) 做轻量缓存——文件未变零解析，文件已变立即生效。
  */
 
-/** 悬浮球图标。CUSTOM 表示用户从相册自定义的图片。 */
 enum class DbgFabIcon {
     BUG, TERMINAL, STAR, CIRCLE, CUSTOM;
     fun label(): String = when (this) {
@@ -32,7 +24,6 @@ enum class DbgFabIcon {
     }
 }
 
-/** 调试面板背景样式。 */
 enum class DbgPanelBg {
     SOLID, GLASS, GRADIENT, IMAGE;
     fun label(): String = when (this) {
@@ -43,7 +34,6 @@ enum class DbgPanelBg {
     }
 }
 
-/** 悬浮球大小。 */
 enum class DbgFabSize(val dp: Int) {
     SMALL(36), NORMAL(44), LARGE(52);
     fun label(): String = when (this) {
@@ -53,7 +43,6 @@ enum class DbgFabSize(val dp: Int) {
     }
 }
 
-/** 悬浮球闲置自动贴边隐藏时间。 */
 enum class DbgIdleHide(val ms: Long) {
     S3(3000L), S4(4000L), S6(6000L), NEVER(0L);
     fun label(): String = when (this) {
@@ -64,7 +53,6 @@ enum class DbgIdleHide(val ms: Long) {
     }
 }
 
-/** 调试面板字号档位。 */
 enum class DbgFontScale(val factor: Float) {
     COMPACT(0.86f), NORMAL(1.0f), LOOSE(1.14f);
     fun label(): String = when (this) {
@@ -74,7 +62,6 @@ enum class DbgFontScale(val factor: Float) {
     }
 }
 
-/** 调试面板大小档位。STANDARD 为自适应尽量大（横屏下几乎占满）。 */
 enum class DbgPanelSize {
     COMPACT, STANDARD, LARGE;
     fun label(): String = when (this) {
@@ -89,7 +76,7 @@ object DebuggerPrefs {
 
     private const val K_FAB_ICON = "dbg_fab_icon"
     private const val K_PANEL_BG = "dbg_panel_bg"
-    private const val K_BG_ALPHA = "dbg_bg_alpha"       // 0-100
+    private const val K_BG_ALPHA = "dbg_bg_alpha"
     private const val K_FAB_SIZE = "dbg_fab_size"
     private const val K_IDLE_HIDE = "dbg_idle_hide"
     private const val K_FONT_SCALE = "dbg_font_scale"
@@ -99,7 +86,6 @@ object DebuggerPrefs {
     private const val K_BG_PATH = "dbg_bg_path"
     private const val K_COLLAPSE_ICON_PATH = "dbg_collapse_icon_path"
 
-    // 主 App 主题/动效偏好（与 MainActivity 中的 KEY_* 完全一致，跨进程共享）
     private const val K_THEME_MODE = "theme_mode"
     private const val K_PALETTE = "palette"
     private const val K_MOTION_LEVEL = "motion_level"
@@ -108,7 +94,7 @@ object DebuggerPrefs {
     private fun sp(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private fun edit(ctx: Context) = sp(ctx).edit()
 
-    // ── 主进程写入（commit 落盘，保证跨进程立即可见） ──
+    // ── 主进程写入（commit 同步落盘） ──
     fun setFabIcon(ctx: Context, v: DbgFabIcon) = edit(ctx).putInt(K_FAB_ICON, v.ordinal).commit()
     fun setPanelBg(ctx: Context, v: DbgPanelBg) = edit(ctx).putInt(K_PANEL_BG, v.ordinal).commit()
     fun setBgAlpha(ctx: Context, v: Int) = edit(ctx).putInt(K_BG_ALPHA, v.coerceIn(20, 100)).commit()
@@ -121,7 +107,7 @@ object DebuggerPrefs {
     fun setBgPath(ctx: Context, path: String) = edit(ctx).putString(K_BG_PATH, path).commit()
     fun setCollapseIconPath(ctx: Context, path: String) = edit(ctx).putString(K_COLLAPSE_ICON_PATH, path).commit()
 
-    // ── 跨进程即时读取（直接读 XML 文件，避免读进程内存缓存过期） ──
+    // ── 跨进程即时读取（直读 XML 文件，按 mtime+size 缓存） ──
     @Volatile private var cachedStamp: String = ""
     private var cachedMap: Map<String, Any> = emptyMap()
 
@@ -129,7 +115,7 @@ object DebuggerPrefs {
         val f = File(File(ctx.applicationInfo.dataDir, "shared_prefs"), "$PREFS.xml")
         val stamp = "${f.lastModified()}_${f.length()}"
         synchronized(this) {
-            if (stamp.isNotBlank() && stamp == cachedStamp && f.length() > 0L) return cachedMap
+            if (f.length() > 0L && stamp == cachedStamp) return cachedMap
             val fresh = runCatching {
                 if (f.isFile) com.renpy.mobile.core.project.SharedPrefsXmlCodec.parse(f.readBytes()) else null
             }.getOrNull()
@@ -138,7 +124,9 @@ object DebuggerPrefs {
                 cachedStamp = stamp
                 return fresh
             }
-            return HashMap(sp(ctx).all)
+            val snap = HashMap<String, Any>()
+            for ((k, v) in sp(ctx).all) if (k != null && v != null) snap[k] = v
+            return snap
         }
     }
 
@@ -146,7 +134,7 @@ object DebuggerPrefs {
     private fun mb(ctx: Context, k: String, def: Boolean) = (m(ctx)[k] as? Boolean) ?: def
     private fun mstr(ctx: Context, k: String, def: String) = (m(ctx)[k] as? String) ?: def
 
-    // ── 读取（给设置界面回填状态） ──
+    // ── Kotlin 侧读取 ──
     fun fabIcon(ctx: Context): DbgFabIcon =
         DbgFabIcon.entries.getOrElse(mi(ctx, K_FAB_ICON, 0)) { DbgFabIcon.BUG }
     fun panelBg(ctx: Context): DbgPanelBg =
@@ -165,7 +153,7 @@ object DebuggerPrefs {
     fun bgPath(ctx: Context): String = mstr(ctx, K_BG_PATH, "")
     fun collapseIconPath(ctx: Context): String = mstr(ctx, K_COLLAPSE_ICON_PATH, "")
 
-    // ── :game 进程 Java 侧读取（@JvmStatic，返回基础类型） ──
+    // ── :game 进程 Java 侧读取（@JvmStatic） ──
     @JvmStatic fun getFabIconOrdinal(ctx: Context): Int = mi(ctx, K_FAB_ICON, 0)
     @JvmStatic fun getPanelBgOrdinal(ctx: Context): Int = mi(ctx, K_PANEL_BG, 1)
     @JvmStatic fun getBgAlpha(ctx: Context): Int = mi(ctx, K_BG_ALPHA, 60)
@@ -178,44 +166,8 @@ object DebuggerPrefs {
     @JvmStatic fun getBgPath(ctx: Context): String = bgPath(ctx)
     @JvmStatic fun getCollapseIconPath(ctx: Context): String = collapseIconPath(ctx)
 
-    // ── 主 App 主题/动效偏好（:game 进程跟随用） ──
     @JvmStatic fun getThemeModeOrdinal(ctx: Context): Int = mi(ctx, K_THEME_MODE, 0)
     @JvmStatic fun getPaletteOrdinal(ctx: Context): Int = mi(ctx, K_PALETTE, 0)
     @JvmStatic fun getMotionLevelOrdinal(ctx: Context): Int = mi(ctx, K_MOTION_LEVEL, 0)
     @JvmStatic fun getMotionSpeedOrdinal(ctx: Context): Int = mi(ctx, K_MOTION_SPEED, 1)
-}
-    fun panelBg(ctx: Context): DbgPanelBg =
-        DbgPanelBg.entries.getOrElse(sp(ctx).getInt(K_PANEL_BG, 1)) { DbgPanelBg.GLASS }
-    fun bgAlpha(ctx: Context): Int = sp(ctx).getInt(K_BG_ALPHA, 60)
-    fun fabSize(ctx: Context): DbgFabSize =
-        DbgFabSize.entries.getOrElse(sp(ctx).getInt(K_FAB_SIZE, 1)) { DbgFabSize.NORMAL }
-    fun idleHide(ctx: Context): DbgIdleHide =
-        DbgIdleHide.entries.getOrElse(sp(ctx).getInt(K_IDLE_HIDE, 1)) { DbgIdleHide.S4 }
-    fun fontScale(ctx: Context): DbgFontScale =
-        DbgFontScale.entries.getOrElse(sp(ctx).getInt(K_FONT_SCALE, 1)) { DbgFontScale.NORMAL }
-    fun panelSize(ctx: Context): DbgPanelSize =
-        DbgPanelSize.entries.getOrElse(sp(ctx).getInt(K_PANEL_SIZE, 1)) { DbgPanelSize.STANDARD }
-    fun followTheme(ctx: Context): Boolean = sp(ctx).getBoolean(K_FOLLOW_THEME, true)
-    fun iconPath(ctx: Context): String = sp(ctx).getString(K_ICON_PATH, "") ?: ""
-    fun bgPath(ctx: Context): String = sp(ctx).getString(K_BG_PATH, "") ?: ""
-    fun collapseIconPath(ctx: Context): String = sp(ctx).getString(K_COLLAPSE_ICON_PATH, "") ?: ""
-
-    // ── :game 进程 Java 侧读取（@JvmStatic，返回基础类型） ──
-    @JvmStatic fun getFabIconOrdinal(ctx: Context): Int = sp(ctx).getInt(K_FAB_ICON, 0)
-    @JvmStatic fun getPanelBgOrdinal(ctx: Context): Int = sp(ctx).getInt(K_PANEL_BG, 1)
-    @JvmStatic fun getBgAlpha(ctx: Context): Int = sp(ctx).getInt(K_BG_ALPHA, 60)
-    @JvmStatic fun getFabSizeDp(ctx: Context): Int = fabSize(ctx).dp
-    @JvmStatic fun getIdleHideMs(ctx: Context): Long = idleHide(ctx).ms
-    @JvmStatic fun getFontFactor(ctx: Context): Float = fontScale(ctx).factor
-    @JvmStatic fun getPanelSizeOrdinal(ctx: Context): Int = sp(ctx).getInt(K_PANEL_SIZE, 1)
-    @JvmStatic fun isFollowTheme(ctx: Context): Boolean = sp(ctx).getBoolean(K_FOLLOW_THEME, true)
-    @JvmStatic fun getIconPath(ctx: Context): String = iconPath(ctx)
-    @JvmStatic fun getBgPath(ctx: Context): String = bgPath(ctx)
-    @JvmStatic fun getCollapseIconPath(ctx: Context): String = collapseIconPath(ctx)
-
-    // ── 主 App 主题/动效偏好（:game 进程跟随用） ──
-    @JvmStatic fun getThemeModeOrdinal(ctx: Context): Int = sp(ctx).getInt(K_THEME_MODE, 0)
-    @JvmStatic fun getPaletteOrdinal(ctx: Context): Int = sp(ctx).getInt(K_PALETTE, 0)
-    @JvmStatic fun getMotionLevelOrdinal(ctx: Context): Int = sp(ctx).getInt(K_MOTION_LEVEL, 0)
-    @JvmStatic fun getMotionSpeedOrdinal(ctx: Context): Int = sp(ctx).getInt(K_MOTION_SPEED, 1)
 }

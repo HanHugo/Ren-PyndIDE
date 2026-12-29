@@ -145,6 +145,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
 
     // Shizuku 授权状态：仅用于打包后的可选 APK 静默安装
+    var showGithubVault by remember { mutableStateOf(false) }
     var shizukuState by remember {
         mutableStateOf(com.renpy.mobile.installer.SilentInstaller.status())
     }
@@ -609,6 +610,19 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(24.dp))
 
+            SettingSection(title = t("GitHub 与密钥保险箱"), delayBase = 410) {
+                SettingRow(
+                    icon = Icons.Filled.Public,
+                    title = t("GitHub 登录与云保险箱"),
+                    subtitle = t("登录 GitHub，将签名私钥在本机端到端加密后备份到私有仓库（公开仓拒传）"),
+                    delayMs = 411,
+                    chevron = true,
+                    onClick = { showGithubVault = true },
+                )
+            }
+
+            Spacer(Modifier.height(24.dp))
+
             SettingSection(title = t("关于"), delayBase = 430) {
                 SettingRow(
                     icon = Icons.Filled.SystemUpdate,
@@ -767,6 +781,10 @@ fun SettingsScreen(
             },
         )
     }
+    if (showGithubVault) {
+        GitHubVaultDialog(onDismiss = { showGithubVault = false })
+    }
+
 }
 
 /**
