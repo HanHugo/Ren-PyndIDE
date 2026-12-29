@@ -26,9 +26,9 @@ class EditorSearchEngineTest {
         val m = EditorSearchEngine.findAll(text, "foo")
         assertEquals(3, m.size)
         assertEquals(1, EditorSearchEngine.nextMatchIndex(m, m[0].end))
-        assertEquals(0, "到末尾后回绕到第 0 个", EditorSearchEngine.nextMatchIndex(m, m[2].end))
+        assertEquals("到末尾后回绕到第 0 个", 0, EditorSearchEngine.nextMatchIndex(m, m[2].end))
         assertEquals(1, EditorSearchEngine.prevMatchIndex(m, m[2].start))
-        assertEquals(2, "开头向前找上一个回绕到最后一个", EditorSearchEngine.prevMatchIndex(m, 0))
+        assertEquals("开头向前找上一个回绕到最后一个", 2, EditorSearchEngine.prevMatchIndex(m, 0))
 
         // 连续替换：先选中第 0 个，replaceCurrentAndFindNext 应替换第 0 个并选中下一个 foo
         val r1 = EditorSearchEngine.replaceCurrentAndFindNext(text, m[0], "qux", "foo")
