@@ -36,9 +36,16 @@
 
 详细用法见 [I18N_GUIDE.md](I18N_GUIDE.md)。
 
+## 下载安装
+
+- 最新正式版： [GitHub Releases（latest）](https://github.com/HanHugo/Ren-PyndIDE/releases/latest)
+- 直接下载最新 APK： [RenPyndIDE.apk](https://github.com/HanHugo/Ren-PyndIDE/releases/latest/download/RenPyndIDE.apk)
+- 系统要求：Android 8.0（API 26）及以上，**arm64-v8a** 设备。
+- **签名说明（v0.6.1 起）**：v0.6.1 起固定使用统一的发布签名证书，与此前 WorkBuddy 构建的旧包签名不同。覆盖旧包若提示签名冲突，请先备份项目后卸载旧版再安装；从 v0.6.1 开始后续版本可正常覆盖更新。
+
 ## 更新日志
 
-各版本完整更新记录见 [CHANGELOG.md](CHANGELOG.md)。最新版：**v0.6.0** —— 真实游戏画面预览（独立 :game 进程跑真 Ren'Py/SDL3 引擎，AI 说「预览游戏」弹出可交互窗口；实验版，真机渲染需实测、仅 arm64）；此前 v0.5.9 有节点式可视化脚本内核、v0.5.8 有游戏 Debug/Release 双模式等。
+各版本完整更新记录见 [CHANGELOG.md](CHANGELOG.md)。最新版：**v0.6.1** —— 统一签名与发布基线治理（debug/release 共用固定签名证书，GitHub Releases 固定单 APK `RenPyndIDE.apk` 自动发布，下载入口从 WorkBuddy 托管页迁至 GitHub，补齐 Gradle Wrapper 并统一 NDK 版本）；当前包含独立 `:game` 进程真实引擎预览与调试器面板（仅 arm64）。
 
 ## English
 

@@ -36,9 +36,15 @@
 
 See [I18N_GUIDE.md](I18N_GUIDE.md) (Chinese) for details.
 
+## Download
+
+- Latest release: [GitHub Releases](https://github.com/HanHugo/Ren-PyndIDE/releases/latest) — or download [RenPyndIDE.apk](https://github.com/HanHugo/Ren-PyndIDE/releases/latest/download/RenPyndIDE.apk) directly.
+- Requires Android 8.0 (API 26) and an **arm64-v8a** device.
+- **Signing note (v0.6.1+)**: v0.6.1 introduces a fixed unified signing certificate, which differs from earlier WorkBuddy-built APKs. Uninstall older builds before installing if Android reports a signature conflict. Future v0.6.1+ builds can update in place.
+
 ## Changelog
 
-Full version history: [CHANGELOG.md](CHANGELOG.md). Latest: **v0.6.0** — real game-screen preview (a dedicated :game process runs the actual Ren'Py/SDL3 engine; ask AI to "preview the game" for an interactive window; experimental, on-device rendering unverified, arm64 only). Previous v0.5.9: node-based visual scripting kernel; v0.5.8: game Debug/Release modes.
+Full version history: [CHANGELOG.md](CHANGELOG.md). Latest: **v0.6.1** — unified signing certificate and release baseline cleanup (one signed `RenPyndIDE.apk` per GitHub Release, Gradle wrapper restored, NDK version aligned). Includes experimental `:game` process real-engine preview and debugger overlay (arm64 only).
 
 ## 中文
 

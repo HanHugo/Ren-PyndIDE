@@ -1,12 +1,43 @@
+import java.io.File
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// 统一签名：优先读环境变量 RENPY_KEYSTORE_PROPERTIES 指向的配置，其次读仓库根目录 keystore.properties（已 gitignore）。
+// 本地签名文件与密码备份在私有仓库 Ren-PyndIDE-keystore；GitHub Actions 从 Secrets 生成 keystore.properties。
+val keystorePropsFile: File? = run {
+    val envPath = System.getenv("RENPY_KEYSTORE_PROPERTIES")
+    when {
+        !envPath.isNullOrBlank() && File(envPath).isFile -> File(envPath)
+        rootProject.file("keystore.properties").isFile -> rootProject.file("keystore.properties")
+        else -> null
+    }
+}
+val keystoreProps = Properties().apply {
+    keystorePropsFile?.let { f -> FileInputStream(f).use { load(it) } }
+}
+val hasUnifiedKey = keystorePropsFile != null
+val unifiedStoreFile: File? = if (hasUnifiedKey) {
+    val raw = keystoreProps.getProperty("storeFile", "renpy-release.jks")
+    val direct = File(raw)
+    val fromPropsDir = File(keystorePropsFile!!.parentFile, raw)
+    when {
+        direct.isAbsolute && direct.isFile -> direct
+        fromPropsDir.isFile -> fromPropsDir
+        rootProject.file(raw).isFile -> rootProject.file(raw)
+        else -> direct.absoluteFile
+    }
+} else null
+
 android {
     namespace = "com.renpy.mobile"
     compileSdk = 37
     compileSdkMinor = 1
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "com.renpy.mobile"
@@ -18,13 +49,32 @@ android {
         // （W^X 策略，execve 返回 EACCES），而 bootstrap 的 bash/apt 都装在 files/usr 下。
         // 官方 Termux 至今把 targetSdk 钉在 28 以保留该能力，这里同样处理。
         targetSdk = 28
-        versionCode = 32
-        versionName = "0.6.0"
+        versionCode = 33
+        versionName = "0.6.1"
+    }
+
+    signingConfigs {
+        create("unified") {
+            if (hasUnifiedKey && unifiedStoreFile != null) {
+                storeFile = unifiedStoreFile
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias", "renpy")
+                keyPassword = keystoreProps.getProperty("keyPassword", keystoreProps.getProperty("storePassword"))
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            if (hasUnifiedKey) {
+                signingConfig = signingConfigs.getByName("unified")
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (hasUnifiedKey) {
+                signingConfig = signingConfigs.getByName("unified")
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

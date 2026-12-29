@@ -12,3 +12,9 @@ local.properties
 *.apk
 __pycache__/
 *.pyc
+
+# 本地签名配置（统一签名文件备份在私有仓库 Ren-PyndIDE-keystore，切勿提交到公开仓库）
+/keystore.properties
+/renpy-release.jks
+/*.keystore
+
