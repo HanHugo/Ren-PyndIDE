@@ -80,10 +80,11 @@ class ExtensionService(
             else -> ".bin"
         }
         val workDir = File(appContext.cacheDir, "extimp_${System.currentTimeMillis()}").apply { mkdirs() }
-            displayName.map { c -> if (c.isLetterOrDigit() || c == '.' || c == '_' || c == '-') c else '_' }.joinToString("").trim('.').ifBlank { "script.rpy" }
-            displayName.replace(Regex("[^A-Za-z0-9._\-\u4e00-\u9fff]"), "_").trim('.').ifBlank { "script.rpy" }.let {
-                if (it.endsWith(".rpy", true)) it else "$it.rpy"
-            }
+        val safeBase = if (ext == ".rpy") {
+            val cleaned = displayName.map { c ->
+                if (c.isLetterOrDigit() || c == '.' || c == '_' || c == '-') c else '_'
+            }.joinToString("").trim('.').ifBlank { "script.rpy" }
+            if (cleaned.endsWith(".rpy", true)) cleaned else "$cleaned.rpy"
         } else "package$ext"
         val tmp = File(workDir, safeBase)
         try {
