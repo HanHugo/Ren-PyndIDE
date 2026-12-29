@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -58,7 +59,7 @@ object AiMediaTools {
             try {
                 target.parentFile?.mkdirs()
                 val result = when (mode) {
-                    "html" -> drawViaHtml(context, args, target)
+                    "html" -> drawViaHtml(context, projectRoot, args, target)
                     "code" -> drawViaPython(context, projectRoot, args, target)
                     else -> drawViaCanvas(projectRoot, args, target)
                 }
@@ -73,7 +74,16 @@ object AiMediaTools {
      * WebView 必须在主线程创建/绘制，故切到 Dispatchers.Main；渲染完再切回 IO 写盘。
      * 表现力最强：渐变/阴影/圆角/flex/grid/字体/SVG/表格都能画。
      */
-    private suspend fun drawViaHtml(context: Context, args: JSONObject, target: File): ToolOutcome {
+    private suspend fun evalJs(view: WebView, script: String): String? =
+        kotlinx.coroutines.suspendCancellableCoroutine { cont ->
+            try {
+                view.evaluateJavascript(script) { v -> cont.resume(v) }
+            } catch (e: Exception) {
+                cont.resume(null)
+            }
+        }
+
+    private suspend fun drawViaHtml(context: Context, projectRoot: String, args: JSONObject, target: File): ToolOutcome {
         val w = args.optInt("width", 1280).coerceIn(16, 4096)
         val h = args.optInt("height", 720).coerceIn(16, 4096)
         var html = args.optString("html")
@@ -98,6 +108,9 @@ object AiMediaTools {
                         useWideViewPort = true
                         setSupportZoom(false)
                         builtInZoomControls = false
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
                     }
                     isVerticalScrollBarEnabled = false
                     isHorizontalScrollBarEnabled = false
@@ -118,8 +131,16 @@ object AiMediaTools {
                 val okLoad = withTimeoutOrNull(15000) { loaded.await() } == true
                 if (!okLoad)
                     return@withContext ToolOutcome(false, "HTML 渲染超时", "html render timeout")
-                // 等一帧让字体/布局稳定，再绘制
-                delay(180)
+                // 等字体与图片真正加载完成（最多 3s，超时降级截图），不再盲等固定 180ms 截到半成品
+                val jsReady = "(document.readyState === 'complete' && (!document.fonts || document.fonts.status === 'loaded') && Array.prototype.every.call(document.images || [], function(i){return i.complete;})) ? 'ready' : 'wait'"
+                withTimeoutOrNull(3000L) {
+                    while (true) {
+                        val r = withTimeoutOrNull(500L) { evalJs(webView, jsReady) }
+                        if (r != null && r.contains("ready")) break
+                        delay(100)
+                    }
+                }
+                delay(60)
                 webView.measure(wSpec, hSpec)
                 webView.layout(0, 0, w, h)
                 val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -131,9 +152,19 @@ object AiMediaTools {
                     val r = bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
                     out.flush(); out.close(); bitmap.recycle(); r
                 }
-                if (saved) ToolOutcome(true, "已生成图片 ${target.name}",
-                    "已用 HTML+CSS（WebView）渲染生成 PNG：${target.absolutePath}（${w}x${h}）。" +
-                        "在 rpy 中用 image xxx = \"${target.absolutePath}\" 引用。")
+                if (saved) {
+                    val projCanon = File(projectRoot).canonicalFile
+                    val gameCanon = File(projectRoot, "game").canonicalFile
+                    val tCanon = target.canonicalFile
+                    val relToGame = if (tCanon.path.startsWith(gameCanon.path + File.separator))
+                        tCanon.relativeTo(gameCanon).path.replace('\\', '/') else null
+                    val relToProj = runCatching { tCanon.relativeTo(projCanon).path.replace('\\', '/') }.getOrDefault(target.name)
+                    val refInRpy = relToGame ?: relToProj
+                    ToolOutcome(true, "已生成图片 ${target.name}",
+                        "已用 HTML+CSS（WebView）渲染生成 PNG：项目相对路径 $relToProj（${w}x${h}）。" +
+                            "在 .rpy 中请写相对路径：image my_bg = \"$refInRpy\"（Ren'Py 相对 game/ 目录解析）。" +
+                            "禁止把 /data/... 私有绝对路径写进 .rpy，否则换设备与打包必丢图。")
+                }
                 else ToolOutcome(false, "图片保存失败", "bitmap compress failed")
             } catch (e: Exception) {
                 ToolOutcome(false, "HTML 渲染失败：${e.message}", "html render error: ${e.message}")

@@ -146,7 +146,7 @@ fun WebViewPanel(
                                 displayZoomControls = false
                                 allowFileAccess = false
                                 @Suppress("DEPRECATION")
-                                mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             }
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -162,6 +162,7 @@ fun WebViewPanel(
                                 }
                                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                     val u = request?.url?.toString() ?: return false
+                                    if (com.renpy.mobile.core.project.WebUrlPolicy.isBlockedNavigation(u)) return true
                                     if (u.startsWith("http://", true) || u.startsWith("https://", true)) return false
                                     return runCatching {
                                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)))
@@ -175,7 +176,9 @@ fun WebViewPanel(
                                 }
                             }
                             setDownloadListener { url, _, _, _, _ ->
-                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                if (!com.renpy.mobile.core.project.WebUrlPolicy.isBlockedNavigation(url)) {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                }
                             }
                             val start = normalizeUrl(initialUrl) ?: "about:blank"
                             tag = start
@@ -196,11 +199,5 @@ fun WebViewPanel(
     }
 }
 
-/** 网址补全：没有协议就补 https://；about:/file: 原样保留；空白返回 null。 */
-private fun normalizeUrl(input: String): String? {
-    val raw = input.trim()
-    if (raw.isBlank()) return null
-    if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) return raw
-    if (raw.startsWith("about:", true) || raw.startsWith("file:", true)) return raw
-    return "https://$raw"
-}
+/** 网址补全与危险协议过滤（统一走纯 JVM WebUrlPolicy）。 */
+private fun normalizeUrl(input: String): String? = com.renpy.mobile.core.project.WebUrlPolicy.normalize(input)

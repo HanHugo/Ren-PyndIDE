@@ -70,11 +70,27 @@ object EngineBridge {
      *   ├── renpy/            renpy Python 包
      *   └── lib/python3.12/   CPython 3.12 标准库（sourceless .pyc）
      */
+    @Volatile private var cachedSdkBase: File? = null
+    @Volatile private var cachedSdkAt: Long = 0L
+
+    /** 缓存 30s 且每次轻量复核关键文件存在，避免每次预览都在主线程递归 walk 数千个 SDK 文件造成卡顿/ANR。 */
     fun sdkBase(context: Context): File? {
-        val sdkRoot = File(context.filesDir, "sdk")
-        return sdkRoot.walkTopDown().firstOrNull { dir ->
-            dir.name == "python3.12" && dir.isDirectory && File(dir, "encodings").isDirectory
-        }?.parentFile?.parentFile   // python3.12 -> lib -> SDK 根
+        val now = System.currentTimeMillis()
+        val c = cachedSdkBase
+        if (c != null && now - cachedSdkAt < 30_000L &&
+            com.renpy.mobile.core.project.SdkLocator.isValidSdkBase(c)
+        ) {
+            return c
+        }
+        val found = com.renpy.mobile.core.project.SdkLocator.findSdkRoot(File(context.filesDir, "sdk"))
+        cachedSdkBase = found
+        cachedSdkAt = now
+        return found
+    }
+
+    fun invalidateSdkCache() {
+        cachedSdkBase = null
+        cachedSdkAt = 0L
     }
 
     fun buildSysPath(context: Context): String? {
