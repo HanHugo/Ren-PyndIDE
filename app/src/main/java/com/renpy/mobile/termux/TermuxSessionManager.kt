@@ -148,8 +148,7 @@ class TermuxSessionManager(private val context: Context) {
         val pidFile = if (timeoutMs > 0L) File(context.cacheDir, "termux-exec-${System.nanoTime()}.pid") else null
         val runScript = if (pidFile != null) {
             val dl = "$"
-            "echo $dl$dl > '" + pidFile.absolutePath.replace("'", "") + "'
-" + script
+            "echo $dl$dl > '" + pidFile.absolutePath.replace("'", "") + "'\n" + script
         } else script
         val pb = ProcessBuilder(shell, "--norc", "-c", runScript)
         pb.environment().clear()
