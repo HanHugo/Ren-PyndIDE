@@ -77,11 +77,6 @@ import com.renpy.mobile.ui.ManualScreen
 import com.renpy.mobile.ui.MotionLevel
 import com.renpy.mobile.ui.MotionSpeed
 import com.renpy.mobile.ui.NewProjectScreen
-import com.renpy.mobile.ui.PluginsScreen
-import com.renpy.mobile.ui.PluginEditorScreen
-import com.renpy.mobile.ui.PluginPanelScreen
-import com.renpy.mobile.plugin.HostBridge
-import com.renpy.mobile.plugin.PluginRuntime
 import com.renpy.mobile.ui.SetupWizard
 import com.renpy.mobile.ui.isSetupComplete
 import com.renpy.mobile.ui.SettingsScreen
@@ -101,7 +96,7 @@ import com.renpy.mobile.ui.theme.rememberSnackbarMessenger
 import com.renpy.mobile.ui.theme.reduceMotion
 import com.renpy.mobile.i18n.t
 
-private enum class Stage { SETUP, WELCOME, NEW_PROJECT, EDITOR, SETTINGS, APPEARANCE, DEBUGGER_APPEARANCE, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, DEV_DOCS, BUILD, TRANSLATION_PACKS, PLUGINS, PLUGIN_EDITOR, PLUGIN_PANEL, ABOUT, ABOUT_LICENSES, ABOUT_CHANNELS, ABOUT_CONTRIBUTION }
+private enum class Stage { SETUP, WELCOME, NEW_PROJECT, EDITOR, SETTINGS, APPEARANCE, DEBUGGER_APPEARANCE, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, BUILD, TRANSLATION_PACKS, ABOUT, ABOUT_LICENSES, ABOUT_CHANNELS, ABOUT_CONTRIBUTION }
 
 private const val PREFS = "renpyndide_prefs"
 private const val KEY_THEME = "theme_mode"
@@ -142,14 +137,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * 处理其他应用「分享」到 Ren'PyndIDE 的 zip：自动识别是插件包还是 Cubism SDK 包。
-     *
-     * 只认 ACTION_SEND + EXTRA_STREAM。识别依据是 zip 内的条目：
-     * - 含 manifest.json（根或单层目录内）→ 插件包，走 PluginManager.installFromZip；
-     * - 含 Cubism 特征路径（Core/ 或 cubism 目录/库名）→ Live2D SDK，走 Live2dManager；
-     * - 都不像 → 明确提示，不猜。
-     *
-     * 分享可能发生在冷启动，此时 Compose 尚未就绪，用 Toast 而非 Snackbar 更稳妥。
+     * 处理其他应用「分享」到 Ren'PyndIDE 的 zip：识别 Cubism SDK 包并导入。
+     * 旧代码插件包不再支持导入（仅保留 Cubism 特征识别）。
      */
     private fun handleShareIntent(incoming: Intent?) {
         if (incoming?.action != Intent.ACTION_SEND) return
@@ -158,19 +147,10 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val message = withContext(Dispatchers.IO) {
                 try {
-                    when (classifySharedZip(uri)) {
-                        SharedZipKind.PLUGIN -> {
-                            when (val r = com.renpy.mobile.plugin.PluginManager.installFromZip(this@MainActivity, uri)) {
-                                is com.renpy.mobile.plugin.InstallResult.Success ->
-                                    com.renpy.mobile.i18n.t("插件已导入：{0}", r.plugin.name)
-                                is com.renpy.mobile.plugin.InstallResult.Failure ->
-                                    com.renpy.mobile.i18n.t("插件导入失败：{0}", r.message)
-                            }
-                        }
-                        SharedZipKind.LIVE2D ->
-                            Live2dManager.importFromUri(this@MainActivity, uri).message
-                        SharedZipKind.UNKNOWN ->
-                            com.renpy.mobile.i18n.t("无法识别这个 zip：既不是插件包（缺 manifest.json），也不是 Cubism SDK 包")
+                    if (classifySharedZip(uri) == SharedZipKind.LIVE2D) {
+                        Live2dManager.importFromUri(this@MainActivity, uri).message
+                    } else {
+                        com.renpy.mobile.i18n.t("无法识别这个 zip：不是可识别的 Cubism SDK 包")
                     }
                 } catch (e: Exception) {
                     com.renpy.mobile.i18n.t("导入失败：{0}", e.message ?: "unknown")
@@ -181,11 +161,10 @@ class MainActivity : ComponentActivity() {
     }
 
     /** 分享 zip 的分类结果。 */
-    private enum class SharedZipKind { PLUGIN, LIVE2D, UNKNOWN }
+    private enum class SharedZipKind { LIVE2D, UNKNOWN }
 
-    /** 读取 zip 条目名做启发式判断：manifest.json → 插件；Cubism 特征 → SDK；否则未知。 */
+    /** 读取 zip 条目名做启发式判断：含 Cubism 特征路径则识别为 Cubism SDK。 */
     private fun classifySharedZip(uri: Uri): SharedZipKind {
-        var plugin = false
         var live2d = false
         try {
             contentResolver.openInputStream(uri)?.use { raw ->
@@ -195,27 +174,31 @@ class MainActivity : ComponentActivity() {
                     while (zis.nextEntry.also { entry = it } != null && count < 400) {
                         count++
                         val name = (entry?.name ?: "").lowercase()
-                        if (name.endsWith("manifest.json")) plugin = true
                         if (name.contains("cubism") || name.contains("live2d") ||
-                            name.contains("/core/") || name.endsWith(".so") && name.contains("csm"))
+                            name.contains("/core/") || name.endsWith(".so") && name.contains("csm")) {
                             live2d = true
-                        if (plugin && live2d) break
+                            break
+                        }
                     }
                 }
             }
         } catch (_: Exception) { /* 读取失败交给后续导入步骤给出具体错误 */ }
-        // 插件优先：插件包里可能恰好有 .so，但 manifest.json 是强特征。
-        return when {
-            plugin -> SharedZipKind.PLUGIN
-            live2d -> SharedZipKind.LIVE2D
-            else -> SharedZipKind.UNKNOWN
-        }
+        return if (live2d) SharedZipKind.LIVE2D else SharedZipKind.UNKNOWN
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // ★ 必须先于一切初始化：主进程全局异常/日志捕捉，闪退也能留下栈与 logcat ★
         org.renpy.android.AppLogger.get(this).install()
         super.onCreate(savedInstanceState)
+
+        // 旧代码插件数据不迁移：首次运行新版时清理历史插件目录（含 ai_tool / DEX / 片段等）
+        runCatching {
+            val sp = getSharedPreferences(PREFS, MODE_PRIVATE)
+            if (!sp.getBoolean("legacy_code_plugins_purged_v1", false)) {
+                java.io.File(filesDir, "plugins").deleteRecursively()
+                sp.edit().putBoolean("legacy_code_plugins_purged_v1", true).apply()
+            }
+        }
         enableEdgeToEdge()
         // 冷启动时若由分享拉起，intent 里就带着 SDK zip，直接处理
         handleShareIntent(intent)
@@ -281,12 +264,6 @@ class MainActivity : ComponentActivity() {
                     EditorFontSize.entries.getOrElse(prefs.getInt(KEY_EDITOR_FONT, 1)) { EditorFontSize.NORMAL }
                 )
             }
-            // theme 插件变更后递增，触发语法配色重读
-            var syntaxPaletteVersion by remember { mutableIntStateOf(0) }
-            val syntaxPalette = remember(syntaxPaletteVersion) {
-                com.renpy.mobile.plugin.PluginManager.enabledThemeColors(this@MainActivity)
-                    ?.let { com.renpy.mobile.ui.theme.SyntaxPalette.fromHex(it) }
-            }
             val systemDark = isSystemInDarkTheme()
             val darkTheme = when (themeMode) {
                 ThemeMode.SYSTEM -> systemDark
@@ -308,7 +285,6 @@ class MainActivity : ComponentActivity() {
                 val messenger = rememberSnackbarMessenger(snackbarHostState)
                 CompositionLocalProvider(
                     LocalMessenger provides messenger,
-                    com.renpy.mobile.ui.theme.LocalSyntaxPalette provides syntaxPalette,
                 ) {
                     Box(Modifier.fillMaxSize()) {
                         AppNav(
@@ -352,7 +328,6 @@ class MainActivity : ComponentActivity() {
                                 editorFontSize = it
                                 prefs.edit().putInt(KEY_EDITOR_FONT, it.ordinal).apply()
                             },
-                            onSyntaxChanged = { syntaxPaletteVersion++ },
                             darkTheme = darkTheme,
                         )
                         IdeSnackbarHost(
@@ -390,14 +365,11 @@ private fun AppNav(
     onMotionSpeedChange: (MotionSpeed) -> Unit,
     editorFontSize: EditorFontSize,
     onEditorFontSizeChange: (EditorFontSize) -> Unit,
-    onSyntaxChanged: () -> Unit,
     darkTheme: Boolean,
 ) {
     val context = LocalContext.current
     val messenger = LocalMessenger.current
 
-    // 应用进入时自动拉起已启用的 Java 脚本插件（DEX 只在打开面板时按需加载）
-    LaunchedEffect(Unit) { PluginRuntime.startEnabled(context) }
 
     // 返回栈：已完成初始化（权限 + 环境就绪）时直接进入主页，否则显示引导页。
     // 当前界面 = 栈顶。
@@ -422,12 +394,6 @@ private fun AppNav(
     // 销毁重建；状态保存在这里，返回后仍能回到原来的对话界面。
     var editorSidePane by remember { mutableIntStateOf(0) }
 
-    // 插件片段待插入编辑器的内容；插件页点插入 → 设置此值并回退到编辑器
-    var pendingInsert by remember { mutableStateOf<String?>(null) }
-    // 正在编辑的插件 id（插件编辑器页）
-    var editingPluginId by remember { mutableStateOf<String?>(null) }
-    // 正在展示的 DEX 界面插件 id（独立面板页）
-    var panelPluginId by remember { mutableStateOf<String?>(null) }
 
     fun navigate(to: Stage) {
         if (to != stage) {
@@ -479,8 +445,6 @@ private fun AppNav(
                 ProjectManager.markOpened(context, project.name)
             }
             currentProject = project.copy(lastOpenedAt = System.currentTimeMillis())
-            // 同步给插件运行时：Java/DEX 插件的文件与编译能力以当前项目为默认目录
-            HostBridge.currentProjectRoot = project.path
             openingProjectName = null
             navigate(Stage.EDITOR)
         }
@@ -538,8 +502,6 @@ private fun AppNav(
                 onOpenSettings = { navigate(Stage.SETTINGS) },
                 onOpenTerminal = { navigate(Stage.TERMINAL) },
                 onOpenManual = { navigate(Stage.MANUAL) },
-                onOpenDevDocs = { navigate(Stage.DEV_DOCS) },
-                onOpenPlugins = { navigate(Stage.PLUGINS) },
             )
             Stage.NEW_PROJECT -> NewProjectScreen(
                 onBack = { goBack() },
@@ -574,8 +536,6 @@ private fun AppNav(
                         onOpenAiPreferences = { navigate(Stage.AI_PREFERENCES) },
                         sidePane = editorSidePane,
                         onSidePaneChange = { editorSidePane = it },
-                        pendingInsert = pendingInsert,
-                        onInsertConsumed = { pendingInsert = null },
                     )
                 } else {
                     // 兜底：无项目时退回欢迎页
@@ -589,8 +549,6 @@ private fun AppNav(
                 onOpenAiProviders = { navigate(Stage.AI_PROVIDERS) },
                 onOpenAiPreferences = { navigate(Stage.AI_PREFERENCES) },
                 onOpenTranslationPacks = { navigate(Stage.TRANSLATION_PACKS) },
-                onOpenPlugins = { navigate(Stage.PLUGINS) },
-                onOpenDevDocs = { navigate(Stage.DEV_DOCS) },
                 onOpenAbout = { navigate(Stage.ABOUT) },
             )
             Stage.ABOUT -> AboutScreen(
@@ -623,36 +581,6 @@ private fun AppNav(
             )
             Stage.DEBUGGER_APPEARANCE -> DebuggerAppearanceScreen(onBack = { goBack() })
             Stage.TRANSLATION_PACKS -> TranslationPacksScreen(onBack = { goBack() })
-            Stage.PLUGINS -> PluginsScreen(
-                onBack = { goBack() },
-                onNewPlugin = {
-                    editingPluginId = null
-                    navigate(Stage.PLUGIN_EDITOR)
-                },
-                onEditPlugin = { id ->
-                    editingPluginId = id
-                    navigate(Stage.PLUGIN_EDITOR)
-                },
-                onInsertSnippet = { text ->
-                    // 回退到编辑器（若栈中有），把片段交给编辑器插入到光标处
-                    while (stack.size > 1 && stack.last() != Stage.EDITOR) goBack()
-                    pendingInsert = text
-                },
-                onSyntaxChanged = onSyntaxChanged,
-                onOpenPanel = { id ->
-                    panelPluginId = id
-                    navigate(Stage.PLUGIN_PANEL)
-                },
-            )
-            Stage.PLUGIN_EDITOR -> PluginEditorScreen(
-                pluginId = editingPluginId,
-                onBack = { goBack() },
-                onChanged = onSyntaxChanged,
-            )
-            Stage.PLUGIN_PANEL -> PluginPanelScreen(
-                pluginId = panelPluginId ?: "",
-                onBack = { goBack() },
-            )
             Stage.AI_PROVIDERS -> AiProvidersScreen(onBack = { goBack() })
             Stage.AI_PREFERENCES -> AiPreferencesScreen(onBack = { goBack() })
             Stage.TERMINAL -> TerminalScreen(
@@ -661,11 +589,6 @@ private fun AppNav(
             Stage.MANUAL -> ManualScreen(
                 darkTheme = darkTheme,
                 onBack = { goBack() },
-            )
-            Stage.DEV_DOCS -> ManualScreen(
-                darkTheme = darkTheme,
-                onBack = { goBack() },
-                devDocs = true,
             )
             Stage.BUILD -> {
                 val project = currentProject

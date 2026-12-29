@@ -89,8 +89,6 @@ fun WelcomeScreen(
     onOpenSettings: () -> Unit,
     onOpenTerminal: () -> Unit = {},
     onOpenManual: () -> Unit = {},
-    onOpenDevDocs: () -> Unit = {},
-    onOpenPlugins: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val messenger = LocalMessenger.current
@@ -153,8 +151,6 @@ fun WelcomeScreen(
                 Spacer(Modifier.weight(1f))
                 PressScale(onClick = onOpenManual) { CircleTool(Icons.Filled.MenuBook) }
                 Spacer(Modifier.width(8.dp))
-                PressScale(onClick = onOpenDevDocs) { CircleTool(Icons.Filled.Code) }
-                Spacer(Modifier.width(8.dp))
                 PressScale(onClick = onOpenTerminal) { CircleTool(Icons.Filled.Terminal) }
                 Spacer(Modifier.width(8.dp))
                 PressScale(onClick = onOpenSettings) { CircleTool(Icons.Filled.Settings) }
@@ -204,10 +200,10 @@ fun WelcomeScreen(
                             delayMs = 120,
                         )
                         QuickCard(
-                            icon = Icons.Filled.Extension,
-                            title = t("插件"),
+                            icon = Icons.Filled.Terminal,
+                            title = t("终端"),
                             tint = CardTint.SURFACE,
-                            onClick = onOpenPlugins,
+                            onClick = onOpenTerminal,
                             modifier = Modifier.weight(1f),
                             delayMs = 180,
                         )

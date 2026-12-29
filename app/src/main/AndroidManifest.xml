@@ -20,7 +20,7 @@
         android:maxSdkVersion="29"
         tools:ignore="ScopedStorage" />
 
-    <!-- Shizuku 授权 binder：仅当设备装了 Shizuku 且用户授权时可用，用于读取其他 App 私有目录 -->
+    <!-- Shizuku 授权 binder 保护权限：仅用于 Shizuku 静默安装握手（官方要求的签名校验权限） -->
     <uses-permission android:name="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
     <application
@@ -84,7 +84,7 @@
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
             android:theme="@style/Theme.RenPyMobile" />
 
-        <!-- Shizuku Provider：与系统 Shizuku App 建立 binder 的桥，非导出给普通应用 -->
+        <!-- Shizuku Provider：与 Shizuku 建立 binder 的官方桥接配置（permission 属性为 Shizuku 握手必需） -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"

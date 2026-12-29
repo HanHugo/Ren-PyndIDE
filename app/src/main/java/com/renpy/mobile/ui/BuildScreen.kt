@@ -726,17 +726,7 @@ private fun apkUri(context: Context, path: String): android.net.Uri =
     androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", java.io.File(path))
 
 private fun installApk(context: Context, path: String, onError: (String) -> Unit) {
-    try {
-        val uri = apkUri(context, path)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (e: Exception) {
-        onError("安装失败：${e.message}")
-    }
+    com.renpy.mobile.installer.SilentInstaller.installApk(context, path, onError)
 }
 
 private fun shareApk(context: Context, path: String, onError: (String) -> Unit) {

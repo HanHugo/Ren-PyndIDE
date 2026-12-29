@@ -125,8 +125,6 @@ fun SettingsScreen(
     onOpenAiProviders: () -> Unit = {},
     onOpenAiPreferences: () -> Unit = {},
     onOpenTranslationPacks: () -> Unit = {},
-    onOpenPlugins: () -> Unit = {},
-    onOpenDevDocs: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
@@ -146,19 +144,22 @@ fun SettingsScreen(
     // 协程作用域（提前声明，供 Live2D 导入、更新检查等项目操作复用）
     val scope = rememberCoroutineScope()
 
-    // Shizuku 授权状态：供需要提权的插件读取其他 App 私有目录
+    // Shizuku 授权状态：仅用于打包后的可选 APK 静默安装
     var shizukuState by remember {
-        mutableStateOf(com.renpy.mobile.shizuku.ShizukuManager.status())
+        mutableStateOf(com.renpy.mobile.installer.SilentInstaller.status())
+    }
+    var silentInstallEnabled by remember {
+        mutableStateOf(com.renpy.mobile.installer.SilentInstaller.isPreferred(context))
     }
     val shizukuReqCode = 8021
     val shizukuPermCallback = remember { { _: Int, _: Int ->
-        shizukuState = com.renpy.mobile.shizuku.ShizukuManager.status()
+        shizukuState = com.renpy.mobile.installer.SilentInstaller.status()
     } }
     DisposableEffect(Unit) {
-        com.renpy.mobile.shizuku.ShizukuManager.addPermissionListener(shizukuPermCallback)
-        onDispose { com.renpy.mobile.shizuku.ShizukuManager.removePermissionListener(shizukuPermCallback) }
+        com.renpy.mobile.installer.SilentInstaller.addPermissionListener(shizukuPermCallback)
+        onDispose { com.renpy.mobile.installer.SilentInstaller.removePermissionListener(shizukuPermCallback) }
     }
-    fun refreshShizuku() { shizukuState = com.renpy.mobile.shizuku.ShizukuManager.status() }
+    fun refreshShizuku() { shizukuState = com.renpy.mobile.installer.SilentInstaller.status() }
 
     // Live2D Cubism Core：状态 + SDK zip 导入
     var live2dInstalled by remember { mutableStateOf(Live2dManager.isInstalled(context)) }
@@ -318,31 +319,6 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(24.dp))
 
-            // ── 插件：本地插件管理，无需服务器 ──
-            SettingSection(title = t("插件"), delayBase = 30) {
-                SettingRow(
-                    icon = Icons.Filled.Extension,
-                    title = t("插件管理"),
-                    subtitle = t("导入与管理 AI 工具、代码片段和提示词插件"),
-                    delayMs = 0,
-                    chevron = true,
-                    onClick = onOpenPlugins,
-                )
-            }
-
-            Spacer(Modifier.height(24.dp))
-
-            // ── 文档：离线开发文档 ──
-            SettingSection(title = t("文档"), delayBase = 40) {
-                SettingRow(
-                    icon = Icons.Filled.Code,
-                    title = t("插件开发手册"),
-                    subtitle = t("插件格式、类型、导入导出、AI 工具脚本与主题配色"),
-                    delayMs = 0,
-                    chevron = true,
-                    onClick = onOpenDevDocs,
-                )
-            }
 
             Spacer(Modifier.height(24.dp))
 
@@ -497,17 +473,16 @@ fun SettingsScreen(
                         },
                     )
                 }
-                // Shizuku：以 adb/root 授权身份执行 shell，供插件读取其他 App 私有目录
+                // Shizuku：仅用于打包后可选的 APK 静默安装，不再向插件开放读私有目录能力
                 SettingRow(
                     icon = Icons.Filled.Smartphone,
-                    title = t("Shizuku 授权"),
+                    title = t("Shizuku 授权（静默安装）"),
                     subtitle = shizukuState.message,
                     delayMs = 358,
                     value = when {
                         !shizukuState.available -> t("未安装")
                         !shizukuState.authorized -> t("未授权")
-                        shizukuState.isRoot -> "root"
-                        else -> "shell"
+                        else -> t("已授权")
                     },
                     onClick = {
                         if (!shizukuState.available) {
@@ -520,9 +495,24 @@ fun SettingsScreen(
                                 )
                             }
                         } else if (!shizukuState.authorized) {
-                            com.renpy.mobile.shizuku.ShizukuManager.requestPermission(shizukuReqCode)
+                            com.renpy.mobile.installer.SilentInstaller.requestPermission(shizukuReqCode)
                         } else {
                             refreshShizuku()
+                        }
+                    },
+                )
+                SettingRow(
+                    icon = Icons.Filled.Build,
+                    title = t("打包后优先静默安装"),
+                    subtitle = t("开启后安装 APK 优先走 Shizuku 免弹窗安装；失败或未授权自动改用系统安装器"),
+                    delayMs = 362,
+                    value = if (silentInstallEnabled) t("已开启") else t("已关闭"),
+                    onClick = {
+                        val next = !silentInstallEnabled
+                        com.renpy.mobile.installer.SilentInstaller.setPreferred(context, next)
+                        silentInstallEnabled = next
+                        if (next && shizukuState.available && !shizukuState.authorized) {
+                            com.renpy.mobile.installer.SilentInstaller.requestPermission(shizukuReqCode)
                         }
                     },
                 )

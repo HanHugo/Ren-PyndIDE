@@ -60,7 +60,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.renpy.mobile.ui.theme.JetBrainsMono
 import com.renpy.mobile.model.ManualData
-import com.renpy.mobile.model.DevDocData
 import com.renpy.mobile.model.ManualEntry
 import com.renpy.mobile.i18n.t
 import com.renpy.mobile.ui.theme.roundedShape
@@ -77,12 +76,11 @@ import com.renpy.mobile.ui.theme.roundedShape
 fun ManualScreen(
     darkTheme: Boolean,
     onBack: () -> Unit,
-    devDocs: Boolean = false,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
     var query by rememberSaveable { mutableStateOf("") }
     val results = remember(query) {
-        if (devDocs) DevDocData.search(query) else ManualData.search(query)
+        ManualData.search(query)
     }
 
     Scaffold(
@@ -92,7 +90,7 @@ fun ManualScreen(
             LargeTopAppBar(
                 title = {
                     Text(
-                        if (devDocs) t("插件开发手册") else t("Ren'Py 语法手册"),
+                        t("Ren'Py 语法手册"),
                         style = MaterialTheme.typography.headlineMediumEmphasized,
                     )
                 },

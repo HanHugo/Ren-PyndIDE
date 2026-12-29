@@ -2033,17 +2033,7 @@ private fun aiApkUri(context: Context, path: String) =
     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", java.io.File(path))
 
 private fun aiInstallApk(context: Context, path: String, onError: (String) -> Unit) {
-    try {
-        val uri = aiApkUri(context, path)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/vnd.android.package-archive")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-    } catch (e: Exception) {
-        onError("${t("安装失败")}：${e.message}")
-    }
+    com.renpy.mobile.installer.SilentInstaller.installApk(context, path, onError)
 }
 
 private fun aiShareApk(context: Context, path: String, onError: (String) -> Unit) {
