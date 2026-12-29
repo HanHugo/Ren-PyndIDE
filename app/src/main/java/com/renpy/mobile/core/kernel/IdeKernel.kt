@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicReference
 object CoreServices {
     val FileStoreFactory = ServiceKey<ProjectFileStoreFactory>("project.file_store_factory")
     val ExtStoreFactory = ServiceKey<ExtensionStoreFactory>("extension.store_factory")
+    val JobCenterService = ServiceKey<JobCenter>("kernel.job_center")
 }
 
 fun interface ProjectFileStoreFactory {
@@ -36,6 +37,7 @@ data class ExtensionLifecycleEvent(
 class IdeKernel(
     private val kernelRoot: File,
     initialApprover: suspend (PendingApproval) -> ApprovalDecision = { ApprovalDecision.DENY },
+    extraModules: List<IdeModule> = emptyList(),
 ) {
     val services = ServiceHub()
     val diagnostics = DiagnosticBus(capacity = 2000)
@@ -79,6 +81,7 @@ class IdeKernel(
                 }
             }
         )
+        extraModules.forEach { register(it) }
         register(
             object : IdeModule {
                 override val descriptor = ModuleDescriptor(id = "extension.catalog", dependencies = setOf("core.storage"))
@@ -95,11 +98,24 @@ class IdeKernel(
         )
     }
 
+    @Volatile var jobs: JobCenter = JobCenter(events = events, diagnostics = diagnostics)
+        private set
+
+    init {
+        services.register(CoreServices.JobCenterService, jobs)
+    }
+
     fun start() {
+        if (jobs.isClosed) {
+            jobs = JobCenter(events = events, diagnostics = diagnostics)
+            services.register(CoreServices.JobCenterService, jobs, replace = true)
+        }
         if (!modules.started) modules.start()
     }
 
     fun stop() {
         if (modules.started) modules.stop()
+        runCatching { jobs.close() }
+        services.unregister(CoreServices.JobCenterService)
     }
 }

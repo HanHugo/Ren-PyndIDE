@@ -47,6 +47,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -74,6 +75,11 @@ import com.renpy.mobile.engine.ApkAssets
 import com.renpy.mobile.engine.ApkBuilder
 import com.renpy.mobile.engine.SigningKeys
 import com.renpy.mobile.installer.BuildToolchainInstaller
+import com.renpy.mobile.installer.Live2dManager
+import com.renpy.mobile.kernel.RenPyKernel
+import com.renpy.mobile.kernel.KernelEngineServices
+import com.renpy.mobile.core.kernel.JobState
+import kotlinx.coroutines.delay
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.termux.TermuxBootstrap
 import androidx.compose.material3.SnackbarDuration
@@ -102,11 +108,6 @@ import com.renpy.mobile.ui.theme.roundedShape
 fun BuildScreen(
     project: ProjectInfo,
     onBack: () -> Unit,
-    /** 打包前确保脚本已编译为最新 rpyc；返回 true 表示可继续。 */
-    onEnsureCompiled: suspend (
-        onLog: (String) -> Unit,
-        onProgress: (done: Int, total: Int, phase: String) -> Unit,
-    ) -> Boolean,
 ) {
     val context = LocalContext.current
     val messenger = LocalMessenger.current
@@ -139,18 +140,81 @@ fun BuildScreen(
     var bootstrapInstalled by remember { mutableStateOf(TermuxBootstrap.isInstalled(context)) }
     val toolReady = BuildToolchainInstaller.isInstalled()
 
-    var building by rememberSaveable { mutableStateOf(ApkBuilder.isBuildRunning()) }
-    var stage by remember { mutableStateOf("") }
-    var progress by remember { mutableStateOf(0f) }
-    val logs = remember { mutableStateListOf<String>() }
-    var apkPath by remember { mutableStateOf<String?>(null) }
+    val pkgService = remember { RenPyKernel.services.require(KernelEngineServices.Package) }
+    val initialJob = remember { pkgService.currentJob() }
+    var building by rememberSaveable { mutableStateOf(initialJob?.isActive == true) }
+    var stage by remember { mutableStateOf(initialJob?.stage.orEmpty()) }
+    var progress by remember { mutableStateOf(initialJob?.progress ?: 0f) }
+    val logs = remember { mutableStateListOf<String>().apply { initialJob?.id?.let { addAll(pkgService.logsFor(it)) } } }
+    var apkPath by remember { mutableStateOf<String?>(initialJob?.takeIf { it.state == JobState.SUCCEEDED && it.payload.isNotBlank() }?.payload) }
     // 打包成功后是否展示完成庆祝弹窗
     var showCompleteDialog by remember { mutableStateOf(false) }
-
-    fun addLog(s: String) {
-        logs.add(s)
-        while (logs.size > 300) logs.removeAt(0)
+    var live2dInstalled by remember { mutableStateOf(Live2dManager.isInstalled(context)) }
+    var live2dEnabled by remember(project.path) {
+        mutableStateOf(saved.live2dEnabled && Live2dManager.isInstalled(context))
     }
+    var lastObservedJobId by remember { mutableStateOf<String?>(initialJob?.id) }
+    var handledTerminalJobId by rememberSaveable { mutableStateOf(initialJob?.takeIf { !it.isActive }?.id) }
+
+    // 页面只订阅内核 JobCenter 快照与日志；切换页面/旋转重进不会丢打包进度与日志。
+    LaunchedEffect(Unit) {
+        var tick = 0
+        while (true) {
+            val job = pkgService.currentJob()
+            if (job == null) {
+                building = false
+            } else {
+                building = job.isActive
+                if (job.id != lastObservedJobId) {
+                    lastObservedJobId = job.id
+                    logs.clear()
+                }
+                if (job.stage.isNotBlank()) stage = job.stage
+                progress = job.progress.coerceIn(0f, 1f)
+                val jl = pkgService.logsFor(job.id)
+                if (jl.size != logs.size || jl.lastOrNull() != logs.lastOrNull()) {
+                    logs.clear()
+                    logs.addAll(jl.takeLast(300))
+                }
+                if (!job.isActive && handledTerminalJobId != job.id) {
+                    handledTerminalJobId = job.id
+                    when (job.state) {
+                        JobState.SUCCEEDED -> {
+                            if (job.payload.isNotBlank()) apkPath = job.payload
+                            showCompleteDialog = true
+                            messenger.show(job.message.ifEmpty { t("打包完成") }, MessageTone.SUCCESS, SnackbarDuration.Long)
+                        }
+                        JobState.CANCELLED -> messenger.show(t("打包已取消"), MessageTone.WARNING)
+                        else -> messenger.show(job.message.ifEmpty { t("打包失败") }, MessageTone.ERROR, SnackbarDuration.Long)
+                    }
+                }
+            }
+            if (tick % 8 == 0) {
+                val inst = Live2dManager.isInstalled(context)
+                live2dInstalled = inst
+                if (!inst) live2dEnabled = false
+            }
+            tick++
+            delay(350L)
+        }
+    }
+
+    fun currentBuildConfig(live2d: Boolean) = ApkBuilder.BuildConfig(
+        packageName = packageName.trim(),
+        appName = appName.trim(),
+        version = version.trim().ifEmpty { "1.0" },
+        orientation = orientation,
+        iconName = appName.trim(),
+        iconPath = iconPath,
+        splashPath = splashPath,
+        signingMode = signingMode,
+        keystorePath = keystorePath,
+        keyAlias = keyAlias,
+        storePassword = storePassword,
+        keyPassword = keyPassword,
+        buildMode = buildMode,
+        live2dEnabled = live2d,
+    )
 
     fun doBuild() {
         if (!validPackage(packageName)) {
@@ -161,72 +225,27 @@ fun BuildScreen(
             messenger.show(t("请先导入签名密钥文件"), MessageTone.ERROR)
             return
         }
+        if (pkgService.activeJob() != null) {
+            messenger.show(t("已有打包任务正在运行，请先取消或等待完成"), MessageTone.WARNING)
+            return
+        }
+        val live2d = live2dEnabled && live2dInstalled
         ApkAssets.save(project.path, ApkAssets.Config(
             appName.trim(), packageName.trim(), version.trim().ifEmpty { "1.0" },
             orientation, iconPath, splashPath,
             signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
+            live2dEnabled = live2d,
         ))
-        building = true
-        logs.clear(); apkPath = null
-        if (ApkBuilder.isBuildRunning()) {
-            messenger.show(t("已有打包任务正在运行，请先取消或等待完成"), MessageTone.WARNING)
-            return
-        }
-        stage = t("准备中…"); progress = 0f
-        ApkBuilder.uiBuildScope.launch {
-            addLog(t("检查并编译最新脚本…"))
-            val compiled = onEnsureCompiled(
-                { msg -> launch(Dispatchers.Main) { addLog(msg) } },
-                { done, total, phase ->
-                    launch(Dispatchers.Main) {
-                        stage = "编译：$phase"
-                        progress = if (total > 0) done.toFloat() / total else progress
-                    }
-                },
-            )
-            if (!compiled) {
-                addLog(t("编译失败，已中止打包"))
-                building = false
-                withContext(Dispatchers.Main) { messenger.show(t("编译失败，无法打包"), MessageTone.ERROR) }
-                return@launch
-            }
-            val cfg = ApkBuilder.BuildConfig(
-                packageName = packageName.trim(),
-                appName = appName.trim(),
-                version = version.trim().ifEmpty { "1.0" },
-                orientation = orientation,
-                iconName = appName.trim(),
-                iconPath = iconPath,
-                splashPath = splashPath,
-                signingMode = signingMode,
-                keystorePath = keystorePath,
-                keyAlias = keyAlias,
-                storePassword = storePassword,
-                keyPassword = keyPassword,
-                buildMode = buildMode,
-            )
-            val result = try {
-                ApkBuilder.build(
-                    context = context, project = project, config = cfg,
-                    onLog = { s -> addLog(s) },
-                    onProgress = { st, pct -> stage = st.label; progress = pct / 100f },
-                )
-            } catch (ce: kotlinx.coroutines.CancellationException) {
-                building = false
-                throw ce
-            }
+        stage = t("准备中…")
+        progress = 0f
+        logs.clear()
+        apkPath = null
+        try {
+            pkgService.startBuild(project, currentBuildConfig(live2d))
+            building = true
+        } catch (e: Exception) {
             building = false
-            if (result.success) {
-                apkPath = result.apkPath
-                showCompleteDialog = true
-            }
-            withContext(Dispatchers.Main) {
-                messenger.show(
-                    result.message,
-                    if (result.success) MessageTone.SUCCESS else MessageTone.ERROR,
-                    duration = SnackbarDuration.Long,
-                )
-            }
+            messenger.show(e.message ?: t("启动打包失败"), MessageTone.ERROR)
         }
     }
 
@@ -242,6 +261,7 @@ fun BuildScreen(
             ApkAssets.save(project.path, ApkAssets.Config(
                 appName, packageName, version, orientation, iconPath, splashPath,
                 signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
+                live2dEnabled = live2dEnabled && live2dInstalled,
             ))
             withContext(Dispatchers.Main) {
                 messenger.show(if (target == "icon") t("图标已设置") else t("启动图已设置"), MessageTone.SUCCESS)
@@ -263,6 +283,7 @@ fun BuildScreen(
                 ApkAssets.save(project.path, ApkAssets.Config(
                     appName, packageName, version, orientation, iconPath, splashPath,
                     signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
+                    live2dEnabled = live2dEnabled && live2dInstalled,
                 ))
                 withContext(Dispatchers.Main) {
                     messenger.show(t("签名密钥已导入：{0}", File(path).name), MessageTone.SUCCESS)
@@ -412,11 +433,37 @@ fun BuildScreen(
                 )
             }
 
+            // ── Live2D Core 注入：默认关闭，只有已导入 Core 库才允许开启 ──
+            SectionLabel(t("Live2D"), Modifier.padding(start = 20.dp, top = 8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(t("注入 Live2D Cubism Core 支持"), style = MaterialTheme.typography.bodyLarge)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        if (live2dInstalled)
+                            t("已导入 Core 库（{0}），开启后随游戏 APK 打包", Live2dManager.installedAbis(context).joinToString("、"))
+                        else
+                            t("未导入 Live2D Core 库。可在设置中导入 Cubism SDK 后开启，默认不注入。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Switch(
+                    checked = live2dEnabled && live2dInstalled,
+                    onCheckedChange = { live2dEnabled = it },
+                    enabled = live2dInstalled,
+                )
+            }
+
             // ── 签名：默认密钥在公共目录；可自制 / 导入 / 选择已有密钥 ──
             SectionLabel(t("签名"), Modifier.padding(start = 20.dp, top = 8.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
                 Text(
-                    t("密钥保存在公共文档目录，卸载应用也不会丢失，可用于更新已发布的应用。"),
+                    t("密钥保存在应用私有目录（本机加密保护），可在「设置 → GitHub 与密钥保险箱」加密备份到私有仓库。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -554,8 +601,7 @@ fun BuildScreen(
                         Spacer(Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = {
-                                ApkBuilder.cancelCurrentBuildAsync(context)
-                                com.renpy.mobile.engine.CompileService.cancel(context)
+                                pkgService.cancelCurrent()
                                 stage = t("正在取消打包…")
                                 addLog(t("正在终止打包/编译子进程树…"))
                             },
@@ -710,6 +756,7 @@ fun BuildScreen(
                         ApkAssets.save(project.path, ApkAssets.Config(
                             appName, packageName, version, orientation, iconPath, splashPath,
                             signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
+                            live2dEnabled = live2dEnabled && live2dInstalled,
                         ))
                         showGenKeyDialog = false
                         messenger.show(t("密钥已生成：{0}", File(path).name), MessageTone.SUCCESS)

@@ -63,7 +63,7 @@ object ApkBuilder {
         /** 别名口令。 */
         val keyPassword: String = "android",
         /** 是否注入 Live2D Cubism Core 原生库（需用户已导入 SDK）。 */
-        val live2dEnabled: Boolean = true,
+        val live2dEnabled: Boolean = false,
         /** 构建模式：debug 会在生成的游戏 APK 内注入 DebugGameProvider（暴露私有 game 目录），release 不注入。 */
         val buildMode: String = "release",
     )
@@ -144,7 +144,7 @@ object ApkBuilder {
             // RAPT 的 copy_libs() 每次 build 从 prototype/renpyandroid/src/main/jniLibs 覆盖到
             // project，因此注入 prototype 即可让 Core 库随 gradle 打包进 APK 的 lib/<abi>/。
             val live2dInject = config.live2dEnabled && Live2dManager.isInstalled(context)
-            val live2dFp = if (config.live2dEnabled) Live2dManager.fingerprint(context) else "off"
+            val live2dFp = if (live2dInject) Live2dManager.fingerprint(context) else "off"
 
             // ── 打包缓存：配置 + 图标/启动图 + 游戏内容 + SDK + Live2D 全一致则直接复用上次 APK ──
             // 命中时跳过整个 Gradle 构建（分钟级），这是提速的关键路径。

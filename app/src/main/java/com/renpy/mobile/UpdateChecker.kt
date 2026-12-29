@@ -2,8 +2,7 @@ package com.renpy.mobile
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
-import org.json.JSONObject
+import com.renpy.mobile.core.update.UpdatePolicy
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
@@ -29,6 +28,13 @@ object UpdateChecker {
         val link: String,
         val content: String,
         val msg: String,
+        /** 直链命中的具体 APK 资产名（空表示未找到 APK 附件，只能跳发布页）。 */
+        val assetName: String = "",
+        /** GitHub asset digest 提供的预期 SHA-256（空表示上游未提供，仅做签名校验）。 */
+        val expectedSha256: String = "",
+        val assetSize: Long = 0L,
+        val htmlUrl: String = "",
+        val apkAssetCount: Int = 0,
     )
 
     /** 请求最新 Release 信息。成功返回 UpdateInfo，失败抛异常。 */
@@ -53,44 +59,31 @@ object UpdateChecker {
             }
             if (code !in 200..299) throw IllegalStateException("HTTP $code")
 
-            val json = JSONObject(text)
-            val tag = json.optString("tag_name", "").trim()
-            if (tag.isEmpty()) throw IllegalStateException(t("获取更新失败"))
-
-            val htmlUrl = json.optString("html_url", "")
-            val title = json.optString("name", "")
-            val body = json.optString("body", "")
+            val release = UpdatePolicy.parseRelease(text)
+            if (release.tag.isEmpty()) throw IllegalStateException(t("获取更新失败"))
 
             // 公告：Markdown 正文通常已自带「## 标题」，避免重复拼接；正文为空时才用标题兜底。
-            val content = (if (body.isNotBlank()) body
-            else if (title.isNotBlank()) "## $title"
+            val content = (if (release.body.isNotBlank()) release.body
+            else if (release.title.isNotBlank()) "## ${release.title}"
             else "").ifBlank { t("暂无更新公告") }
 
-            // 下载链接：优先找第一个 .apk 的直链，找不到则回退到 Release 发布页。
-            val link = firstApkAsset(json.optJSONArray("assets")).ifBlank { htmlUrl }
-
+            // 确定性挑选与当前 ABI 匹配的最佳正式 APK（排除 http 链接，不盲抓第一个）；
+            // 找不到 APK 附件时仅提供发布页链接，绝不把 HTML 发布页当 APK 下载。
+            val preferred = release.preferred
             UpdateInfo(
-                edition = tag,
-                link = link,
+                edition = release.tag,
+                link = preferred?.url ?: release.htmlUrl,
                 content = content,
-                msg = title,
+                msg = release.title,
+                assetName = preferred?.name.orEmpty(),
+                expectedSha256 = preferred?.sha256.orEmpty(),
+                assetSize = preferred?.sizeBytes ?: 0L,
+                htmlUrl = release.htmlUrl,
+                apkAssetCount = release.assets.size,
             )
         } finally {
             conn?.disconnect()
         }
-    }
-
-    /** 从 GitHub assets 数组中挑出第一个 .apk 附件的浏览器下载直链。 */
-    private fun firstApkAsset(assets: JSONArray?): String {
-        if (assets == null) return ""
-        for (i in 0 until assets.length()) {
-            val asset = assets.optJSONObject(i) ?: continue
-            val name = asset.optString("name", "")
-            if (!name.endsWith(".apk", ignoreCase = true)) continue
-            val url = asset.optString("browser_download_url", "")
-            if (url.isNotBlank()) return url
-        }
-        return ""
     }
 
     /**
@@ -98,20 +91,6 @@ object UpdateChecker {
      * 按 "." 分段逐段数字比较，忽略前导 v 与非数字后缀。
      */
     fun isNewer(remote: String, local: String): Boolean {
-        val r = normalize(remote)
-        val l = normalize(local)
-        val rs = r.split(".").map { it.toIntOrNull() ?: 0 }
-        val ls = l.split(".").map { it.toIntOrNull() ?: 0 }
-        for (i in 0 until maxOf(rs.size, ls.size)) {
-            val rv = rs.getOrElse(i) { 0 }
-            val lv = ls.getOrElse(i) { 0 }
-            if (rv > lv) return true
-            if (rv < lv) return false
-        }
-        return false
+        return UpdatePolicy.isNewer(remote, local)
     }
-
-    private fun normalize(v: String): String =
-        v.trim().lowercase().removePrefix("v").takeWhile { it.isDigit() || it == '.' }
-            .trim('.').ifEmpty { "0" }
 }

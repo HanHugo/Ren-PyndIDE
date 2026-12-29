@@ -699,27 +699,6 @@ private fun AppNav(
                     BuildScreen(
                         project = project,
                         onBack = { if (stack.size > 1) goBack() else switchTab(Stage.WELCOME) },
-                        onEnsureCompiled = { onLog, onProgress ->
-                            // 打包前把脚本编译到最新 rpyc（全局引擎调用，不依赖编辑器局部状态）
-                            // 关键：把编译日志与进度回传到打包界面，否则用户只能看到
-                            // "检查并编译最新脚本…"一行，编译完成/崩溃都没有反馈。
-                            val runCompile = suspend {
-                                com.renpy.mobile.engine.EngineBridge.compile(
-                                    context, project,
-                                    onLog = { level, msg -> onLog("[${level.name}] $msg") },
-                                    onProgress = { done, total, _file, phase -> onProgress(done, total, phase) },
-                                )
-                            }
-                            var r = runCompile()
-                            // librenpython.so 在 arm64 上偶发 native SIGSEGV（崩溃后 :compiler 子进程
-                            // 已死，状态是干净的）。这类偶发崩溃重跑一次通常就能过。只重试一次，
-                            // 避免确定性崩溃（如某脚本必崩）把用户等待时间翻倍且掩盖真实错误。
-                            if (!r.success && r.message.contains("NATIVE_CRASH")) {
-                                onLog(t("[WARNING] 引擎 native 崩溃，自动重试一次…"))
-                                r = runCompile()
-                            }
-                            r.success
-                        },
                     )
                 } else {
                     ProjectPickFallback(

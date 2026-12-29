@@ -47,6 +47,8 @@ object ApkAssets {
         val keyPassword: String = "android",
         /** 构建模式：debug（内置 DocumentsProvider 暴露私有 game 目录，AI 可直接改脚本免重打包）/ release。 */
         val buildMode: String = "release",
+        /** 是否注入已导入的 Live2D Cubism Core 库（默认关闭，未导入 Core 时强制为 false）。 */
+        val live2dEnabled: Boolean = false,
     )
 
     /** 配置文件固定放项目根，避免与 RAPT 的 android.json 混淆。 */
@@ -77,6 +79,7 @@ object ApkAssets {
                 storePassword = passwords.storePassword.ifEmpty { "android" },
                 keyPassword = passwords.keyPassword.ifEmpty { "android" },
                 buildMode = if (str("buildMode") == "debug") "debug" else "release",
+                live2dEnabled = (obj["live2dEnabled"] as? Boolean) ?: false,
             )
         } catch (e: Exception) {
             Config()
@@ -88,7 +91,6 @@ object ApkAssets {
         val json = com.renpy.mobile.core.project.BuildConfigCodec.encodeFields(
             linkedMapOf(
                 "appName" to config.appName,
-                "appName" to config.appName,
                 "packageName" to config.packageName,
                 "version" to config.version,
                 "orientation" to config.orientation,
@@ -98,6 +100,7 @@ object ApkAssets {
                 "keystorePath" to config.keystorePath,
                 "keyAlias" to config.keyAlias,
                 "buildMode" to config.buildMode,
+                "live2dEnabled" to config.live2dEnabled,
             ),
             storePassword = config.storePassword,
             keyPassword = config.keyPassword,

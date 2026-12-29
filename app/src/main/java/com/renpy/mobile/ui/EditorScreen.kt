@@ -54,6 +54,8 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.renpy.mobile.engine.EngineBridge
+import com.renpy.mobile.kernel.RenPyKernel
+import com.renpy.mobile.kernel.KernelEngineServices
 import com.renpy.mobile.model.CodeTab
 import com.renpy.mobile.model.FileKind
 import com.renpy.mobile.model.FileNode
@@ -442,7 +444,8 @@ fun EditorScreen(
                 showCompileActions = false
                 scope.launch {
                     // 默认带调试器，方便预览异常时抓取日志定位问题
-                    val r = com.renpy.mobile.engine.PreviewLauncher.launch(context, project.path, debugEnabled = true)
+                    val previewSvc = RenPyKernel.services.require(KernelEngineServices.Preview)
+                    val r = previewSvc.launch(projectPath = project.path, debugEnabled = true)
                     withContext(Dispatchers.Main) {
                         messenger.show(r.message, if (r.ok) MessageTone.SUCCESS else MessageTone.ERROR,
                             duration = SnackbarDuration.Long)
@@ -554,7 +557,8 @@ fun EditorScreen(
                     onCancelCompile = {
                         if (!compiling) return@AppToolbar
                         addLog(LogLevel.WARNING, t("正在取消编译…"))
-                        com.renpy.mobile.engine.CompileService.cancel(context)
+                        val cs = RenPyKernel.services.find(KernelEngineServices.Compile)
+                        if (cs != null) cs.cancelActive() else com.renpy.mobile.engine.CompileService.cancel(context)
                         messenger.show(t("已请求取消编译"), MessageTone.INFO)
                     },
                     onBuild = {
@@ -583,37 +587,27 @@ fun EditorScreen(
                                 // 编译前先保存全部脏文件，保证编译器读到的是最新脚本
                                 saveAll()
                                 scope.launch {
-                                    // 唯一编译路径：内置 librenpython.so 引擎（无 Termux / pkg / hook / root）
-                                    val runCompile = suspend {
-                                        EngineBridge.compile(
-                                            context, project,
-                                            onLog = { level, msg ->
-                                                scope.launch(Dispatchers.Main) { addLog(level, msg) }
-                                            },
+                                    // 统一走微内核 CompileEngineService（互斥域 engine.compile 防并发编译互杀子进程）
+                                    val compileSvc = RenPyKernel.services.require(KernelEngineServices.Compile)
+                                    try {
+                                        val result = compileSvc.compile(
+                                            project = project,
+                                            onLog = { level, msg -> addLog(level, msg) },
                                             onProgress = { done, total, file, phase ->
-                                                scope.launch(Dispatchers.Main) {
-                                                    compileDone = done
-                                                    compileTotal = total
-                                                    compileFile = file
-                                                    compilePhase = phase
-                                                }
+                                                compileDone = done
+                                                compileTotal = total
+                                                compileFile = file
+                                                compilePhase = phase
                                             },
                                         )
+                                        messenger.show(
+                                            result.message,
+                                            if (result.success) MessageTone.SUCCESS else MessageTone.ERROR,
+                                        )
+                                        if (result.success) showCompileActions = true
+                                    } finally {
+                                        compiling = false
                                     }
-                                    var result = runCompile()
-                                    // 偶发 native SIGSEGV 重试一次（子进程崩溃后状态干净，重跑通常能过）。
-                                    // 只重试一次，避免确定性崩溃掩盖真实错误、让等待翻倍。
-                                    if (!result.success && result.message.contains("NATIVE_CRASH")) {
-                                        addLog(LogLevel.WARNING, t("引擎 native 崩溃，自动重试一次…"))
-                                        result = runCompile()
-                                    }
-                                    messenger.show(
-                                        result.message,
-                                        if (result.success) MessageTone.SUCCESS else MessageTone.ERROR,
-                                    )
-                                    compiling = false
-                                    // 编译成功：弹出「预览 / 打包」选择卡
-                                    if (result.success) showCompileActions = true
                                 }
                             }
                         }

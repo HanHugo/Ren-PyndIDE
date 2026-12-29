@@ -21,11 +21,18 @@ object RenPyKernel {
             existing.start()
             return existing
         }
-        val created = IdeKernel(kernelRoot = File(context.applicationContext.filesDir, ".renpyndide-kernel"))
+        val appCtx = context.applicationContext
+        val created = IdeKernel(
+            kernelRoot = File(appCtx.filesDir, ".renpyndide-kernel"),
+            extraModules = androidEngineModules(appCtx),
+        )
         created.start()
         instance = created
         return created
     }
+
+    val services get() = get().services
+    val jobs get() = get().jobs
 
     fun publishExtensionChange(projectPath: String, extId: String, kind: String) {
         runCatching {
