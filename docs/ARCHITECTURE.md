@@ -226,3 +226,10 @@ Shizuku 在微内核中不是插件特权通道，只属于一个系统级增强
 - 设置页新增「GitHub 与密钥保险箱」入口与 `GitHubVaultDialog`（支持 PAT 立即可用登录 + OAuth Device Flow（填 Client ID 后浏览器授权）+ 加密备份/二次确认恢复）。
 - 扩展市场默认官方精选索引：`https://raw.githubusercontent.com/HanHugo/Ren-PyndIDE-extensions/main/index.json`（公开仓 `HanHugo/Ren-PyndIDE-extensions`，只放经审核的真实索引，默认空列表不造假数据；显式清空地址回到纯本地模式）。
 
+### 10.5 RAPT 打包进程监管与并发互斥
+- `core/kernel/SupervisedProcessRunner.kt` 统一监管内嵌 Termux `bash` → Python/Gradle 整棵子进程树：`ProcessCancelToken` 异步执行杀树回调（`killRecordedTree` + `destroyForcibly`），默认硬超时 25 分钟，PID + `/proc` starttime 落盘到 `package-build.pid` 支持进程重启后清理孤儿。
+- `ActiveBuildRegistry` 提供打包互斥；`ApkBuilder.uiBuildScope`（`SupervisorJob`）脱离 Compose 组合生命周期，切底部 tab 不再误取消或遗弃打包；`CancellationException` 杀树后重抛不再被当成普通业务失败吞掉；`BuildScreen` 提供「取消打包」真实按钮。
+
+### 10.6 编辑器查找/替换/跳行与日志真定位
+- 纯 JVM `core/project/EditorSearchEngine.kt`（UTF-16 Char 偏移，与 `TextRange` 一致）：非重叠匹配（上限 2 万）、循环上下一个、连续替换当前并选下一个、字面量全部替换（不解释 `$`/`\`）、CRLF/代理对安全的 1-based 跳行选区。
+- `CodeEditor` 顶部查找/替换面板通过 `EditorExternalCommand`（`OPEN_FIND`/`OPEN_GOTO`/`JUMP_TO_LINE`）与外部联动；`Toolbar` 扳手菜单新增「查找 / 替换」「跳转到行」；删除死代码假按钮 `QuickToolsBar`；`LogPanel.onLocate` 通过 `pendingErrorJump` 在目标文件标签加载完成后选中对应错误行。
