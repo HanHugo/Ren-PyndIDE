@@ -1,7 +1,23 @@
 # 更新日志 (Changelog)
 
 > 全部版本更新记录。最新在最上方。
-> 下载页：https://a06d30512fd2ce40f.app.workbuddy.host/?sharecode=HTHFK76DH5
+> 下载页：https://github.com/HanHugo/Ren-PyndIDE/releases/latest
+
+## v0.6.0.8 / refactor/microkernel（微内核架构 + 编辑器 v2 + AI 全权重做 + 首启引导重做 + AGPL-3.0，versionCode 34）
+
+- **开源许可改为 AGPL-3.0**：仓库新增 `LICENSE`（GNU Affero General Public License v3.0 全文），README / README_EN / 本日志同步声明
+- **微内核架构**：新增 `core/kernel`（`IdeKernel` / `ModuleRegistry` / `ServiceHub` / `EventBus` / `ToolGateway` / `DiagnosticBus` / `JobCenter`），模块化装配、服务定位、事件总线与统一任务/进度模型；详见 `docs/ARCHITECTURE.md`
+- **编辑器 v2**：重做编辑体验（语法高亮、查找替换、行号跳转、布局助手、原子保存与外部修改同步）
+- **AI 助手全权重做**：
+  - 工具权限三档预设（项目全权（默认）/ 自动修改 / 每次确认），变更前自动快照并可回滚；安装 APK 与改签名密钥始终需审批
+  - AI 全屏页、LCS 差异行卡片、回合回滚、快照 v2
+  - ask_user 交互卡片、多服务商档案、流式输出与思考链分离、上下文压缩、工具渐进加载
+- **首启引导重做**：仅保留核心 SDK 引导流程，界面与步骤精简
+- **预览调试器**：独立 `:game` 进程加载 Ren'Py 引擎真机预览（arm64），M3E 悬浮面板/悬浮球、自定义图标与配色；RAPT 进程树监管（取消/超时/互斥）、构建日志按 runTag 绑定
+- **静态检查与打包**：预置图标构建前直接写入工程 `res/`；签名私钥迁入应用私有目录并用 Android Keystore 加密口令
+- **扩展体系与官方精选索引**：原生扩展包安装/停用/卸载/回滚，官方索引仓 `HanHugo/Ren-PyndIDE-extensions`；新增扩展示例 `examples/hello-extension`，完善 `docs/EXTENSIONS.md` 并新增 `docs/BUILD.md`
+- **云金库 / 更新校验 / 多语言 / 终端**：GitHub OAuth + PBKDF2/AES-256-GCM 云金库（仅私有仓）、更新 SHA-256 + 签名证书校验、6 种界面语言与自定义翻译包、内置 Termux 终端与 Shizuku 静默安装
+- 新增 29 个纯 JVM 单元测试文件（`:app:testDebugUnitTest`）
 
 ## v0.6.0（调试器外观独立页 + 图标自动裁切不套娃，版本号不变）
 

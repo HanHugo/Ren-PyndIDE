@@ -1,51 +1,77 @@
 # Ren'PyndIDE
 
-> 运行在 Android 上的 Ren'Py 集成开发环境（IDE）——脚本编辑、游戏编译、APK 打包与 AI 助手，全部在手机上完成。开源免费。
+> 运行在 Android 上的 Ren'Py 集成开发环境（IDE）——脚本编辑、编译、真机预览调试、APK 打包、AI 助手与扩展市场，全部在手机上完成。
 
-## 编辑器
-- 脚本编辑：Ren'Py 语法处理、文本选择菜单、代码模糊显示
+本项目以 **GNU Affero General Public License v3.0（AGPL-3.0）** 开源，全文见 [LICENSE](LICENSE)。
+
+## 功能概览
+
+### 编辑器
+- Ren'Py 语法处理、语法高亮、文本选择菜单、代码模糊显示
 - 文件树：私有目录 / 公共目录 / 自定义路径，随时切换，一键切回原路径
+- 查找 / 替换 / 跳转到行；编译报错与日志行号可直接定位
 - 布局助手：可视化辅助布局
-- 缓存机制：编译与资源缓存，二次构建更快
+- 原子保存与外部修改自动同步；编译与资源缓存，二次构建更快
 
-## 编译与运行
-- 原生桥接：设备端直接运行 Ren'Py 脚本
-- 游戏编译：完整进度反馈，支持中途取消
-- 错误诊断：编译日志捕获与展示
+### 编译、预览与调试器
+- 游戏编译：完整进度反馈，支持中途取消；编译日志捕获与错误诊断
+- 独立 `:game` 进程加载 Ren'Py 引擎做真机预览与调试（仅 arm64）
+- 预览调试器（Material 3 Expressive 悬浮面板 + 悬浮球）：日志、诊断、控制台、截图 / 分享；位置、大小、图标与配色均可自定义
 
-## APK 打包
+### APK 打包
 - RAPT 一键打包为 Android APK
-- SDK 下载、安装与路径配置
-- Gradle / build-tools / 签名密钥的完整管理
-- 实时构建日志，一键复制
-- 自定义启动图、图标、应用名与版本号
+- SDK 下载、安装与路径配置；Gradle / build-tools / 签名密钥完整管理
+- 签名私钥存放于应用私有目录，口令用 Android Keystore（AES-256-GCM）加密保存
+- RAPT 打包进程树监管：取消、超时、并发互斥；实时构建日志，一键复制
+- 自定义启动图、图标、应用名与版本号（预置图标在构建前直接写入工程 `res/`）
 
-## AI 助手
+### AI 助手
 - 多协议：OpenAI / Claude / Gemini，多服务商档案独立隔离
 - 模型列表与余额查询、流式输出、思考链与正文分离
-- 内置 Python 运行时，移植 renpy-mcp 80+ 工具
-- 工具按组渐进加载，上下文自动压缩，过滤设备端不可用工具
-- 思考/正文去重、聊天历史搜索、Markdown 渲染、字号调节
-- ask_user 交互卡片，支持多轮对话
+- 内置 Python 运行时，移植 renpy-mcp 80+ 工具；工具按组渐进加载、上下文自动压缩、过滤设备端不可用工具
+- 三档工具权限预设：**项目全权**（默认，变更前自动快照、可一键回滚）/ **自动修改** / **每次确认**
+- 文件系统工具、LCS 差异卡片、引导 + 排队（steer + queue）、回合回滚
+- ask_user 交互卡片，支持多轮对话；思考 / 正文去重、聊天历史搜索、Markdown 渲染、字号调节
 
-## 多语言支持（本次更新）
-- 6 种语言：跟随系统 / 简体中文 / 繁體中文 / English / 日本語 / Русский，切换即时生效
-- 内置译文：英文约 82%、繁中约 97%、日语俄语约 47%，未命中项回退简体中文
-- 自定义翻译包：导入 / 导出 JSON，覆盖内置译文
-- 用 `t("中文原文")` 包裹即可纳入翻译，支持 `{0}` 占位符
+### 扩展与精选市场
+- 原生 Ren'Py 扩展包：本地 `.zip` / 单个 `.rpy` / 下载链接，安装前静态检查、覆盖前自动备份，可停用、卸载、回滚
+- 官方精选索引仓：[HanHugo/Ren-PyndIDE-extensions](https://github.com/HanHugo/Ren-PyndIDE-extensions)，当前已收录 **MD3 组件库 `com.md3.kit`**（纯 Python 自实现的 Material 3 配色 / 图标 / 控件与 screen 组件）
+- 开发者文档见 [docs/EXTENSIONS.md](docs/EXTENSIONS.md)，清单 Schema 见 [docs/renpy-ext.schema.json](docs/renpy-ext.schema.json)
 
-详细用法见 [I18N_GUIDE.md](I18N_GUIDE.md)。
+### 安全与其他
+- 本地签名密钥云保险箱：GitHub OAuth 登录，备份前用 PBKDF2 + AES-256-GCM 加密，且只允许写入私有仓
+- 更新检查：确定性 ABI 资产选择、SHA-256 与签名证书校验
+- 多语言界面：跟随系统 / 简体中文 / 繁體中文 / English / 日本語 / Русский，切换即时生效；未命中条目回退简体中文；支持导入 / 导出自定义翻译包（详见 [I18N_GUIDE.md](I18N_GUIDE.md)）
+- 内置终端（Termux 终端模拟器）
 
 ## 下载安装
 
-- 最新正式版： [GitHub Releases（latest）](https://github.com/HanHugo/Ren-PyndIDE/releases/latest)
-- 直接下载最新 APK： [RenPyndIDE.apk](https://github.com/HanHugo/Ren-PyndIDE/releases/latest/download/RenPyndIDE.apk)
+- 最新正式版：[GitHub Releases（latest）](https://github.com/HanHugo/Ren-PyndIDE/releases/latest)
+- 直接下载最新 APK：[RenPyndIDE.apk](https://github.com/HanHugo/Ren-PyndIDE/releases/latest/download/RenPyndIDE.apk)
 - 系统要求：Android 8.0（API 26）及以上，**arm64-v8a** 设备。
 - **签名说明（v0.6.1 起）**：v0.6.1 起固定使用统一的发布签名证书，与此前 WorkBuddy 构建的旧包签名不同。覆盖旧包若提示签名冲突，请先备份项目后卸载旧版再安装；从 v0.6.1 开始后续版本可正常覆盖更新。
 
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | 微内核架构、进程拓扑、内核服务、任务模型（JobCenter）、扩展体系契约 |
+| [docs/EXTENSIONS.md](docs/EXTENSIONS.md) | 扩展开发指南：清单字段、目录映射、静态检查、安装 / 卸载、扩展市场 `index.json` 上架流程 |
+| [docs/renpy-ext.schema.json](docs/renpy-ext.schema.json) | `renpy-ext.json` 清单 JSON Schema |
+| [docs/BUILD.md](docs/BUILD.md) | 本地构建与单元测试指南 |
+| [I18N_GUIDE.md](I18N_GUIDE.md) | 多语言与翻译包机制（`t("中文原文")`、翻译包格式） |
+| [CHANGELOG.md](CHANGELOG.md) | 版本更新日志 |
+| [examples/hello-extension](examples/hello-extension) | 最小可安装扩展示例 |
+
 ## 更新日志
 
-各版本完整更新记录见 [CHANGELOG.md](CHANGELOG.md)。最新版：**v0.6.1** —— 统一签名与发布基线治理（debug/release 共用固定签名证书，GitHub Releases 固定单 APK `RenPyndIDE.apk` 自动发布，下载入口从 WorkBuddy 托管页迁至 GitHub，补齐 Gradle Wrapper 并统一 NDK 版本）；当前包含独立 `:game` 进程真实引擎预览与调试器面板（仅 arm64）。
+各版本完整记录见 [CHANGELOG.md](CHANGELOG.md)。当前 `refactor/microkernel` 分支版本号为 `0.6.0.8`（versionCode 34）。
+
+## 许可证
+
+本项目采用 **GNU Affero General Public License v3.0（AGPL-3.0）** 授权，全文见 [LICENSE](LICENSE)。你可以自由使用、修改、分发本软件；若修改后以分发的 APK 或网络服务形式向他人提供，须按 AGPL-3.0 的要求提供对应的完整源代码与许可声明。
+
+第三方组件（Ren'Py 引擎 / SDK、renpy-mcp、CPython、Termux bootstrap、字体、AndroidX 等）遵循各自的许可，App 内「关于 → 开源许可」有完整清单与说明。
 
 ## English
 

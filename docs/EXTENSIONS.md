@@ -181,8 +181,37 @@ https://raw.githubusercontent.com/HanHugo/Ren-PyndIDE-extensions/main/index.json
 - 根节点必须是 JSON 对象，且包含 `extensions` 数组。
 - 每个条目的 `id` 必须匹配 `[A-Za-z0-9_.-]{2,80}`，`downloadUrl` 必须以 `http://` 或 `https://` 开头。
 - `id` 不可重复（先出现者生效，后续重复项忽略）；`name` 为空时回退为 `id`；`version`、`author`、`description`、`category` 缺省按空字符串处理。
-- `downloadUrl` 的下载目标必须是 `.zip`（市场安装路径走 `ExtPackageReader.parseZip`）。文件下载后计算实际 SHA-256，与条目里的 `sha256`（自动转小写比对）不一致会直接拒绝安装；`sha256` 本身必须是 64 位十六进制字符串。
-- 上架动作：把压缩包上传到稳定的直链（推荐 GitHub Release 附件），计算 `sha256`（Linux/macOS 可用 `sha256sum hello.zip` 或 `shasum -a 256 hello.zip`），把条目加入 `index.json` 的 `extensions` 数组并提交到索引仓。
+- `downloadUrl` 的下载目标必须是 `.zip`（市场安装路径走 `ExtPackageReader.parseZip`），单包上限 120 MB。文件下载后计算实际 SHA-256，与条目里的 `sha256`（自动转小写比对）不一致会直接拒绝安装；`sha256` 本身必须是 64 位十六进制字符串。
+- 上架动作：把压缩包上传到稳定的直链（索引仓 `packages/` 目录的 raw 链接，或 GitHub Release 附件），计算 `sha256`（Linux/macOS 可用 `sha256sum hello.zip` 或 `shasum -a 256 hello.zip`），把条目加入 `index.json` 的 `extensions` 数组并提交。
+
+### 官方精选索引仓目录约定
+
+官方索引仓：[HanHugo/Ren-PyndIDE-extensions](https://github.com/HanHugo/Ren-PyndIDE-extensions)（默认分支 `main`）。建议结构：
+
+```text
+Ren-PyndIDE-extensions/
+├── index.json                          # 应用读取的市场索引
+└── packages/
+    └── <id>-<version>.zip              # 上架包本体，downloadUrl 指向其 raw 链接
+```
+
+上架步骤（以 `packages/md3-renpyndide-1.0.0.zip` 为例）：
+
+```bash
+# 1) 计算校验值与大小
+sha256sum md3-renpyndide-1.0.0.zip
+stat -c %s md3-renpyndide-1.0.0.zip
+# 2) 把 zip 放进索引仓 packages/，并更新 index.json 的 extensions 条目
+# 3) 提交并推送 main，App 扩展市场刷新即可看到
+```
+
+### 当前已收录扩展
+
+| id | 名称 | 版本 | 分类 | 说明 |
+|---|---|---|---|---|
+| `com.md3.kit` | MD3 (Material Design 3) 自实现组件库 | 1.0.0 | `ui` | 纯 Python 自实现 CAM16/HCT 配色、扫描线光栅器、SVG 图标光栅器、自绘 Displayable 与 `md3_` screen 组件库；含中文字体资源，`entryRoot = "game"` |
+
+`com.md3.kit` 同时是一个较完整的示例包：包含 Python 模块（`game/md3/*.py`）、脚本入口（`game/md3_*.rpy`）与字体资源（`game/md3/assets/fonts/*.ttf`），可作为带资源目录扩展的参考结构。
 
 ---
 
