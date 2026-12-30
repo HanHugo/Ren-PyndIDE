@@ -170,7 +170,7 @@ fun BuildScreen(
     val fullBuildLogText: () -> String = {
         val f = File(ApkBuilder.workDir(context), "build.log")
         val raw = runCatching { if (f.exists() && f.length() > 0) f.readText() else "" }.getOrDefault("")
-        raw.ifBlank { logs.joinToString("\n") }
+        BuildErrorParser.selectBuildLogForCopy(logs.joinToString("\n"), raw)
     }
     val exportLogLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
@@ -298,7 +298,9 @@ fun BuildScreen(
             building = true
         } catch (e: Exception) {
             building = false
-            messenger.show(e.message ?: t("启动打包失败"), MessageTone.ERROR)
+            val msg = e.message ?: t("启动打包失败")
+            logs.add("启动打包失败：$msg")
+            messenger.show(msg, MessageTone.ERROR)
         }
     }
 

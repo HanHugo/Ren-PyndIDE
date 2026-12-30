@@ -128,21 +128,36 @@ object ApkBuilder {
     ): BuildResult = withContext(Dispatchers.IO) {
         val buildToken = ProcessCancelToken()
         if (!ActiveBuildRegistry.tryAcquire(buildToken)) {
-            return@withContext BuildResult(false, t("已有另一个打包任务正在运行，请先取消或等待其完成"))
+            val busyMsg = t("已有另一个打包任务正在运行，请先取消或等待其完成")
+            onLog(busyMsg)
+            return@withContext BuildResult(false, busyMsg)
         }
+        val runTag = System.currentTimeMillis().toString(36).uppercase()
+        val work = workDir(context).apply { mkdirs() }
+        val logFile = File(work, "build.log")
+        val runHeader = "[build] runTag=$runTag builder=0.6.0.8"
+        logFile.writeText(runHeader + "\n")
+        onLog(runHeader)
+
+        fun earlyFail(msg: String): BuildResult {
+            onLog(msg)
+            runCatching { logFile.appendText(msg + "\n") }
+            return BuildResult(false, msg, logPath = logFile.absolutePath)
+        }
+
         try {
             if (!BuildToolchainInstaller.isInstalled()) {
-                return@withContext BuildResult(false, t("打包工具链未安装，请先在设置中安装"))
+                return@withContext earlyFail(t("打包工具链未安装，请先在设置中安装"))
             }
             if (!TermuxBootstrap.isInstalled(context)) {
-                return@withContext BuildResult(false, t("Termux 环境未安装"))
+                return@withContext earlyFail(t("Termux 环境未安装"))
             }
             val sdkBase = EngineBridge.sdkBase(context)
-                ?: return@withContext BuildResult(false, t("未找到 Ren'Py SDK"))
+                ?: return@withContext earlyFail(t("未找到 Ren'Py SDK"))
             val raptBase = findRaptDir(context)
-                ?: return@withContext BuildResult(false, t("未安装 RAPT 打包工具：请到「设置 → SDK 管理」下载安装 Android 打包工具 RAPT（约 69MB）"))
+                ?: return@withContext earlyFail(t("未安装 RAPT 打包工具：请到「设置 → SDK 管理」下载安装 Android 打包工具 RAPT（约 69MB）"))
             if (!File(raptBase, "buildlib/rapt/build.py").exists()) {
-                return@withContext BuildResult(false, t("RAPT 目录不完整：缺少 buildlib/rapt/build.py"))
+                return@withContext earlyFail(t("RAPT 目录不完整：缺少 buildlib/rapt/build.py"))
             }
 
             // ── Live2D Core 库状态：注入开关 + 内容指纹（参与缓存判定）──
@@ -160,6 +175,7 @@ object ApkBuilder {
                 onLog(t("打包配置与游戏内容均未变化，使用缓存 APK，跳过 Gradle 构建"))
                 onProgress(Stage.FINISH, 100)
                 onLog(t("打包完成（缓存）：{0}（{1} MB）", cached.name, cached.length() / 1024 / 1024))
+                runCatching { logFile.appendText("使用打包缓存，跳过 Gradle 构建：" + cached.absolutePath + "\n") }
                 return@withContext BuildResult(true, t("打包完成（缓存）：{0}", cached.name), cached.absolutePath)
             }
             onLog(t("未命中打包缓存（配置或游戏内容有变化），开始完整打包"))
@@ -177,21 +193,18 @@ object ApkBuilder {
             try {
                 SigningKeys.ensureWritable(context)
             } catch (e: Exception) {
-                return@withContext BuildResult(false, e.message ?: t("签名密钥目录不可写"))
+                return@withContext earlyFail(e.message ?: t("签名密钥目录不可写"))
             }
             if (config.signingMode == "custom") {
                 if (config.keystorePath.isBlank() || !File(config.keystorePath).isFile) {
-                    return@withContext BuildResult(false, t("自定义签名密钥文件不存在，请重新导入"))
+                    return@withContext earlyFail(t("自定义签名密钥文件不存在，请重新导入"))
                 }
                 onLog(t("使用自定义签名密钥：{0}", File(config.keystorePath).name))
             } else {
                 onLog(t("使用应用私有目录默认签名密钥：{0}", SigningKeys.defaultKeystorePath(context)))
             }
 
-            val work = workDir(context)
             val dist = File(work, "dist")
-            val logFile = File(work, "build.log")
-            logFile.writeText("")
             val apkOut = File(project.path, "apk-out").apply { mkdirs() }
 
             onProgress(Stage.PREPARE, 5)

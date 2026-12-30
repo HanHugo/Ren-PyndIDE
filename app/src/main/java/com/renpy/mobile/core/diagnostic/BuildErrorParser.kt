@@ -32,6 +32,20 @@ object BuildErrorParser {
             lower.contains("build failed")
     }
 
+    private val runTagRegex = Regex("""runTag=([A-Z0-9]+)""")
+
+    /**
+     * 复制/导出日志的数据源选择：只有磁盘 build.log 与当前任务日志带同一个 runTag 时才用磁盘全量日志；
+     * 否则一律使用当前任务自己的日志，杜绝预编译失败/提前返回/未重跑时把上一次残留 build.log 当成新错误发出去。
+     */
+    fun selectBuildLogForCopy(uiLog: String, diskLog: String): String {
+        val uiTag = runTagRegex.find(uiLog)?.groupValues?.get(1)
+        val diskTag = runTagRegex.find(diskLog)?.groupValues?.get(1)
+        if (!uiTag.isNullOrEmpty() && uiTag == diskTag) return diskLog
+        if (uiLog.isNotBlank()) return uiLog
+        return diskLog
+    }
+
     /** 优先取打包器已提炼好的摘要块，避免 UI 端重复解析超长日志。 */
     fun fromLogLines(lines: List<String>): List<String> {
         val joined = lines.joinToString("\n")

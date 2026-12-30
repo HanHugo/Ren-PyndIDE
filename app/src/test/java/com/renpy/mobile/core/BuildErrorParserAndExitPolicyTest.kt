@@ -43,6 +43,23 @@ class BuildErrorParserAndExitPolicyTest {
     }
 
     @Test
+    fun copyLogNeverServesStaleDiskLogFromPreviousRun() {
+        val oldDisk = "[build] runTag=OLD123 builder=0.6.0.6\norg.renpy.myfirstgame1: error: resource mipmap/icon_background not found\nrun_build.py line 264"
+        val currentUi = "检查并编译最新脚本…\n编译失败，已中止打包\n旧 icon_background 是假象"
+        val picked = BuildErrorParser.selectBuildLogForCopy(currentUi, oldDisk)
+        assertEquals(currentUi, picked)
+        assertFalse("绝不能混入上一次旧 build.log 的图标报错", picked.contains("line 264"))
+
+        // 同一次运行：UI 与磁盘 runTag 一致时采用磁盘全量日志
+        val matchedDisk = oldDisk.replace("runTag=OLD123", "runTag=NEW999")
+        val matchedUi = "[build] runTag=NEW999 builder=0.6.0.8\n其他 UI 日志"
+        assertEquals(matchedDisk, BuildErrorParser.selectBuildLogForCopy(matchedUi, matchedDisk))
+
+        // UI 完全为空时兜底返回磁盘内容
+        assertEquals(oldDisk, BuildErrorParser.selectBuildLogForCopy("", oldDisk))
+    }
+
+    @Test
     fun realtimeForwardIncludesAaptResourceErrorsAndSkipsRoutineTasks() {
         assertTrue(BuildErrorParser.isBuildErrorLine("org.renpy.myfirstgame1.app-main-27:/mipmap-anydpi-v26/icon.xml:3: error: resource mipmap/icon_background (aka org.renpy.myfirstgame1:mipmap/icon_background) not found."))
         assertTrue(BuildErrorParser.isBuildErrorLine("> Task :app:processReleaseResources FAILED"))
