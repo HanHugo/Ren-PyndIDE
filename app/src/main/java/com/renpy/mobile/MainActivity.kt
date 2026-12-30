@@ -95,13 +95,6 @@ import com.renpy.mobile.ui.theme.expressiveSpatialSpec
 import com.renpy.mobile.ui.theme.rememberSnackbarMessenger
 import com.renpy.mobile.ui.theme.reduceMotion
 import com.renpy.mobile.i18n.t
-import androidx.compose.material3.Scaffold
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import com.renpy.mobile.ui.IdeGlobalNavBar
-import com.renpy.mobile.ui.LocalGlobalPreview
-import com.renpy.mobile.ui.LocalReselectTick
-import com.renpy.mobile.ui.theme.MessageTone
-import androidx.compose.foundation.layout.size
 
 private enum class Stage { SETUP, WELCOME, EXTENSIONS, NEW_PROJECT, EDITOR, SETTINGS, APPEARANCE, DEBUGGER_APPEARANCE, AI_PROVIDERS, AI_PREFERENCES, TERMINAL, MANUAL, BUILD, TRANSLATION_PACKS, ABOUT, ABOUT_LICENSES, ABOUT_CHANNELS, ABOUT_CONTRIBUTION }
 
@@ -406,12 +399,6 @@ private fun AppNav(
     // 标记本次切换是前进还是后退，用于决定动画方向
     var forward by remember { mutableStateOf(true) }
 
-    val topTabStages = remember { listOf(Stage.WELCOME, Stage.EDITOR, Stage.EXTENSIONS, Stage.BUILD, Stage.SETTINGS) }
-    var reselectTick by remember { mutableIntStateOf(0) }
-    val saveableStateHolder = rememberSaveableStateHolder()
-    var globalPreviewRunning by remember { mutableStateOf(false) }
-    var globalPreviewPhase by remember { mutableStateOf("") }
-
     // 编辑器侧栏当前 pane（0 文件树 / 1 AI 助手）提升到导航层持有：
     // 从 AI 面板跳到 AI 偏好/服务商再返回时，EditorScreen 会被 AnimatedContent
     // 销毁重建；状态保存在这里，返回后仍能回到原来的对话界面。
@@ -432,25 +419,13 @@ private fun AppNav(
         }
     }
 
-    // 底部主导航切换：同级目的地不累积返回栈，非首页目的地按系统返回回到「项目」
-    fun switchTab(target: Stage) {
-        if (target == stage) {
-            reselectTick++
-            return
-        }
-        forward = true
-        stack.clear()
-        if (target != Stage.WELCOME) stack.add(Stage.WELCOME)
-        stack.add(target)
-    }
-
     LaunchedEffect(sharedExtImportUri) {
-        if (sharedExtImportUri != null) switchTab(Stage.EXTENSIONS)
+        if (sharedExtImportUri != null) navigate(Stage.EXTENSIONS)
     }
 
     // 打开项目：先在 IO 线程真实扫描项目树、统计源文件，分阶段推进度，
     // 完成后再切到编辑器。这样用户能看到明确的加载反馈，而不会点了没反应。
-    fun openProject(project: ProjectInfo, targetStage: Stage = Stage.EDITOR) {
+    fun openProject(project: ProjectInfo) {
         if (openingProjectName != null) return // 防止连点重复打开
         openingProjectName = project.name
         openProgress = 0f
@@ -485,7 +460,7 @@ private fun AppNav(
             }
             currentProject = project.copy(lastOpenedAt = System.currentTimeMillis())
             openingProjectName = null
-            switchTab(targetStage)
+            navigate(Stage.EDITOR)
         }
     }
 
@@ -518,59 +493,6 @@ private fun AppNav(
     val effectsSpec: FiniteAnimationSpec<Float> =
         expressiveEffectsSpec(reduced, Speed.DEFAULT)
 
-    val previewRunner: () -> Unit = previewRunner@{
-        if (globalPreviewRunning) return@previewRunner
-        val proj = currentProject
-        if (proj == null) {
-            messenger.show(t("请先选择或打开一个项目再预览"), MessageTone.INFO)
-            return@previewRunner
-        }
-        globalPreviewRunning = true
-        globalPreviewPhase = t("正在编译最新脚本…")
-        openScope.launch {
-            val runCompile = suspend {
-                com.renpy.mobile.engine.EngineBridge.compile(
-                    context, proj,
-                    onLog = { _, _ -> },
-                    onProgress = { done, total, _f, phase ->
-                        openScope.launch(Dispatchers.Main) {
-                            globalPreviewPhase = if (total > 0) "$phase ($done/$total)" else phase
-                        }
-                    },
-                )
-            }
-            var result = runCompile()
-            if (!result.success && result.message.contains("NATIVE_CRASH")) {
-                globalPreviewPhase = t("引擎异常退出，正在自动重试一次…")
-                result = runCompile()
-            }
-            if (!result.success) {
-                messenger.show(result.message, MessageTone.ERROR)
-            } else {
-                globalPreviewPhase = t("正在启动游戏预览…")
-                val pr = com.renpy.mobile.engine.PreviewLauncher.launch(context, proj.path, debugEnabled = true)
-                messenger.show(pr.message, if (pr.ok) MessageTone.SUCCESS else MessageTone.ERROR)
-            }
-            globalPreviewRunning = false
-        }
-    }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
-        bottomBar = {
-            if (stage in topTabStages) {
-                IdeGlobalNavBar(
-                    selectedIndex = topTabStages.indexOf(stage),
-                    onSelect = { idx -> switchTab(topTabStages[idx]) },
-                )
-            }
-        },
-    ) { scaffoldPadding ->
-    Box(modifier = Modifier.fillMaxSize().padding(bottom = scaffoldPadding.calculateBottomPadding())) {
-    CompositionLocalProvider(
-        LocalGlobalPreview provides previewRunner,
-        LocalReselectTick provides reselectTick,
-    ) {
     AnimatedContent(
         targetState = stage,
         transitionSpec = {
@@ -586,7 +508,6 @@ private fun AppNav(
         },
         label = "stageNav",
     ) { target ->
-      saveableStateHolder.SaveableStateProvider(key = target.name) {
         when (target) {
             Stage.SETUP -> SetupWizard(onEnter = { navigate(Stage.WELCOME) })
             Stage.WELCOME -> WelcomeScreen(
@@ -625,25 +546,23 @@ private fun AppNav(
                         defaultFontSizeSp = editorFontSize.sp,
                         onBack = { goBack() },
                         onOpenManual = { navigate(Stage.MANUAL) },
-                        onOpenExtensions = { switchTab(Stage.EXTENSIONS) },
-                        onNavigateToBuild = { switchTab(Stage.BUILD) },
+                        onOpenExtensions = { navigate(Stage.EXTENSIONS) },
+                        onNavigateToBuild = { navigate(Stage.BUILD) },
                         onOpenAiProviders = { navigate(Stage.AI_PROVIDERS) },
                         onOpenAiPreferences = { navigate(Stage.AI_PREFERENCES) },
                         sidePane = editorSidePane,
                         onSidePaneChange = { editorSidePane = it },
                     )
                 } else {
-                    ProjectPickFallback(
-                        title = t("选择要编辑的项目"),
-                        onPick = { p -> openProject(p, Stage.EDITOR) },
-                    )
+                    // 兜底：无项目时退回欢迎页
+                    LaunchedEffect(Unit) { goBack() }
                 }
             }
             Stage.EXTENSIONS -> com.renpy.mobile.ui.ExtensionsScreen(
                 initialProject = currentProject,
                 sharedZipUri = sharedExtImportUri,
                 onSharedZipConsumed = onSharedExtImportConsumed,
-                onBack = { if (stack.size > 1) goBack() else switchTab(Stage.WELCOME) },
+                onBack = { goBack() },
             )
             Stage.SETTINGS -> SettingsScreen(
                 onBack = { goBack() },
@@ -698,38 +617,10 @@ private fun AppNav(
                 if (project != null) {
                     BuildScreen(
                         project = project,
-                        onBack = { if (stack.size > 1) goBack() else switchTab(Stage.WELCOME) },
+                        onBack = { goBack() },
                     )
                 } else {
-                    ProjectPickFallback(
-                        title = t("选择要打包的项目"),
-                        onPick = { p -> openProject(p, Stage.BUILD) },
-                    )
-                }
-            }
-        }
-      }
-    }
-    }
-    }
-    }
-
-    if (globalPreviewRunning) {
-        Dialog(onDismissRequest = {}) {
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 28.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(t("正在准备全局预览"), style = MaterialTheme.typography.titleLargeEmphasized)
-                    Spacer(Modifier.height(8.dp))
-                    Text(globalPreviewPhase, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(20.dp))
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    LaunchedEffect(Unit) { goBack() }
                 }
             }
         }
@@ -772,39 +663,6 @@ private fun AppNav(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                     )
-                }
-            }
-        }
-    }
-}
-
-
-@Composable
-private fun ProjectPickFallback(
-    title: String,
-    onPick: (ProjectInfo) -> Unit,
-) {
-    val context = LocalContext.current
-    val projects = remember { ProjectManager.listProjects(context) }
-    Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 48.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineSmallEmphasized)
-        Spacer(Modifier.height(16.dp))
-        if (projects.isEmpty()) {
-            Text(t("还没有项目，请回「项目」标签页新建一个项目。"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            projects.forEach { p ->
-                Surface(
-                    onClick = { onPick(p) },
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).height(56.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                ) {
-                    Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
-                        Text(p.name, style = MaterialTheme.typography.titleMedium)
-                    }
                 }
             }
         }

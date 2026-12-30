@@ -112,15 +112,7 @@ fun ExtensionsScreen(
     var tab by rememberSaveable { mutableIntStateOf(0) } // 0=已安装 1=精选与导入
     val installedListState = rememberLazyListState()
     val marketListState = rememberLazyListState()
-    val reselectTick = LocalReselectTick.current
-    var lastTick by remember { mutableIntStateOf(reselectTick) }
-    LaunchedEffect(reselectTick) {
-        if (reselectTick != lastTick) {
-            lastTick = reselectTick
-            installedListState.scrollToItem(0)
-            marketListState.scrollToItem(0)
-        }
-    }
+
     var installed by remember { mutableStateOf<List<InstalledExtension>>(emptyList()) }
     var loadingInstalled by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -230,7 +222,6 @@ fun ExtensionsScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t("返回"))
                     }
                 },
-                actions = { GlobalPreviewNavAction() },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface,

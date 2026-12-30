@@ -2,51 +2,40 @@ package com.renpy.mobile.ui
 
 import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,19 +46,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.zIndex
-import com.renpy.mobile.core.project.FileSyncPolicy
-import com.renpy.mobile.core.project.ProjectFileStore
-import com.renpy.mobile.core.project.WriteOutcome
-import com.renpy.mobile.core.snapshot.LocalFileSnapshotter
-import com.renpy.mobile.i18n.t
-import com.renpy.mobile.kernel.KernelEngineServices
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.renpy.mobile.engine.EngineBridge
 import com.renpy.mobile.kernel.RenPyKernel
+import com.renpy.mobile.kernel.KernelEngineServices
 import com.renpy.mobile.model.CodeTab
 import com.renpy.mobile.model.FileKind
 import com.renpy.mobile.model.FileNode
@@ -78,23 +64,29 @@ import com.renpy.mobile.model.LogLevel
 import com.renpy.mobile.model.kindOf
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.project.ProjectManager
+import com.renpy.mobile.core.project.ProjectFileStore
+import com.renpy.mobile.core.project.WriteOutcome
+import com.renpy.mobile.core.snapshot.LocalFileSnapshotter
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import com.renpy.mobile.ui.theme.LocalMessenger
 import com.renpy.mobile.ui.theme.MessageTone
+import com.renpy.mobile.ui.theme.expressiveEffectsSpec
+import com.renpy.mobile.ui.theme.reduceMotion
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.renpy.mobile.i18n.t
 
 /**
- * 编辑器 v2（完全重做界面与交互骨架）：
- * - 顶舱：圆角驾驶舱 + 全部文字标签动作；AI 为独立整页界面（覆盖层保留底层编辑器光标/撤销/滚动现场），不再与文件树挤一起。
- * - 文件树：专注文件，含「文件 / 当前大纲」切换、默认隐藏 `.rpyc`/saves/cache（可开关显示）、绝不放 AI 入口；宽屏左栏、窄屏抽屉。
- * - 代码区：圆角代码画布 + 胶囊标签流 + 底部真实代码片段码头 + 真实构建状态 LogPanel（未编译不再亮绿）。
- * - 运行：一键 保存 → 编译 → 直接启动预览，不再弹「预览/打包二选一」对话框。
+ * 编辑器主界面骨架（Expressive）+ 真实文件系统。
+ * - 项目树来自 [ProjectManager.projectTree]，点文件真实读取内容；
+ * - 标签页跟踪真实文件，编辑实时改内存，切换/保存/退出时写回磁盘；
+ * - 布局：智能适配(AUTO) 宽屏双栏、窄屏抽屉；始终抽屉(DRAWER) 全尺寸抽屉。
  */
 @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
 @Composable
@@ -109,70 +101,69 @@ fun EditorScreen(
     onNavigateToBuild: () -> Unit = {},
     onOpenAiProviders: () -> Unit = {},
     onOpenAiPreferences: () -> Unit = {},
+    // 侧栏当前 pane 由外层持有：从 AI 面板跳转到 AI 偏好/服务商再返回时，
+    // EditorScreen 会被 AnimatedContent 销毁重建，若状态存在这里会退回文件树。
     sidePane: Int = 0,
     onSidePaneChange: (Int) -> Unit = {},
 ) {
     val context = LocalContext.current
     val messenger = LocalMessenger.current
+    val reduced = reduceMotion(context)
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = remember { mutableStateListOf<CodeTab>() }
-    val logs = remember { mutableStateListOf<LogEntry>() }
+    var showExitDialog by remember { mutableStateOf(false) }
+    var showQuickTools by remember { mutableStateOf(false) }
     var editorExternalCommand by remember { mutableStateOf<EditorExternalCommand?>(null) }
-    var pendingInsert by remember { mutableStateOf<String?>(null) }
     var pendingErrorJump by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var editorFontSize by remember(defaultFontSizeSp) { mutableFloatStateOf(defaultFontSizeSp) }
-
+    var showLayoutAssistant by remember { mutableStateOf(false) }
+    var showCompileActions by remember { mutableStateOf(false) }
     var compiling by remember { mutableStateOf(false) }
-    var hasCompiled by remember(project.path) { mutableStateOf(false) }
+    // 编译进度：(已编译数, 总数, 当前脚本, 阶段)
     var compileDone by remember { mutableIntStateOf(0) }
     var compileTotal by remember { mutableIntStateOf(0) }
     var compileFile by remember { mutableStateOf("") }
     var compilePhase by remember { mutableStateOf("") }
+    // 字号由编辑器层持有，工具栏菜单与捏合手势共享；初始值来自外观页设置，重置回到该值
+    var editorFontSize by remember(defaultFontSizeSp) { mutableFloatStateOf(defaultFontSizeSp) }
 
-    var showLayoutAssistant by remember { mutableStateOf(false) }
-    var showExitDialog by remember { mutableStateOf(false) }
-    var exitSaving by remember { mutableStateOf(false) }
-    var closeConfirmTab by remember { mutableStateOf<CodeTab?>(null) }
-    var conflictTab by remember { mutableStateOf<CodeTab?>(null) }
-
-    var aiPageOpen by remember(project.path) { mutableStateOf(sidePane == 1) }
-    LaunchedEffect(sidePane) { if (sidePane == 1) aiPageOpen = true }
+    // ── 真实文件系统状态 ──
     var treeVersion by remember { mutableIntStateOf(0) }
-    var rawTree by remember(project.path) { mutableStateOf<List<FileNode>>(emptyList()) }
-    var treeLoaded by remember(project.path) { mutableStateOf(false) }
-    var showArtifacts by remember { mutableStateOf(false) }
-    var treeTab by remember { mutableStateOf(0) } // 0=文件 1=当前大纲
-    val tree = remember(rawTree, showArtifacts) { EditorTreePolicy.filterTree(rawTree, showArtifacts) }
-
-    fun nowTime() = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-    fun addLog(level: LogLevel, msg: String) {
-        logs.add(LogEntry(level, nowTime(), msg))
-    }
-
-    // 文件树后台 IO 加载：不在主线程组合期同步递归扫盘
-    LaunchedEffect(project.path, treeVersion) {
-        rawTree = withContext(Dispatchers.IO) { runCatching { ProjectManager.projectTree(project) }.getOrDefault(emptyList()) }
-        treeLoaded = true
-    }
-
-    // 订阅微内核扩展生命周期：安装/启停扩展后自动刷新文件树
+    val tree = remember(project.path, treeVersion) { ProjectManager.projectTree(project) }
+    // 订阅微内核事件总线：扩展安装/启停/卸载后文件树自动刷新，无需重进编辑器
     DisposableEffect(project.path) {
-        val sub = RenPyKernel.get().events.subscribe(com.renpy.mobile.core.kernel.ExtensionLifecycleEvent::class.java) { ev ->
+        val sub = com.renpy.mobile.kernel.RenPyKernel.get().events.subscribe(
+            com.renpy.mobile.core.kernel.ExtensionLifecycleEvent::class.java,
+        ) { ev ->
             val e = ev as com.renpy.mobile.core.kernel.ExtensionLifecycleEvent
             val same = runCatching { File(e.projectPath).canonicalPath == File(project.path).canonicalPath }.getOrDefault(false)
             if (same) scope.launch(Dispatchers.Main) { treeVersion++ }
         }
         onDispose { sub.cancel() }
     }
+    val tabs = remember { mutableStateListOf<CodeTab>() }
+    val logs = remember { mutableStateListOf<LogEntry>() }
+    // 分块加载：每个标签独立追踪"是否正在加载下一块"，按 path 记录
+    val loadingChunks = remember { mutableStateListOf<String>() }
 
+    fun nowTime() = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+    fun addLog(level: LogLevel, msg: String) {
+        logs.add(LogEntry(level, nowTime(), msg))
+    }
+
+    // 内核原子文件存储与快照（项目根内 canonical 校验、乐观锁、原子替换）
     val fileStore = remember(project.path) { ProjectFileStore(File(project.path)) }
     val snapshots = remember(project.path) { LocalFileSnapshotter(File(project.path, ".renpyndide/snapshots")) }
     val openingPaths = remember { mutableStateListOf<String>() }
+    var conflictTab by remember { mutableStateOf<CodeTab?>(null) }
+
     val MAX_EDITABLE_TEXT_BYTES = 16L * 1024 * 1024
 
+    /**
+     * 在 IO 线程读取完整文本字节并计算同源 SHA-256。
+     * 修复审计 #18：不再只读首块制造 hasMoreLines 半截缓冲，杜绝「内存上半截 + 磁盘尾部」拼接覆盖并发修改。
+     * 读取失败直接抛异常由调用方提示，绝不创建空白可编辑 CodeTab。
+     */
     suspend fun loadTabFromDisk(node: FileNode): Pair<CodeTab, String> = withContext(Dispatchers.IO) {
         val kind = kindOf(node.name)
         if (kind != FileKind.TEXT && kind != FileKind.UNKNOWN) {
@@ -180,20 +171,26 @@ fun EditorScreen(
         }
         val f = File(node.path)
         if (f.length() > MAX_EDITABLE_TEXT_BYTES) {
-            throw IllegalStateException("文件 ${f.length() / 1024 / 1024}MB 超过 16MB 安全编辑上限")
+            throw IllegalStateException("文件 ${f.length() / 1024 / 1024}MB 超过 16MB 安全编辑上限，请用终端工具处理")
         }
         val bytes = f.readBytes()
         val decoded = ProjectFileStore.decode(bytes)
         val hash = ProjectFileStore.sha256Hex(bytes)
-        CodeTab(node.name, decoded.text, node.path, kind = kind, baseHash = hash) to decoded.sourceEncoding
+        CodeTab(
+            node.name, decoded.text, node.path, kind = kind,
+            totalLines = -1, loadedLines = -1, baseHash = hash,
+        ) to decoded.sourceEncoding
     }
 
-    fun openFile(node: FileNode, onOpened: (() -> Unit)? = null) {
+    // 兼容保留回调：标签一律全量加载（hasMoreLines=false），不再分块拼接内存缓冲
+    fun loadMore(tab: CodeTab) { /* no-op: 全文已在 IO 线程一次性载入 */ }
+
+    // 打开文件（去重）：已在标签中则切换；新打开在 IO 协程异步读取，失败只提示日志、不建空白标签。
+    fun openFile(node: FileNode) {
         if (node.path.isEmpty()) return
         val idx = tabs.indexOfFirst { it.path == node.path }
         if (idx >= 0) {
             selectedTab = idx
-            onOpened?.invoke()
             return
         }
         if (node.path in openingPaths) return
@@ -203,16 +200,20 @@ fun EditorScreen(
             openingPaths.remove(node.path)
             val pair = result.getOrNull()
             if (pair != null) {
-                val exist = tabs.indexOfFirst { it.path == pair.first.path }
-                if (exist >= 0) selectedTab = exist
-                else {
-                    tabs.add(pair.first)
+                val loaded = pair.first
+                val enc = pair.second
+                val exist = tabs.indexOfFirst { it.path == loaded.path }
+                if (exist >= 0) {
+                    selectedTab = exist
+                } else {
+                    tabs.add(loaded)
                     selectedTab = tabs.lastIndex
                 }
-                if (pair.second != "binary" && pair.second != "utf-8") {
-                    addLog(LogLevel.INFO, t("已打开 {0}（原编码 {1}，保存后转为 UTF-8）", node.name, pair.second))
+                if (enc != "binary" && enc != "utf-8") {
+                    addLog(LogLevel.INFO, t("已打开 {0}（原编码 {1}，保存后将转为标准 UTF-8）", node.name, enc))
+                } else {
+                    addLog(LogLevel.INFO, t("已打开 {0}", node.name))
                 }
-                onOpened?.invoke()
             } else {
                 val msg = t("无法打开 {0}：{1}", node.name, result.exceptionOrNull()?.message ?: "")
                 addLog(LogLevel.ERROR, msg)
@@ -221,92 +222,66 @@ fun EditorScreen(
         }
     }
 
-    // 默认自动打开 game/script.rpy
-    var autoOpened by remember(project.path) { mutableStateOf(false) }
-    LaunchedEffect(treeLoaded, tree) {
-        if (treeLoaded && !autoOpened) {
-            autoOpened = true
-            val first = findFile(tree, "script.rpy") ?: flattenFiles(tree).firstOrNull { kindOf(it.name) == FileKind.TEXT }
-            if (first != null) openFile(first)
-        }
-    }
-
-    // 磁盘 SHA-256 外部改动自动同步（AI 改盘后干净标签自动刷新）
-    suspend fun reloadCleanTabs(forceAll: Boolean = false) {
-        val openTextTabs = tabs.toList().filter { it.path.isNotEmpty() && (it.kind == FileKind.TEXT || it.kind == FileKind.UNKNOWN) }
-        for (openTab in openTextTabs) {
-            val f = File(openTab.path)
-            val diskHash = withContext(Dispatchers.IO) {
-                if (!f.isFile || f.length() > MAX_EDITABLE_TEXT_BYTES) null
-                else runCatching { ProjectFileStore.sha256Hex(f.readBytes()) }.getOrNull()
-            }
-            if (diskHash == null) continue
-            if (forceAll) {
-                if (!openTab.dirty) {
-                    val fresh = withContext(Dispatchers.IO) {
-                        runCatching { loadTabFromDisk(FileNode(openTab.fileName, false, emptyList(), openTab.path)) }.getOrNull()?.first
-                    }
-                    val idx = tabs.indexOfFirst { it.path == openTab.path }
-                    if (fresh != null && idx >= 0 && !tabs[idx].dirty) tabs[idx] = fresh
-                }
-            } else {
-                when (FileSyncPolicy.decide(diskHash, openTab.baseHash, openTab.dirty)) {
-                    FileSyncPolicy.Action.RELOAD_CLEAN -> {
-                        val fresh = withContext(Dispatchers.IO) {
-                            runCatching { loadTabFromDisk(FileNode(openTab.fileName, false, emptyList(), openTab.path)) }.getOrNull()?.first
-                        }
-                        val idx = tabs.indexOfFirst { it.path == openTab.path }
-                        if (fresh != null && idx >= 0 && !tabs[idx].dirty && tabs[idx].baseHash == openTab.baseHash) tabs[idx] = fresh
-                    }
-                    FileSyncPolicy.Action.NOTIFY_DIRTY_CONFLICT -> {
-                        addLog(LogLevel.WARNING, t("检测到外部修改：{0}（保存时可选择备份覆盖或保留磁盘版）", openTab.fileName))
-                    }
-                    else -> Unit
-                }
-            }
-        }
-    }
+    // 外部改动自动同步：干净标签在 AI/终端改盘后自动刷新内存；脏标签仅提示一次，保存时走冲突弹窗
     val notifiedExternalHash = remember { mutableMapOf<String, String>() }
     LaunchedEffect(project.path) {
         while (true) {
-            delay(3500)
-            val openTextTabs = tabs.toList().filter { it.path.isNotEmpty() && (it.kind == FileKind.TEXT || it.kind == FileKind.UNKNOWN) }
+            kotlinx.coroutines.delay(3500)
+            val openTextTabs = tabs.toList().filter {
+                it.path.isNotEmpty() && (it.kind == FileKind.TEXT || it.kind == FileKind.UNKNOWN)
+            }
             for (openTab in openTextTabs) {
                 val f = File(openTab.path)
                 val diskHash = withContext(Dispatchers.IO) {
                     if (!f.isFile || f.length() > MAX_EDITABLE_TEXT_BYTES) null
                     else runCatching { ProjectFileStore.sha256Hex(f.readBytes()) }.getOrNull()
                 }
-                when (FileSyncPolicy.decide(diskHash, openTab.baseHash, openTab.dirty)) {
-                    FileSyncPolicy.Action.NOTIFY_DIRTY_CONFLICT -> {
+                val action = com.renpy.mobile.core.project.FileSyncPolicy.decide(diskHash, openTab.baseHash, openTab.dirty)
+                when (action) {
+                    com.renpy.mobile.core.project.FileSyncPolicy.Action.UNCHANGED,
+                    com.renpy.mobile.core.project.FileSyncPolicy.Action.DELETED_ON_DISK -> Unit
+                    com.renpy.mobile.core.project.FileSyncPolicy.Action.NOTIFY_DIRTY_CONFLICT -> {
                         val key = diskHash ?: ""
                         if (notifiedExternalHash[openTab.path] != key) {
                             notifiedExternalHash[openTab.path] = key
                             addLog(LogLevel.WARNING, t("检测到外部修改：{0}（你有未保存修改，保存时可选择保留磁盘版或备份后覆盖）", openTab.fileName))
                         }
                     }
-                    FileSyncPolicy.Action.RELOAD_CLEAN -> {
-                        val fresh = withContext(Dispatchers.IO) {
-                            runCatching { loadTabFromDisk(FileNode(openTab.fileName, false, emptyList(), openTab.path)) }.getOrNull()?.first
-                        }
-                        val idx = tabs.indexOfFirst { it.path == openTab.path }
-                        if (fresh != null && idx >= 0 && !tabs[idx].dirty && tabs[idx].baseHash == openTab.baseHash) {
-                            tabs[idx] = fresh
-                            notifiedExternalHash.remove(openTab.path)
+                    com.renpy.mobile.core.project.FileSyncPolicy.Action.RELOAD_CLEAN -> {
+                        val node = FileNode(openTab.fileName, false, emptyList(), openTab.path)
+                        val fresh = withContext(Dispatchers.IO) { runCatching { loadTabFromDisk(node) }.getOrNull()?.first }
+                        if (fresh != null) {
+                            val idx = tabs.indexOfFirst { it.path == openTab.path }
+                            // 二次复核 dirty/baseHash，读取期间用户开始打字则放弃本次覆盖
+                            if (idx >= 0 && !tabs[idx].dirty && tabs[idx].baseHash == openTab.baseHash) {
+                                tabs[idx] = fresh
+                                notifiedExternalHash.remove(openTab.path)
+                            }
                         }
                     }
-                    else -> Unit
                 }
             }
         }
     }
 
+    // 首次进入：自动打开 game/script.rpy（若存在），异步 IO 打开
+    LaunchedEffect(project.path) {
+        val first = findFile(tree, "script.rpy")
+            ?: flattenFiles(tree).firstOrNull { kindOf(it.name) == FileKind.TEXT }
+        if (first != null) openFile(first)
+    }
+
+    /**
+     * 同步在 IO 线程执行一次保存（不在主线程拼大文件/写盘）。
+     * expectedHash 乐观锁：若打开后磁盘被 AI/终端改过，返回 CONFLICT 由 UI 弹窗让用户选择。
+     */
     suspend fun doSaveNow(tab: CodeTab, force: Boolean): String {
         val file = File(tab.path)
         val outcome = withContext(Dispatchers.IO) {
             if (force) snapshots.snapshot(listOf(file))
             fileStore.writeUtf8(file, tab.content, expectedHash = if (force) null else tab.baseHash)
         }
+        // 以下回写 Compose 状态与日志在主线程执行
         return when (val w = outcome) {
             is WriteOutcome.Written -> {
                 val i = tabs.indexOfFirst { it.path == tab.path }
@@ -314,6 +289,7 @@ fun EditorScreen(
                     val cur = tabs[i]
                     tabs[i] = cur.copy(baseHash = w.newHash, dirty = cur.content != tab.content)
                 }
+                addLog(LogLevel.SUCCESS, t("已保存 {0}", tab.fileName))
                 "OK"
             }
             is WriteOutcome.Conflict -> "CONFLICT"
@@ -325,187 +301,112 @@ fun EditorScreen(
     }
 
     fun saveTabAsync(tab: CodeTab, onDone: (Boolean) -> Unit = {}) {
-        if (tab.path.isEmpty() || !tab.dirty) { onDone(true); return }
+        if (tab.path.isEmpty() || !tab.dirty) {
+            onDone(true)
+            return
+        }
         scope.launch {
             val r = runCatching { doSaveNow(tab, force = false) }.getOrDefault("REJECTED:exception")
-            when (r) {
-                "OK" -> onDone(true)
-                "CONFLICT" -> { conflictTab = tab; onDone(false) }
-                else -> { messenger.show(t("保存 {0} 失败", tab.fileName), MessageTone.ERROR); onDone(false) }
+            when {
+                r == "OK" -> onDone(true)
+                r == "CONFLICT" -> {
+                    conflictTab = tab
+                    onDone(false)
+                }
+                else -> {
+                    messenger.show(t("保存 {0} 失败，请查看日志", tab.fileName), MessageTone.ERROR)
+                    onDone(false)
+                }
             }
         }
     }
 
+    // 保存全部脏标签：全部在 IO 线程顺序完成后在主线程回调，编译/打包入口据此等待落盘结果。
     fun saveAll(onDone: (Boolean) -> Unit = {}) {
+        val dirtyTabs = tabs.filter { it.dirty && it.path.isNotEmpty() }
+        if (dirtyTabs.isEmpty()) {
+            onDone(true)
+            return
+        }
         scope.launch {
             var allOk = true
-            for (tab in tabs.filter { it.dirty && it.path.isNotEmpty() }) {
+            for (tab in dirtyTabs) {
+                // 已不在标签列表或已变干净则跳过
                 val latest = tabs.firstOrNull { it.path == tab.path } ?: continue
                 if (!latest.dirty) continue
                 val r = runCatching { doSaveNow(latest, force = false) }.getOrDefault("REJECTED:exception")
-                if (r == "CONFLICT") { allOk = false; conflictTab = latest; break }
-                else if (r != "OK") allOk = false
+                if (r == "CONFLICT") {
+                    allOk = false
+                    conflictTab = latest
+                    break
+                } else if (r != "OK") {
+                    allOk = false
+                }
             }
             onDone(allOk)
         }
     }
 
-    fun closeTabAt(idx: Int) {
-        if (idx !in tabs.indices) return
-        tabs.removeAt(idx)
-        selectedTab = selectedTab.coerceIn(0, (tabs.lastIndex).coerceAtLeast(0))
-    }
-
-    /** 运行：保存 → 编译 → 直接预览（不弹二选一）。 */
-    fun runPreviewFlow() {
-        if (compiling) return
-        saveAll { savedOk ->
-            if (!savedOk) {
-                messenger.show(t("有文件尚未保存成功，请先处理保存冲突"), MessageTone.WARNING)
-            } else {
-                compiling = true
-                compileDone = 0
-                compileTotal = 0
-                compileFile = ""
-                compilePhase = t("准备编译环境")
-                logs.clear()
-                scope.launch {
-                    val compileSvc = RenPyKernel.services.require(KernelEngineServices.Compile)
-                    try {
-                        val result = compileSvc.compile(
-                            project = project,
-                            onLog = { level, msg -> addLog(level, msg) },
-                            onProgress = { done, total, file, phase ->
-                                compileDone = done; compileTotal = total; compileFile = file; compilePhase = phase
-                            },
-                        )
-                        hasCompiled = true
-                        messenger.show(result.message, if (result.success) MessageTone.SUCCESS else MessageTone.ERROR)
-                        if (result.success) {
-                            addLog(LogLevel.SUCCESS, t("编译通过，正在启动游戏预览…"))
-                            val previewSvc = RenPyKernel.services.require(KernelEngineServices.Preview)
-                            val r = previewSvc.launch(projectPath = project.path, debugEnabled = true)
-                            withContext(Dispatchers.Main) {
-                                messenger.show(r.message, if (r.ok) MessageTone.SUCCESS else MessageTone.ERROR)
-                                if (r.detail.isNotBlank()) addLog(LogLevel.INFO, r.detail)
-                            }
-                        }
-                    } catch (t: Throwable) {
-                        hasCompiled = true
-                        addLog(LogLevel.ERROR, t("编译异常：{0}", t.message ?: ""))
-                    } finally {
-                        compiling = false
-                    }
-                }
-            }
-        }
-    }
-
-    /** AI 代码插回当前编辑器光标：切回编辑器页并插入，光标移到插入内容末尾。 */
-    fun insertCodeFromAi(code: String) {
-        val textToInsert = if (code.endsWith("\n")) code else code + "\n"
-        aiPageOpen = false
-        onSidePaneChange(0)
-        val cur = tabs.getOrNull(selectedTab)
-        if (cur != null && (cur.kind == FileKind.TEXT || cur.kind == FileKind.UNKNOWN)) {
-            pendingInsert = textToInsert
-            messenger.show(t("已插入到 {0} 光标处", cur.fileName), MessageTone.SUCCESS)
-        } else {
-            // 当前未开文本标签（或在看图片）：打开第一个 .rpy 后插入
-            val target = flattenFiles(tree).firstOrNull { it.name == "script.rpy" }
-                ?: flattenFiles(tree).firstOrNull { kindOf(it.name) == FileKind.TEXT }
-            if (target != null) {
-                openFile(target) { pendingInsert = textToInsert }
-            } else {
-                pendingInsert = null
-                messenger.show(t("项目里还没有 .rpy 文件，请先在文件树新建脚本"), MessageTone.WARNING)
-            }
-        }
-    }
-
+    // ── 布局计算 ──
     val activity = LocalContext.current as Activity
     val windowSize = calculateWindowSizeClass(activity)
-    val useDualPane = editorLayout == EditorLayout.AUTO && windowSize.widthSizeClass != WindowWidthSizeClass.Compact
-    val currentTab = tabs.getOrNull(selectedTab)
-    val dirtyCount = tabs.count { it.dirty }
-    val isTextTab = currentTab == null || currentTab.kind == FileKind.TEXT || currentTab.kind == FileKind.UNKNOWN
+    val useDualPane = editorLayout == EditorLayout.AUTO &&
+        windowSize.widthSizeClass != WindowWidthSizeClass.Compact
+    // 侧栏宽度：文件树占 0.72，AI 助手占 0.94（对话/表格需要更大空间）。
+    // 关键：宽度不做逐帧动画。宽度变化会让 AI 消息 LazyColumn 每一帧重新测量所有
+    // Markdown span，这是切换卡顿的主因之一。改为离散切换，过渡感由 pane 的
+    // alpha/位移 180ms 动画承担，视觉依旧顺滑但零重测量抖动。
+    val drawerRatio = if (sidePane == 1) 0.94f else 0.72f
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp
+    val drawerWidth = (screenWidthDp * drawerRatio).dp
+    // 不可见 pane 整体平移到屏幕外：这样它既保留在组合中（状态/测量不丢，
+    // 切回不卡顿），又完全不参与命中测试——不会拦截可见 pane 的点击，
+    // 也不会出现「点击穿透到下层 pane」的问题。graphicsLayer 的平移会连续
+    // 跟随 aiProgress，切换动画平滑；同时该平移也反映到命中测试（移出即不拦截）。
+    val offscreenPx = with(androidx.compose.ui.platform.LocalDensity.current) { screenWidthDp.dp.toPx() }
+    // 双栏模式下侧栏也随 pane 变化：AI 助手给更宽的固定宽度。
+    val dualPaneWidth = if (sidePane == 1) 420.dp else 280.dp
 
-    LaunchedEffect(pendingErrorJump, currentTab?.path) {
-        val pj = pendingErrorJump
-        if (pj != null && currentTab?.path == pj.first) {
-            pendingErrorJump = null
-            editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.JUMP_TO_LINE, pj.second)
+    val toggleDrawer: () -> Unit = {
+        scope.launch {
+            if (drawerState.isOpen) drawerState.close() else drawerState.open()
         }
     }
 
-    BackHandler(enabled = aiPageOpen) {
-        aiPageOpen = false
-        onSidePaneChange(0)
-    }
-    BackHandler(enabled = !aiPageOpen) {
-        when {
-            !useDualPane && drawerState.isOpen -> scope.launch { drawerState.close() }
-            dirtyCount > 0 -> showExitDialog = true
-            else -> onBack()
-        }
+    BackHandler(enabled = true) {
+        showExitDialog = !showExitDialog
     }
 
-    // ── 弹窗：退出 / 外部冲突 / 脏标签关闭确认 ──
     if (showExitDialog) {
         ExitProjectDialog(
-            onDismiss = { if (!exitSaving) showExitDialog = false },
+            onDismiss = { showExitDialog = false },
             onSaveExit = {
-                exitSaving = true
                 saveAll { ok ->
-                    exitSaving = false
-                    if (ok) { showExitDialog = false; onBack() }
-                    else messenger.show(t("存在未保存成功的文件，请处理后再退出"), MessageTone.WARNING)
+                    if (ok) {
+                        showExitDialog = false
+                        onBack()
+                    } else {
+                        messenger.show(t("存在未保存成功的文件，请处理后再退出"), MessageTone.WARNING)
+                    }
                 }
             },
-            onDiscardExit = { showExitDialog = false; onBack() },
             projectName = project.name,
-            dirtyCount = dirtyCount,
-            saving = exitSaving,
         )
     }
 
-    closeConfirmTab?.let { target ->
-        AlertDialog(
-            onDismissRequest = { closeConfirmTab = null },
-            title = { Text(t("关闭「{0}」？", target.fileName)) },
-            text = { Text(t("这个文件有尚未保存的更改。")) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val tRef = target
-                    closeConfirmTab = null
-                    saveTabAsync(tRef) { ok -> if (ok) { val i = tabs.indexOfFirst { it.path == tRef.path }; if (i >= 0) closeTabAt(i) } }
-                }) { Text(t("保存并关闭")) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        val p = target.path
-                        closeConfirmTab = null
-                        val i = tabs.indexOfFirst { it.path == p }
-                        if (i >= 0) closeTabAt(i)
-                    }) { Text(t("不保存"), color = MaterialTheme.colorScheme.error) }
-                    TextButton(onClick = { closeConfirmTab = null }) { Text(t("取消")) }
-                }
-            },
-        )
-    }
-
-    conflictTab?.let { currentConflict ->
+    // 外部修改冲突弹窗：不拿编辑器缓存盲盖磁盘
+    val currentConflict = conflictTab
+    if (currentConflict != null) {
         AlertDialog(
             onDismissRequest = { conflictTab = null },
             title = { Text(t("文件已被外部修改")) },
-            text = { Text(t("「{0}」在你编辑期间被 AI 或终端改过。直接保存会覆盖那些改动。", currentConflict.fileName)) },
+            text = { Text(t("「{0}」在你打开后被 AI 或终端改动过。直接保存会覆盖那些改动，你希望怎么处理？", currentConflict.fileName)) },
             confirmButton = {
                 TextButton(onClick = {
                     conflictTab = null
                     scope.launch {
                         val r = runCatching { doSaveNow(currentConflict, force = true) }.getOrDefault("REJECTED")
-                        if (r == "OK") messenger.show(t("已备份原盘版本并保存"), MessageTone.SUCCESS)
+                        if (r == "OK") messenger.show(t("已备份原盘版本并保存 {0}", currentConflict.fileName), MessageTone.SUCCESS)
                         else messenger.show(t("覆盖保存失败"), MessageTone.ERROR)
                     }
                 }) { Text(t("备份后覆盖")) }
@@ -514,464 +415,428 @@ fun EditorScreen(
                 TextButton(onClick = {
                     conflictTab = null
                     scope.launch {
-                        val fresh = withContext(Dispatchers.IO) {
-                            runCatching { loadTabFromDisk(FileNode(currentConflict.fileName, false, emptyList(), currentConflict.path)) }.getOrNull()?.first
-                        }
+                        val node = FileNode(currentConflict.fileName, false, emptyList(), currentConflict.path)
+                        val fresh = withContext(Dispatchers.IO) { runCatching { loadTabFromDisk(node) } }.getOrNull()?.first
                         val idx = tabs.indexOfFirst { it.path == currentConflict.path }
-                        if (fresh != null && idx >= 0) tabs[idx] = fresh
+                        if (fresh != null && idx >= 0) {
+                            tabs[idx] = fresh
+                            messenger.show(t("已重新加载磁盘最新内容"), MessageTone.INFO)
+                        }
                     }
                 }) { Text(t("保留磁盘版")) }
             },
         )
     }
 
-    // ── 文件树面板（专注文件 + 当前大纲，绝不含 AI 入口）──
-    val treePaneContent: @Composable (Boolean) -> Unit = { inModalDrawer ->
-        Column(modifier = Modifier.fillMaxSize().then(if (inModalDrawer) Modifier.statusBarsPadding() else Modifier)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(t("项目文件"), style = MaterialTheme.typography.titleMediumEmphasized,
-                    fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                IconButton(onClick = { showArtifacts = !showArtifacts }, modifier = Modifier.size(40.dp)) {
-                    Icon(
-                        Icons.Filled.FilterList,
-                        contentDescription = t(if (showArtifacts) "隐藏 .rpyc 编译产物" else "显示 .rpyc 编译产物"),
-                        tint = if (showArtifacts) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (inModalDrawer) {
-                    IconButton(onClick = { scope.launch { drawerState.close() } }, modifier = Modifier.size(40.dp)) {
-                        Icon(Icons.Filled.Close, t("收起文件树"))
+    // 编译成功后：预览 / 打包 二选一（M3 Expressive 选择卡）
+    if (showCompileActions) {
+        CompileActionsDialog(
+            onDismiss = { showCompileActions = false },
+            onPreview = {
+                showCompileActions = false
+                scope.launch {
+                    // 默认带调试器，方便预览异常时抓取日志定位问题
+                    val previewSvc = RenPyKernel.services.require(KernelEngineServices.Preview)
+                    val r = previewSvc.launch(projectPath = project.path, debugEnabled = true)
+                    withContext(Dispatchers.Main) {
+                        messenger.show(r.message, if (r.ok) MessageTone.SUCCESS else MessageTone.ERROR,
+                            duration = SnackbarDuration.Long)
+                        if (r.detail.isNotBlank()) addLog(LogLevel.INFO, r.detail)
                     }
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterChip(selected = treeTab == 0, onClick = { treeTab = 0 },
-                    label = { Text(t("文件")) }, modifier = Modifier.weight(1f))
-                FilterChip(selected = treeTab == 1, onClick = { treeTab = 1 },
-                    label = { Text(t("当前大纲")) }, modifier = Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(4.dp))
-            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                if (treeTab == 0) {
-                    ProjectTree(
+            },
+            onBuild = {
+                showCompileActions = false
+                saveAll { ok -> if (ok) onNavigateToBuild() }
+            },
+        )
+    }
+
+    val currentTab = tabs.getOrNull(selectedTab)
+    LaunchedEffect(pendingErrorJump, currentTab?.path) {
+        val pj = pendingErrorJump
+        if (pj != null && currentTab?.path == pj.first) {
+            pendingErrorJump = null
+            editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.JUMP_TO_LINE, pj.second)
+        }
+    }
+
+    // 侧边面板：顶部内容随底部导航切换（文件树 / AI 助手），底部为 M3 NavigationBar。
+    // 两个页面同属「项目工作台」上下文，是同级视图，符合 M3 对 NavigationBar 的定位。
+    val treeContent: @Composable () -> Unit = {
+        // 应用启用了 edge-to-edge，内容会绘制到状态栏下面；侧栏必须自己避开状态栏，
+        // 否则顶部标题（含 AI 助手标题栏）会和状态栏时间/电量重叠。
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            // 文件树 / AI 助手切换：两个 pane 常驻组合，仅用 alpha + 位移动画切换显隐。
+            // 关键：绝不能用 Crossfade/Events 销毁重建 AiAssistantPanel——那会让它所有
+            // remember 状态丢失，每次切换都重新从磁盘加载历史 + 重新解析上千个 Markdown span，
+            // 这正是「反复切 AI 助手卡顿」的根因。常驻后切换零重建、零重解析。
+            // 面板切换进度：用的是 effects spring（damping 1.0，平滑无回弹），
+            // 依据 m3-expressive 技能 motion.md——面板/导航切换属功能性动效，
+            // 不应像 hero 交互那样 overshoot 分散注意力。
+            val aiProgress by animateFloatAsState(
+                targetValue = if (sidePane == 1) 1f else 0f,
+                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                label = "aiPaneProgress",
+            )
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                // ── 文件树 pane（progress=0 可见）──
+                // 不可见时整体移出屏幕（offset），彻底退出命中测试。既保留组合状态
+                // （切回不重建、LazyColumn 不重测量），又不会拦截/穿透可见 pane 的点击。
+                Column(modifier = Modifier.fillMaxSize()
+                    .zIndex(if (sidePane == 0) 1f else 0f)
+                    .graphicsLayer {
+                        alpha = 1f - aiProgress
+                        translationX = -aiProgress * offscreenPx
+                    }) {
+                    Text(
+                        text = t("项目文件"),
+                        style = MaterialTheme.typography.titleMediumEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                    )
+                    HorizontalDivider()
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        ProjectTree(
+                            project = project,
+                            nodes = tree,
+                            selectedPath = currentTab?.path ?: "",
+                            onFileClick = { openFile(it) },
+                            onTreeChanged = { treeVersion++ },
+                        )
+                    }
+                }
+                // ── AI 助手 pane（progress=1 可见）——常驻，状态不丢失 ──
+                Box(modifier = Modifier.fillMaxSize()
+                    .zIndex(if (sidePane == 1) 1f else 0f)
+                    .graphicsLayer {
+                        alpha = aiProgress
+                        translationX = (1f - aiProgress) * offscreenPx
+                    }) {
+                    AiAssistantPanel(
                         project = project,
-                        nodes = tree,
-                        selectedPath = currentTab?.path ?: "",
-                        onFileClick = { node ->
-                            openFile(node)
-                            if (inModalDrawer) scope.launch { drawerState.close() }
-                        },
-                        onTreeChanged = { treeVersion++ },
+                        modifier = Modifier.fillMaxSize(),
+                        onOpenSettings = onOpenAiProviders,
+                        onOpenPreferences = onOpenAiPreferences,
                     )
-                } else {
-                    val outline = remember(currentTab?.content, treeTab) {
-                        currentTab?.takeIf { it.kind == FileKind.TEXT || it.kind == FileKind.UNKNOWN }
-                            ?.let { EditorTreePolicy.outline(it.content) } ?: emptyList()
-                    }
-                    if (outline.isEmpty()) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(t("当前文件暂无 label / screen / menu 大纲"),
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            // 底部导航：文件树 / AI 助手
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp,
+            ) {
+                NavigationBarItem(
+                    selected = sidePane == 0,
+                    onClick = { onSidePaneChange(0) },
+                    icon = { Icon(Icons.Filled.Folder, contentDescription = null) },
+                    label = { Text(t("文件树")) },
+                    alwaysShowLabel = true,
+                )
+                NavigationBarItem(
+                    selected = sidePane == 1,
+                    onClick = { onSidePaneChange(1) },
+                    icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null) },
+                    label = { Text(t("AI 助手")) },
+                    alwaysShowLabel = true,
+                )
+            }
+        }
+    }
+
+    // 编辑区
+    val editorContent: @Composable () -> Unit = {
+        Scaffold(
+            topBar = {
+                AppToolbar(
+                    drawerOpen = drawerState.isOpen,
+                    onToggleDrawer = if (useDualPane) { {} } else toggleDrawer,
+                    quickToolsOpen = showQuickTools,
+                    onToggleQuickTools = { showQuickTools = !showQuickTools },
+                    onToggleLayoutAssistant = {
+                        // 打开布局助手前先保存当前文件，确保解析器读到最新脚本
+                        saveAll { ok ->
+                            if (ok) {
+                                showLayoutAssistant = true
+                                addLog(LogLevel.INFO, t("布局助手已打开"))
+                            } else {
+                                messenger.show(t("有文件尚未保存成功，请先处理保存冲突"), MessageTone.WARNING)
+                            }
                         }
-                    } else {
-                        LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 6.dp)) {
-                            items(outline, key = { "${it.kind}_${it.line}_${it.name}" }) { item ->
-                                Surface(
-                                    onClick = {
-                                        editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.JUMP_TO_LINE, item.line)
-                                        if (inModalDrawer) scope.launch { drawerState.close() }
-                                    },
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                    modifier = Modifier.fillMaxWidth(),
-                                ) {
-                                    Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 11.dp),
-                                        verticalAlignment = Alignment.CenterVertically) {
-                                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-                                            Text(item.kind, style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(item.name, style = MaterialTheme.typography.bodyMedium,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                        Text("L${item.line}", style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    },
+                    onOpenManual = onOpenManual,
+                    onOpenExtensions = onOpenExtensions,
+                    onOpenFind = { editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.OPEN_FIND) },
+                    onOpenGoToLine = { editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.OPEN_GOTO) },
+                    onZoomIn = { editorFontSize = (editorFontSize + 1f).coerceAtMost(EDITOR_MAX_FONT_SP) },
+                    onZoomOut = { editorFontSize = (editorFontSize - 1f).coerceAtLeast(EDITOR_MIN_FONT_SP) },
+                    onResetFont = { editorFontSize = defaultFontSizeSp },
+                    onSave = {
+                        val tab = currentTab
+                        when {
+                            tab == null ->
+                                messenger.show(t("没有打开的文件"), MessageTone.WARNING)
+                            !tab.dirty ->
+                                messenger.show(t("「{0}」没有未保存的更改", tab.fileName), MessageTone.INFO)
+                            else -> {
+                                saveTabAsync(tab) { ok ->
+                                    if (ok) messenger.show(t("已保存 {0}", tab.fileName), MessageTone.SUCCESS)
+                                }
+                            }
+                        }
+                    },
+                    compiling = compiling,
+                    onCancelCompile = {
+                        if (!compiling) return@AppToolbar
+                        addLog(LogLevel.WARNING, t("正在取消编译…"))
+                        val cs = RenPyKernel.services.find(KernelEngineServices.Compile)
+                        if (cs != null) cs.cancelActive() else com.renpy.mobile.engine.CompileService.cancel(context)
+                        messenger.show(t("已请求取消编译"), MessageTone.INFO)
+                    },
+                    onBuild = {
+                        // 进入打包界面前先保存，避免打包到旧脚本
+                        saveAll { ok ->
+                            if (ok) onNavigateToBuild()
+                            else messenger.show(t("有文件尚未保存成功，请先处理保存冲突"), MessageTone.WARNING)
+                        }
+                    },
+                    building = false,
+                    onRun = {
+                        if (compiling) return@AppToolbar
+                        saveAll { savedOk ->
+                            if (!savedOk) {
+                                messenger.show(t("有文件尚未保存成功，请先处理保存冲突"), MessageTone.WARNING)
+                            } else {
+                                compiling = true
+                                // 重置进度显示
+                                compileDone = 0
+                                compileTotal = 0
+                                compileFile = ""
+                                compilePhase = t("准备编译环境")
+                                // 清空上次日志：否则上轮的错误会被计入本次，
+                                // 导致编译成功后胶囊仍显示"构建失败"（或反之）。
+                                logs.clear()
+                                // 编译前先保存全部脏文件，保证编译器读到的是最新脚本
+                                saveAll()
+                                scope.launch {
+                                    // 统一走微内核 CompileEngineService（互斥域 engine.compile 防并发编译互杀子进程）
+                                    val compileSvc = RenPyKernel.services.require(KernelEngineServices.Compile)
+                                    try {
+                                        val result = compileSvc.compile(
+                                            project = project,
+                                            onLog = { level, msg -> addLog(level, msg) },
+                                            onProgress = { done, total, file, phase ->
+                                                compileDone = done
+                                                compileTotal = total
+                                                compileFile = file
+                                                compilePhase = phase
+                                            },
+                                        )
+                                        messenger.show(
+                                            result.message,
+                                            if (result.success) MessageTone.SUCCESS else MessageTone.ERROR,
+                                        )
+                                        if (result.success) showCompileActions = true
+                                    } finally {
+                                        compiling = false
                                     }
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-    }
-
-    val toggleDrawer: () -> Unit = { scope.launch { if (drawerState.isOpen) drawerState.close() else drawerState.open() } }
-
-    // ── 编辑器主骨架（AI 独立整页覆盖在下层，销毁与否不影响编辑器现场）──
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (useDualPane) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                Surface(
-                    modifier = Modifier.width(288.dp).fillMaxHeight(),
-                    shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    tonalElevation = 1.dp,
-                ) { treePaneContent(false) }
-                EditorMainColumn(
-                    modifier = Modifier.weight(1f).fillMaxSize(),
-                    project = project,
-                    currentTab = currentTab,
-                    selectedTab = selectedTab,
-                    tabs = tabs,
-                    dirtyCount = dirtyCount,
-                    compiling = compiling,
-                    hasCompiled = hasCompiled,
-                    logs = logs,
-                    darkTheme = darkTheme,
-                    editorFontSize = editorFontSize,
-                    editorExternalCommand = editorExternalCommand,
-                    pendingInsert = pendingInsert,
-                    showDrawerButton = false,
-                    drawerOpen = false,
-                    compileDone = compileDone,
-                    compileTotal = compileTotal,
-                    compileFile = compileFile,
-                    compilePhase = compilePhase,
-                    onSelectTab = { selectedTab = it },
-                    onCloseTab = { idx ->
-                        val target = tabs.getOrNull(idx) ?: return@EditorMainColumn
-                        if (target.dirty) closeConfirmTab = target else closeTabAt(idx)
-                    },
-                    onBack = { if (dirtyCount > 0) showExitDialog = true else onBack() },
-                    onToggleDrawer = toggleDrawer,
-                    onToggleAi = { aiPageOpen = true; onSidePaneChange(1) },
-                    onSaveCurrent = {
-                        val tab = currentTab
-                        if (tab == null) messenger.show(t("没有打开的文件"), MessageTone.INFO)
-                        else saveTabAsync(tab) { ok -> if (ok) messenger.show(t("已保存 {0}", tab.fileName), MessageTone.SUCCESS) }
-                    },
-                    onRun = { runPreviewFlow() },
-                    onCancelCompile = {
-                        if (compiling) {
-                            val cs = RenPyKernel.services.find(KernelEngineServices.Compile)
-                            if (cs != null) cs.cancelActive() else com.renpy.mobile.engine.CompileService.cancel(context)
-                            addLog(LogLevel.WARNING, t("正在取消编译…"))
-                        }
-                    },
-                    onFind = { editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.OPEN_FIND) },
-                    onGoTo = { editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.OPEN_GOTO) },
-                    onLayoutAssistant = {
-                        saveAll { ok ->
-                            if (ok) showLayoutAssistant = true
-                            else messenger.show(t("请先处理保存冲突"), MessageTone.WARNING)
-                        }
-                    },
-                    onOpenManual = onOpenManual,
-                    onOpenExtensions = onOpenExtensions,
-                    onBuild = { saveAll { ok -> if (ok) onNavigateToBuild() else messenger.show(t("请先处理保存冲突"), MessageTone.WARNING) } },
-                    onCodeChange = { newText ->
-                        val idx = selectedTab
-                        if (idx in tabs.indices) tabs[idx] = tabs[idx].copy(content = newText, dirty = true)
-                    },
-                    onFontSizeChange = { editorFontSize = it.coerceIn(EDITOR_MIN_FONT_SP, EDITOR_MAX_FONT_SP) },
-                    onExternalCommandConsumed = { editorExternalCommand = null },
-                    onInsertConsumed = { pendingInsert = null },
-                    onSnippetInsert = { text -> pendingInsert = text },
-                    onLocateLog = { entry ->
-                        if (entry.file.isNotBlank()) {
-                            pendingErrorJump = entry.file to entry.line.coerceAtLeast(1)
-                            openFile(FileNode(entry.file.substringAfterLast('/'), false, emptyList(), entry.file))
-                        } else messenger.show(t("该日志没有关联源文件位置"), MessageTone.INFO)
                     },
                 )
-            }
-        } else {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = {
-                    Surface(
-                        modifier = Modifier.width(320.dp).fillMaxHeight(),
-                        shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) { treePaneContent(true) }
-                },
+            },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = padding.calculateTopPadding()),
             ) {
-                EditorMainColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    project = project,
-                    currentTab = currentTab,
-                    selectedTab = selectedTab,
+                TabBar(
                     tabs = tabs,
-                    dirtyCount = dirtyCount,
-                    compiling = compiling,
-                    hasCompiled = hasCompiled,
-                    logs = logs,
-                    darkTheme = darkTheme,
-                    editorFontSize = editorFontSize,
-                    editorExternalCommand = editorExternalCommand,
-                    pendingInsert = pendingInsert,
-                    showDrawerButton = true,
-                    drawerOpen = drawerState.isOpen,
-                    compileDone = compileDone,
-                    compileTotal = compileTotal,
-                    compileFile = compileFile,
-                    compilePhase = compilePhase,
-                    onSelectTab = { selectedTab = it },
-                    onCloseTab = { idx ->
-                        val target = tabs.getOrNull(idx) ?: return@EditorMainColumn
-                        if (target.dirty) closeConfirmTab = target else closeTabAt(idx)
-                    },
-                    onBack = { if (dirtyCount > 0) showExitDialog = true else onBack() },
-                    onToggleDrawer = toggleDrawer,
-                    onToggleAi = { aiPageOpen = true; onSidePaneChange(1) },
-                    onSaveCurrent = {
-                        val tab = currentTab
-                        if (tab == null) messenger.show(t("没有打开的文件"), MessageTone.INFO)
-                        else saveTabAsync(tab) { ok -> if (ok) messenger.show(t("已保存 {0}", tab.fileName), MessageTone.SUCCESS) }
-                    },
-                    onRun = { runPreviewFlow() },
-                    onCancelCompile = {
-                        if (compiling) {
-                            val cs = RenPyKernel.services.find(KernelEngineServices.Compile)
-                            if (cs != null) cs.cancelActive() else com.renpy.mobile.engine.CompileService.cancel(context)
-                            addLog(LogLevel.WARNING, t("正在取消编译…"))
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it },
+                    onClose = { idx ->
+                        if (idx in tabs.indices) {
+                            val target = tabs[idx]
+                            val closeNow = {
+                                val i = tabs.indexOfFirst { it.path == target.path }
+                                if (i >= 0) {
+                                    tabs.removeAt(i)
+                                    selectedTab = selectedTab.coerceAtMost((tabs.lastIndex).coerceAtLeast(0))
+                                }
+                            }
+                            if (!target.dirty || target.path.isEmpty()) {
+                                closeNow()
+                            } else {
+                                // 脏标签先落盘，只有保存成功才关闭标签（杜绝点关闭丢稿）
+                                saveTabAsync(target) { ok ->
+                                    if (ok) closeNow()
+                                    else messenger.show(t("保存失败，标签未关闭"), MessageTone.WARNING)
+                                }
+                            }
                         }
-                    },
-                    onFind = { editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.OPEN_FIND) },
-                    onGoTo = { editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.OPEN_GOTO) },
-                    onLayoutAssistant = {
-                        saveAll { ok ->
-                            if (ok) showLayoutAssistant = true
-                            else messenger.show(t("请先处理保存冲突"), MessageTone.WARNING)
-                        }
-                    },
-                    onOpenManual = onOpenManual,
-                    onOpenExtensions = onOpenExtensions,
-                    onBuild = { saveAll { ok -> if (ok) onNavigateToBuild() else messenger.show(t("请先处理保存冲突"), MessageTone.WARNING) } },
-                    onCodeChange = { newText ->
-                        val idx = selectedTab
-                        if (idx in tabs.indices) tabs[idx] = tabs[idx].copy(content = newText, dirty = true)
-                    },
-                    onFontSizeChange = { editorFontSize = it.coerceIn(EDITOR_MIN_FONT_SP, EDITOR_MAX_FONT_SP) },
-                    onExternalCommandConsumed = { editorExternalCommand = null },
-                    onInsertConsumed = { pendingInsert = null },
-                    onSnippetInsert = { text -> pendingInsert = text },
-                    onLocateLog = { entry ->
-                        if (entry.file.isNotBlank()) {
-                            pendingErrorJump = entry.file to entry.line.coerceAtLeast(1)
-                            openFile(FileNode(entry.file.substringAfterLast('/'), false, emptyList(), entry.file))
-                        } else messenger.show(t("该日志没有关联源文件位置"), MessageTone.INFO)
                     },
                 )
-            }
-        }
+                HorizontalDivider()
 
-        // 布局助手：编辑/预览真实解析器回写（与 AI 独立页互斥显示）
-        if (showLayoutAssistant && currentTab != null && !aiPageOpen) {
-            LayoutAssistantSheet(
-                project = project,
-                currentFilePath = currentTab.path,
-                onDismiss = { showLayoutAssistant = false },
-                onApplyCode = { newCode ->
-                    val idx = tabs.indexOfFirst { it.path == currentTab.path }
-                    if (idx >= 0) tabs[idx] = tabs[idx].copy(content = newCode, dirty = true)
-                    scope.launch {
-                        val h = withContext(Dispatchers.IO) { runCatching { fileStore.hashOf(File(currentTab.path)) }.getOrNull() }
-                        val i2 = tabs.indexOfFirst { it.path == currentTab.path }
-                        if (i2 >= 0) tabs[i2] = tabs[i2].copy(baseHash = h)
+                // 上下分区：编辑器占满剩余空间，构建状态栏在底部独立占位。
+                // 旧的 Box 叠加方案里 CodeEditor 用 fillMaxSize() 铺满整个 Box，
+                // 底部胶囊/展开抽屉必然压在代码最后几行上。改成 Column 后两者互不重叠。
+                Column(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        if (currentTab != null) {
+                            when (currentTab.kind) {
+                                FileKind.IMAGE -> ImageViewer(
+                                    path = currentTab.path,
+                                    fileName = currentTab.fileName,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                FileKind.AUDIO -> AudioViewer(
+                                    path = currentTab.path,
+                                    fileName = currentTab.fileName,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                FileKind.KEYSTORE -> KeystoreViewer(
+                                    path = currentTab.path,
+                                    fileName = currentTab.fileName,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                else -> CodeEditor(
+                                    code = currentTab.content,
+                                    onCodeChange = { newText ->
+                                        tabs[selectedTab] = currentTab.copy(content = newText, dirty = true)
+                                    },
+                                    darkTheme = darkTheme,
+                                    fontSizeSp = editorFontSize,
+                                    onFontSizeChange = { editorFontSize = it },
+                                    modifier = Modifier.fillMaxSize(),
+                                    totalLines = currentTab.totalLines,
+                                    loadedLines = currentTab.loadedLines,
+                                    loadingMore = currentTab.path in loadingChunks,
+                                    onLoadMore = { loadMore(currentTab) },
+                                    filePath = currentTab.path,
+                                    externalCommand = editorExternalCommand,
+                                    onExternalCommandConsumed = { editorExternalCommand = null },
+                                )
+                            }
+                        } else {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text(t("从左侧项目树打开一个文件"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
                     }
-                },
-                onToast = { msg -> addLog(LogLevel.INFO, msg); messenger.show(msg, MessageTone.INFO) },
-            )
-        }
 
-        // AI 独立整页界面：盖在编辑器上方（不透明背景），底层 CodeEditor 不被销毁，光标/撤销栈/滚动完整保留
-        if (aiPageOpen) {
-            Surface(
-                modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding().zIndex(20f),
-                color = MaterialTheme.colorScheme.background,
-            ) {
-                AiAssistantPanel(
-                    project = project,
-                    modifier = Modifier.fillMaxSize(),
-                    onOpenSettings = onOpenAiProviders,
-                    onOpenPreferences = onOpenAiPreferences,
-                    standalone = true,
-                    onClose = { aiPageOpen = false; onSidePaneChange(0) },
-                    onInsertCode = { code -> insertCodeFromAi(code) },
-                    onFilesExternallyChanged = {
-                        treeVersion++
-                        scope.launch { reloadCleanTabs(forceAll = true) }
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun EditorMainColumn(
-    modifier: Modifier,
-    project: ProjectInfo,
-    currentTab: CodeTab?,
-    selectedTab: Int,
-    tabs: List<CodeTab>,
-    dirtyCount: Int,
-    compiling: Boolean,
-    hasCompiled: Boolean,
-    logs: MutableList<LogEntry>,
-    darkTheme: Boolean,
-    editorFontSize: Float,
-    editorExternalCommand: EditorExternalCommand?,
-    pendingInsert: String?,
-    showDrawerButton: Boolean,
-    drawerOpen: Boolean,
-    compileDone: Int,
-    compileTotal: Int,
-    compileFile: String,
-    compilePhase: String,
-    onSelectTab: (Int) -> Unit,
-    onCloseTab: (Int) -> Unit,
-    onBack: () -> Unit,
-    onToggleDrawer: () -> Unit,
-    onToggleAi: () -> Unit,
-    onSaveCurrent: () -> Unit,
-    onRun: () -> Unit,
-    onCancelCompile: () -> Unit,
-    onFind: () -> Unit,
-    onGoTo: () -> Unit,
-    onLayoutAssistant: () -> Unit,
-    onOpenManual: () -> Unit,
-    onOpenExtensions: () -> Unit,
-    onBuild: () -> Unit,
-    onCodeChange: (String) -> Unit,
-    onFontSizeChange: (Float) -> Unit,
-    onExternalCommandConsumed: () -> Unit,
-    onInsertConsumed: () -> Unit,
-    onSnippetInsert: (String) -> Unit,
-    onLocateLog: (LogEntry) -> Unit,
-) {
-    Column(modifier = modifier.statusBarsPadding().imePadding().background(MaterialTheme.colorScheme.background)) {
-        AppToolbar(
-            projectName = project.name,
-            dirtyCount = dirtyCount,
-            compiling = compiling,
-            showDrawerButton = showDrawerButton,
-            onToggleDrawer = onToggleDrawer,
-            onBack = onBack,
-            onToggleAi = onToggleAi,
-            onSave = onSaveCurrent,
-            onRun = onRun,
-            onCancelCompile = onCancelCompile,
-            onFind = onFind,
-            onGoTo = onGoTo,
-            onLayoutAssistant = onLayoutAssistant,
-            onOpenManual = onOpenManual,
-            onOpenExtensions = onOpenExtensions,
-            onBuild = onBuild,
-        )
-        TabBar(
-            tabs = tabs,
-            selectedIndex = selectedTab,
-            onSelect = onSelectTab,
-            onClose = onCloseTab,
-            modifier = Modifier.padding(horizontal = 6.dp),
-        )
-        // 圆角代码画布
-        Surface(
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp, vertical = 4.dp),
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-        ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                if (currentTab != null) {
-                    when (currentTab.kind) {
-                        FileKind.IMAGE -> ImageViewer(path = currentTab.path, fileName = currentTab.fileName, modifier = Modifier.fillMaxSize())
-                        FileKind.AUDIO -> AudioViewer(path = currentTab.path, fileName = currentTab.fileName, modifier = Modifier.fillMaxSize())
-                        FileKind.KEYSTORE -> KeystoreViewer(path = currentTab.path, fileName = currentTab.fileName, modifier = Modifier.fillMaxSize())
-                        else -> CodeEditor(
-                            code = currentTab.content,
-                            onCodeChange = onCodeChange,
-                            darkTheme = darkTheme,
-                            fontSizeSp = editorFontSize,
-                            onFontSizeChange = onFontSizeChange,
-                            modifier = Modifier.fillMaxSize(),
-                            filePath = currentTab.path,
-                            pendingInsert = pendingInsert,
-                            onInsertConsumed = onInsertConsumed,
-                            externalCommand = editorExternalCommand,
-                            onExternalCommandConsumed = onExternalCommandConsumed,
+                    // 日志面板只在代码类文件显示，媒体查看器不叠加
+                    if (currentTab == null || currentTab.kind == FileKind.TEXT || currentTab.kind == FileKind.UNKNOWN) {
+                        LogPanel(
+                            logs = if (logs.isEmpty()) defaultLogs() else logs,
+                            compiling = compiling,
+                            compileDone = compileDone,
+                            compileTotal = compileTotal,
+                            compileFile = compileFile,
+                            compilePhase = compilePhase,
+                            onClear = { logs.clear() },
+                            onLocate = { entry ->
+                                if (entry.file.isNotBlank()) {
+                                    pendingErrorJump = entry.file to entry.line.coerceAtLeast(1)
+                                    val node = FileNode(
+                                        name = entry.file.substringAfterLast('/'),
+                                        isDirectory = false,
+                                        path = entry.file,
+                                    )
+                                    openFile(node)
+                                    addLog(LogLevel.INFO, t("正在定位到 {0}:{1}", node.name, entry.line.coerceAtLeast(1)))
+                                } else {
+                                    messenger.show(t("该日志没有关联源文件位置"), MessageTone.INFO)
+                                }
+                            },
                         )
                     }
-                } else {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Filled.FolderOpen, null, Modifier.size(44.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(10.dp))
-                            Text(t("从项目文件树选择一个 .rpy 脚本开始编辑"),
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (showDrawerButton) {
-                                Spacer(Modifier.height(12.dp))
-                                FilledTonalButton(onClick = onToggleDrawer) { Text(t("打开文件树")) }
-                            }
-                        }
-                    }
                 }
             }
-        }
 
-        // 代码码头：真实 Ren'Py 片段一键插入光标（媒体文件不显示）
-        if (currentTab != null && (currentTab.kind == FileKind.TEXT || currentTab.kind == FileKind.UNKNOWN)) {
+            // 布局助手：解析 rpy 布局并可视化编辑（ModalBottomSheet overlay）
+            if (showLayoutAssistant && currentTab != null) {
+                LayoutAssistantSheet(
+                    project = project,
+                    currentFilePath = currentTab.path,
+                    onDismiss = { showLayoutAssistant = false },
+                    onApplyCode = { newCode ->
+                        // 布局助手回写了当前打开的文件：同步内存标签 + 标记脏，并刷新磁盘哈希防止误判外部冲突
+                        val idx = tabs.indexOfFirst { it.path == currentTab.path }
+                        if (idx >= 0) {
+                            tabs[idx] = tabs[idx].copy(content = newCode, dirty = true)
+                        }
+                        scope.launch {
+                            val h = withContext(Dispatchers.IO) { runCatching { fileStore.hashOf(currentTab.path.let { File(it) }) }.getOrNull() }
+                            val i2 = tabs.indexOfFirst { it.path == currentTab.path }
+                            if (i2 >= 0) tabs[i2] = tabs[i2].copy(baseHash = h)
+                        }
+                    },
+                    onToast = { msg ->
+                        addLog(LogLevel.INFO, msg)
+                        messenger.show(msg, MessageTone.INFO)
+                    },
+                )
+            }
+
+        }
+    }
+
+    // 抽屉打开时把代码区模糊并压暗，形成"焦点转移到侧边面板"的层次感（双栏模式无需模糊）。
+    // 模糊/压暗属于效果属性，走 effects spring（damping 1.0 不回弹）；Reduce Motion 时 snap。
+    val drawerFocus by animateFloatAsState(
+        targetValue = if (!useDualPane && drawerState.isOpen) 1f else 0f,
+        animationSpec = expressiveEffectsSpec(reduced),
+        label = "drawerFocus",
+    )
+    val codeBlur = drawerFocus * 9f
+
+    if (useDualPane) {
+        Row(modifier = Modifier.fillMaxSize()) {
             Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.width(dualPaneWidth).fillMaxSize(),
+                shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shadowElevation = 4.dp,
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                treeContent()
+            }
+            Column(modifier = Modifier.weight(1f).fillMaxSize()) {
+                editorContent()
+            }
+        }
+    } else {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = {
+                Surface(
+                    modifier = Modifier.width(drawerWidth).fillMaxSize(),
+                    shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shadowElevation = 8.dp,
                 ) {
-                    EditorTreePolicy.SNIPPETS.forEach { (label, insert) ->
-                        Surface(
-                            onClick = { onSnippetInsert(insert) },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier.height(32.dp),
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 11.dp)) {
-                                Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                    }
+                    treeContent()
+                }
+            },
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.fillMaxSize().blur(codeBlur.dp)) {
+                    editorContent()
+                }
+                // 半透明压暗层：让代码区退到后景，抽屉更有"浮起"感。alpha 与模糊同步。
+                if (drawerFocus > 0.001f) {
+                    Box(
+                        modifier = Modifier.fillMaxSize()
+                            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f * drawerFocus)),
+                    )
                 }
             }
         }
-
-        // 底部日志状态胶囊（静态高度切换展开列表，遵循 Mali GPU 不加高度动画约束；未编译不亮绿）
-        LogPanel(
-            logs = logs,
-            modifier = Modifier,
-            compiling = compiling,
-            compileDone = compileDone,
-            compileTotal = compileTotal,
-            compileFile = compileFile,
-            compilePhase = compilePhase,
-            onClear = { logs.clear() },
-            onLocate = onLocateLog,
-            hasCompiled = hasCompiled,
-        )
     }
 }
-
 
 /** 在项目树中按文件名找第一个匹配文件。 */
 private fun findFile(nodes: List<FileNode>, name: String): FileNode? {
@@ -982,9 +847,14 @@ private fun findFile(nodes: List<FileNode>, name: String): FileNode? {
     return null
 }
 
+/** 拍平所有文件节点。 */
 private fun flattenFiles(nodes: List<FileNode>): List<FileNode> = buildList {
     nodes.forEach { n ->
         if (!n.isDirectory) add(n)
         else addAll(flattenFiles(n.children))
     }
 }
+
+private fun defaultLogs() = listOf(
+    LogEntry(LogLevel.INFO, t("现在"), t("项目已加载，可以开始编辑")),
+)

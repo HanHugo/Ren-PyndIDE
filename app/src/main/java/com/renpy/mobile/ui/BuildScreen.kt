@@ -310,7 +310,6 @@ fun BuildScreen(
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t("返回"))
                     }
                 },
-                actions = { com.renpy.mobile.ui.GlobalPreviewNavAction() },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             )
         },

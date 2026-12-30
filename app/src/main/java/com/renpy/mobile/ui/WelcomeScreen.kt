@@ -75,7 +75,6 @@ import java.util.Date
 import java.util.Locale
 import com.renpy.mobile.i18n.t
 import com.renpy.mobile.ui.theme.roundedShape
-import androidx.compose.foundation.layout.statusBars
 
 /**
  * 欢迎 / 项目主页 —— Material 3 Expressive 视觉改造。
@@ -138,20 +137,11 @@ fun WelcomeScreen(
             )
         }
 
-        val homeScroll = rememberScrollState()
-        val reselectTick = com.renpy.mobile.ui.LocalReselectTick.current
-        var lastTick by remember { mutableIntStateOf(reselectTick) }
-        LaunchedEffect(reselectTick) {
-            if (reselectTick != lastTick) {
-                lastTick = reselectTick
-                homeScroll.animateScrollTo(0)
-            }
-        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .verticalScroll(homeScroll)
+                .windowInsetsPadding(WindowInsets.systemBars)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp),
         ) {
             Spacer(Modifier.height(16.dp))
@@ -160,8 +150,6 @@ fun WelcomeScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BrandMark(modifier = Modifier.size(42.dp))
                 Spacer(Modifier.weight(1f))
-                GlobalPreviewButton()
-                Spacer(Modifier.width(8.dp))
                 PressScale(onClick = onOpenManual) { CircleTool(Icons.Filled.MenuBook) }
                 Spacer(Modifier.width(8.dp))
                 PressScale(onClick = onOpenTerminal) { CircleTool(Icons.Filled.Terminal) }

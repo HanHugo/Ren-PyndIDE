@@ -1,165 +1,238 @@
 package com.renpy.mobile.ui
 
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuOpen
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.renpy.mobile.ui.theme.IdeShapes
 import com.renpy.mobile.i18n.t
+import androidx.compose.material.icons.filled.FindInPage
+import androidx.compose.material.icons.filled.Numbers
 
 /**
- * 编辑器 v2 圆角顶舱：全部核心动作带明确文字标签、可横向滑动，不再藏一排含义模糊的裸图标。
- * 包含：返回、文件抽屉（窄屏）、AI 独立页入口（带文字胶囊）、保存、运行/停止、查找、跳行、布局助手、手册/扩展。
+ * 顶部工具栏（Expressive）：
+ * - 左：项目树开关
+ * - 右：手册 / 布局助手（占位）/ 扳手（弹出快捷菜单：查找替换/跳行/手册/字号）/ 保存 / 运行（无背景 CTA）
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppToolbar(
-    projectName: String,
-    dirtyCount: Int = 0,
-    compiling: Boolean = false,
-    showDrawerButton: Boolean = true,
-    onToggleDrawer: () -> Unit = {},
-    onBack: () -> Unit = {},
-    onToggleAi: () -> Unit = {},
-    onSave: () -> Unit = {},
-    onRun: () -> Unit = {},
-    onCancelCompile: () -> Unit = {},
-    onFind: () -> Unit = {},
-    onGoTo: () -> Unit = {},
-    onLayoutAssistant: () -> Unit = {},
+    drawerOpen: Boolean,
+    onToggleDrawer: () -> Unit,
+    quickToolsOpen: Boolean = false,
+    onToggleQuickTools: () -> Unit = {},
+    onToggleLayoutAssistant: () -> Unit = {},
     onOpenManual: () -> Unit = {},
     onOpenExtensions: () -> Unit = {},
+    onOpenFind: () -> Unit = {},
+    onOpenGoToLine: () -> Unit = {},
+    onZoomIn: () -> Unit = {},
+    onZoomOut: () -> Unit = {},
+    onResetFont: () -> Unit = {},
+    onRun: () -> Unit = {},
+    onCancelCompile: () -> Unit = {},
+    compiling: Boolean = false,
     onBuild: () -> Unit = {},
+    building: Boolean = false,
+    onSave: () -> Unit = {},
 ) {
-    Surface(
-        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        tonalElevation = 1.dp,
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Filled.ArrowBack, t("退出编辑器"), Modifier.size(20.dp))
+    TopAppBar(
+        title = {},
+        navigationIcon = {
+            IconButton(onClick = onToggleDrawer) {
+                Icon(
+                    imageVector = if (drawerOpen) Icons.AutoMirrored.Filled.MenuOpen else Icons.Filled.Menu,
+                    contentDescription = t("项目树"),
+                )
             }
-            if (showDrawerButton) {
-                IconButton(onClick = onToggleDrawer, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Filled.Menu, t("项目文件树"), Modifier.size(20.dp))
-                }
+        },
+        actions = {
+            // 手册：打开应用内离线手册
+            IconButton(onClick = onOpenManual) {
+                Icon(
+                    Icons.Filled.MenuBook,
+                    contentDescription = t("手册"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Spacer(Modifier.width(2.dp))
-
-            Row(
-                modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                // AI 独立界面入口：高亮主色胶囊，明确文字标签
-                Button(
-                    onClick = onToggleAi,
-                    shape = CircleShape,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(40.dp),
-                ) {
-                    Icon(Icons.Filled.AutoAwesome, null, Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(t("AI 助手"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                }
-
-                FilledTonalButton(
-                    onClick = onSave,
-                    shape = CircleShape,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                    modifier = Modifier.height(40.dp),
-                ) {
-                    Icon(Icons.Filled.Save, null, Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (dirtyCount > 0) t("保存 ($dirtyCount)") else t("保存"), style = MaterialTheme.typography.labelLarge)
-                }
-
-                if (compiling) {
-                    Button(
-                        onClick = onCancelCompile,
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer),
-                        shape = CircleShape,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier.height(40.dp),
+            // 布局助手：可视化面板编辑
+            IconButton(onClick = onToggleLayoutAssistant) {
+                Icon(
+                    Icons.Filled.Dashboard,
+                    contentDescription = t("布局助手"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            // 扳手：锚定一个竖向弹出菜单，展开时高亮
+            Box {
+                IconButton(onClick = onToggleQuickTools) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (quickToolsOpen) MaterialTheme.colorScheme.secondaryContainer
+                                else androidx.compose.ui.graphics.Color.Transparent,
+                            ),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(Icons.Filled.Stop, null, Modifier.size(15.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(t("停止编译"), style = MaterialTheme.typography.labelLarge)
+                        Icon(
+                            Icons.Filled.Build,
+                            contentDescription = if (quickToolsOpen) t("收起快捷栏") else t("展开快捷栏"),
+                            tint = if (quickToolsOpen) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
+                }
+                QuickToolsMenu(
+                    expanded = quickToolsOpen,
+                    onDismiss = onToggleQuickTools,
+                    onZoomIn = onZoomIn,
+                    onZoomOut = onZoomOut,
+                    onResetFont = onResetFont,
+                    onOpenExtensions = onOpenExtensions,
+                    onOpenFind = onOpenFind,
+                    onOpenGoToLine = onOpenGoToLine,
+                )
+            }
+            // 打包：把游戏打成 Android APK
+            IconButton(onClick = onBuild, enabled = !building && !compiling) {
+                if (building) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 } else {
-                    Button(
-                        onClick = onRun,
-                        shape = CircleShape,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier.height(40.dp),
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, null, Modifier.size(16.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text(t("运行"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    }
+                    Icon(
+                        Icons.Filled.Android,
+                        contentDescription = t("打包 APK"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
-
-                CockpitTextChip(t("查找"), onFind, leading = {
-                    Icon(Icons.Filled.Search, null, Modifier.size(14.dp))
-                })
-                CockpitTextChip(t("跳行"), onGoTo)
-                CockpitTextChip(t("布局"), onLayoutAssistant)
-                CockpitTextChip(t("打包"), onBuild)
-                CockpitTextChip(t("扩展"), onOpenExtensions)
-                CockpitTextChip(t("手册"), onOpenManual)
             }
-        }
-    }
+            Spacer(Modifier.width(4.dp))
+            // 保存：写回当前文件
+            IconButton(onClick = onSave) {
+                Icon(
+                    Icons.Filled.Save,
+                    contentDescription = t("保存"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            // 运行/编译：无背景 CTA；编译中变成「停止」按钮，点击可取消编译
+            IconButton(onClick = if (compiling) onCancelCompile else onRun) {
+                if (compiling) {
+                    Icon(
+                        Icons.Filled.Stop,
+                        contentDescription = t("取消编译"),
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(24.dp),
+                    )
+                } else {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = t("运行"),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(26.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+        },
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+    )
 }
 
+/** 扳手锚定的竖向快捷菜单：手册、扩展、真实查找替换 / 跳行 / 字号缩放。 */
 @Composable
-private fun CockpitTextChip(label: String, onClick: () -> Unit, leading: (@Composable () -> Unit)? = null) {
-    TextButton(
-        onClick = onClick,
-        shape = CircleShape,
-        modifier = Modifier.height(40.dp),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
+private fun QuickToolsMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onZoomIn: () -> Unit,
+    onZoomOut: () -> Unit,
+    onResetFont: () -> Unit,
+    onOpenExtensions: () -> Unit = {},
+    onOpenFind: () -> Unit = {},
+    onOpenGoToLine: () -> Unit = {},
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        // 命令面板圆角对齐 M3 CornerMedium token（shape 为 DropdownMenu 稳定参数）
+        shape = IdeShapes.Medium,
     ) {
-        if (leading != null) {
-            leading()
-            Spacer(Modifier.width(4.dp))
-        }
-        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        DropdownMenuItem(
+            text = { Text(t("Ren’Py 扩展")) },
+            leadingIcon = { Icon(Icons.Filled.Extension, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            onClick = { onOpenExtensions(); onDismiss() },
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+        DropdownMenuItem(
+            text = { Text(t("查找 / 替换")) },
+            leadingIcon = { Icon(Icons.Filled.FindInPage, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            onClick = { onOpenFind(); onDismiss() },
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+        DropdownMenuItem(
+            text = { Text(t("跳转到行")) },
+            leadingIcon = { Icon(Icons.Filled.Numbers, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            onClick = { onOpenGoToLine(); onDismiss() },
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+        Spacer(Modifier.height(6.dp))
+        DropdownMenuItem(
+            text = { Text(t("放大字号")) },
+            leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            onClick = { onZoomIn(); onDismiss() },
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+        DropdownMenuItem(
+            text = { Text(t("缩小字号")) },
+            leadingIcon = { Icon(Icons.Filled.Remove, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            onClick = { onZoomOut(); onDismiss() },
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
+        DropdownMenuItem(
+            text = { Text(t("重置字号")) },
+            leadingIcon = { Icon(Icons.Filled.RestartAlt, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            onClick = { onResetFont(); onDismiss() },
+            modifier = Modifier.padding(vertical = 2.dp),
+        )
     }
 }
