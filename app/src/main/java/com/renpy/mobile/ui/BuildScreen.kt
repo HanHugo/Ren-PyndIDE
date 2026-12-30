@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -65,12 +66,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.renpy.mobile.core.diagnostic.BuildErrorParser
 import com.renpy.mobile.engine.ApkAssets
 import com.renpy.mobile.engine.ApkBuilder
 import com.renpy.mobile.engine.SigningKeys
@@ -155,6 +159,38 @@ fun BuildScreen(
     }
     var lastObservedJobId by remember { mutableStateOf<String?>(initialJob?.id) }
     var handledTerminalJobId by rememberSaveable { mutableStateOf(initialJob?.takeIf { !it.isActive }?.id) }
+    var lastFailureMsg by remember {
+        mutableStateOf(
+            initialJob?.takeIf { !it.isActive && (it.state == JobState.FAILED || it.state == JobState.TIMED_OUT) }
+                ?.message.orEmpty()
+        )
+    }
+    val clipboard = LocalClipboardManager.current
+
+    val fullBuildLogText: () -> String = {
+        val f = File(ApkBuilder.workDir(context), "build.log")
+        val raw = runCatching { if (f.exists() && f.length() > 0) f.readText() else "" }.getOrDefault("")
+        raw.ifBlank { logs.joinToString("\n") }
+    }
+    val exportLogLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch(Dispatchers.IO) {
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use {
+                        it.write(fullBuildLogText().toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("无法写入所选位置")
+                }.isSuccess
+                withContext(Dispatchers.Main) {
+                    messenger.show(
+                        if (ok) t("完整构建日志已导出") else t("导出日志失败"),
+                        if (ok) MessageTone.SUCCESS else MessageTone.ERROR,
+                    )
+                }
+            }
+        }
+    }
 
     // 页面只订阅内核 JobCenter 快照与日志；切换页面/旋转重进不会丢打包进度与日志。
     LaunchedEffect(Unit) {
@@ -168,24 +204,35 @@ fun BuildScreen(
                 if (job.id != lastObservedJobId) {
                     lastObservedJobId = job.id
                     logs.clear()
+                    if (job.isActive) {
+                        lastFailureMsg = ""
+                        apkPath = null
+                    }
                 }
                 if (job.stage.isNotBlank()) stage = job.stage
                 progress = job.progress.coerceIn(0f, 1f)
                 val jl = pkgService.logsFor(job.id)
                 if (jl.size != logs.size || jl.lastOrNull() != logs.lastOrNull()) {
                     logs.clear()
-                    logs.addAll(jl.takeLast(300))
+                    logs.addAll(jl.takeLast(10000))
                 }
                 if (!job.isActive && handledTerminalJobId != job.id) {
                     handledTerminalJobId = job.id
                     when (job.state) {
                         JobState.SUCCEEDED -> {
+                            lastFailureMsg = ""
                             if (job.payload.isNotBlank()) apkPath = job.payload
                             showCompleteDialog = true
                             messenger.show(job.message.ifEmpty { t("打包完成") }, MessageTone.SUCCESS, SnackbarDuration.Long)
                         }
-                        JobState.CANCELLED -> messenger.show(t("打包已取消"), MessageTone.WARNING)
-                        else -> messenger.show(job.message.ifEmpty { t("打包失败") }, MessageTone.ERROR, SnackbarDuration.Long)
+                        JobState.CANCELLED -> {
+                            lastFailureMsg = ""
+                            messenger.show(t("打包已取消"), MessageTone.WARNING)
+                        }
+                        else -> {
+                            lastFailureMsg = job.message.ifEmpty { t("打包失败") }
+                            messenger.show(lastFailureMsg.lineSequence().first().take(120), MessageTone.ERROR, SnackbarDuration.Long)
+                        }
                     }
                 }
             }
@@ -201,7 +248,7 @@ fun BuildScreen(
 
     fun addLog(s: String) {
         logs.add(s)
-        while (logs.size > 300) logs.removeAt(0)
+        while (logs.size > 10000) logs.removeAt(0)
     }
 
     fun currentBuildConfig(live2d: Boolean) = ApkBuilder.BuildConfig(
@@ -245,6 +292,7 @@ fun BuildScreen(
         progress = 0f
         logs.clear()
         apkPath = null
+        lastFailureMsg = ""
         try {
             pkgService.startBuild(project, currentBuildConfig(live2d))
             building = true
@@ -601,7 +649,7 @@ fun BuildScreen(
                         Spacer(Modifier.height(8.dp))
                         LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(12.dp))
-                        LogBox(logs, title = t("构建日志"))
+                        LogBox(logs, title = t("构建日志"), fullLines = logs, onExport = { exportLogLauncher.launch("RenPyndIDE-build.log") })
                         Spacer(Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = {
@@ -613,6 +661,58 @@ fun BuildScreen(
                         ) {
                             Text(t("取消打包（终止全部子进程）"))
                         }
+                        Spacer(Modifier.height(24.dp))
+                    }
+                }
+
+                lastFailureMsg.isNotBlank() -> {
+                    val displayErrors = remember(logs.size, lastFailureMsg, logs.lastOrNull()) {
+                        BuildErrorParser.fromLogLines(logs).ifEmpty { listOf(lastFailureMsg) }
+                    }
+                    Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = roundedShape(16.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(t("打包失败原因"), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
+                                Spacer(Modifier.height(8.dp))
+                                SelectionContainer {
+                                    Text(
+                                        text = displayErrors.joinToString("\n"),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                Spacer(Modifier.height(14.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            clipboard.setText(AnnotatedString(fullBuildLogText()))
+                                            messenger.show(t("完整构建日志已复制"), MessageTone.SUCCESS)
+                                        },
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                    ) { Text(t("复制完整日志"), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                    Button(
+                                        onClick = { exportLogLauncher.launch("RenPyndIDE-build.log") },
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                    ) { Text(t("导出 build.log"), maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        LogBox(
+                            logs,
+                            title = t("构建日志"),
+                            fullLines = logs,
+                            onExport = { exportLogLauncher.launch("RenPyndIDE-build.log") },
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Button(
+                            onClick = { doBuild() },
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                        ) { Text(t("重新打包")) }
                         Spacer(Modifier.height(24.dp))
                     }
                 }
@@ -668,7 +768,7 @@ fun BuildScreen(
                             }
                         }
                         Spacer(Modifier.height(16.dp))
-                        LogBox(logs, title = t("构建日志"))
+                        LogBox(logs, title = t("构建日志"), fullLines = logs, onExport = { exportLogLauncher.launch("RenPyndIDE-build.log") })
                         Spacer(Modifier.height(24.dp))
                     }
                 }

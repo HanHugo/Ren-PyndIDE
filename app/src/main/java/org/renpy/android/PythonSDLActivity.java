@@ -131,19 +131,17 @@ public class PythonSDLActivity extends SDLActivity {
                 "    except Exception:\n" +
                 "        pass\n" +
                 "_rp_sys.excepthook = _rp_excepthook\n" +
-                "# === 兼容性垫片（真凶⑦）：脚本 `import renpy` 污染 store 导致 renpy.* 全失效 ===\n" +
-                "# 官方 minstore.py 把 store.renpy 绑为 renpy.exports（含 music/Displayable 等数百 API）。\n" +
-                "# 但脚本若在 init python 顶层写 `import renpy`，会把 store.renpy 覆盖成顶层 renpy 包；\n" +
-                "# 该包本身不含这些 API → 官方 00mixers/00start 等脚本相继 AttributeError →\n" +
-                "# 错误屏幕渲染再抛错 → 进程退出（表现为“启动 1 秒后闪退”）。\n" +
-                "# 用 PEP562 模块级 __getattr__ 把顶层包缺失属性按需转发到 renpy.exports：\n" +
-                "# 正常绑定(renpy.exports)不走这里；被污染(顶层包)时也能正确解析。不改任何现有 API。\n" +
+                "# === renpy 顶层 API 绑定固化（替代旧版仅 __getattr__ 转发的空窗方案） ===\n" +
+                "# 官方 minstore 把 store.renpy 绑为 renpy.exports；游戏或扩展若写 import renpy，store.renpy 会被覆盖为\n" +
+                "# 顶层 renpy 包（纯 Python 包，本身不含 music/list_files/load_module）。这三个 API 都是纯 Python，\n" +
+                "# 由 import_all() 中后段导入并挂到 renpy.exports。因此在 import_all 完整结束后，把 exports 的公开属性\n" +
+                "# 直接写入顶层 renpy.__dict__（不覆盖已有真子模块），使 __dict__/hasattr/dir 均命中。\n" +
+                "# 早期 import_all 尚未完成时的访问由下方兜底 __getattr__ 转发处理；import_all 自身的异常原样上抛不吞。\n" +
                 "try:\n" +
                 "    import renpy as _rp\n" +
                 "    def _rp_getattr(_name):\n" +
-                "        if _name.startswith('_'):\n" +
+                "        if _name.startswith('__'):\n" +
                 "            raise AttributeError(_name)\n" +
-                "        # exports 在 import_all 之后才挂到顶层包；用 __dict__ 取避免递归触发自身\n" +
                 "        _exp = _rp.__dict__.get('exports')\n" +
                 "        if _exp is not None:\n" +
                 "            try:\n" +
@@ -152,27 +150,24 @@ public class PythonSDLActivity extends SDLActivity {
                 "                pass\n" +
                 "        raise AttributeError(\"module 'renpy' has no attribute \" + repr(_name))\n" +
                 "    _rp.__getattr__ = _rp_getattr\n" +
-                "    _rp_dump('SHIM', 'renpy.__getattr__ 转发垫片已安装')\n" +
-                "except Exception:\n" +
-                "    pass\n" +
-                "# === 垫片结束 ===\n" +
-                "# === Developer 严格检查对齐（真凶⑧）===\n" +
-                "# 官方 renpy/ast.py Default.execute_default 第 2639 行：\n" +
-                "#   if self.varname in defaults_set:\n" +
-                "#       if start and renpy.config.developer:\n" +
-                "#           raise Exception('... is being given a default a second time.')\n" +
-                "# 即：同一个变量被 default 两次时，仅 developer=True 抛致命错误，\n" +
-                "# developer=False 的正式游戏会静默跳过、正常运行。用户游戏在 PC 上\n" +
-                "# 正常正是因默认 developer=False；预览进程开了 developer 才暴露此错。\n" +
-                "# 包装 import_all，在其完成后（此时 renpy.ast/config 均已加载）给\n" +
-                "# Default.execute_default 加一层：执行期间临时把 developer 当 False，\n" +
-                "# 行为与正式游戏完全一致。不改游戏源码、不删任何 API/功能。\n" +
-                "try:\n" +
-                "    import renpy as _rp\n" +
                 "    _rp_orig_import_all = _rp.import_all\n" +
                 "    def _rp_import_all():\n" +
                 "        _rp_orig_import_all()\n" +
                 "        try:\n" +
+                "            import renpy.exports as _rp_exp\n" +
+                "            _copied = 0\n" +
+                "            for _k, _v in list(_rp_exp.__dict__.items()):\n" +
+                "                if not _k.startswith('__') and _k not in _rp.__dict__:\n" +
+                "                    _rp.__dict__[_k] = _v\n" +
+                "                    _copied += 1\n" +
+                "            _rp_dump('SHIM', 'renpy 顶层 API 固化完成 copied=' + str(_copied)\n" +
+                "                + ' music=' + str('music' in _rp.__dict__)\n" +
+                "                + ' list_files=' + str('list_files' in _rp.__dict__)\n" +
+                "                + ' load_module=' + str('load_module' in _rp.__dict__))\n" +
+                "        except Exception as _e:\n" +
+                "            _rp_dump('SHIM_ERR', 'renpy.exports materialize failed: ' + repr(_e))\n" +
+                "        try:\n" +
+                "            # Developer 严格检查对齐：保持正式游戏 developer=False 的 default 重复容忍行为\n" +
                 "            import renpy.ast as _rp_ast\n" +
                 "            _rp_orig_exec_default = _rp_ast.Default.execute_default\n" +
                 "            def _rp_exec_default(self, start):\n" +
@@ -187,9 +182,12 @@ public class PythonSDLActivity extends SDLActivity {
                 "        except Exception as _e:\n" +
                 "            _rp_dump('SHIM_ERR', 'import_all patch: ' + repr(_e))\n" +
                 "    _rp.import_all = _rp_import_all\n" +
-                "except Exception:\n" +
-                "    pass\n" +
-                "# === Developer 对齐结束 ===\n" +
+                "except Exception as _e:\n" +
+                "    try:\n" +
+                "        _rp_dump('SHIM_ERR', 'shim install failed: ' + repr(_e))\n" +
+                "    except Exception:\n" +
+                "        pass\n" +
+                "# === 固化逻辑结束 ===\n" +
                 "def _rp_atexit_diag():\n" +
                 "    lines = ['解释器退出（正常结束或 sys.exit）']\n" +
                 "    try:\n" +
@@ -199,6 +197,8 @@ public class PythonSDLActivity extends SDLActivity {
                 "        lines.append('renpy.exports.__name__=' + str(getattr(getattr(renpy, 'exports', None), '__name__', 'MISSING')))\n" +
                 "        lines.append('renpy.exports.music=' + str(hasattr(getattr(renpy, 'exports', None), 'music')))\n" +
                 "        lines.append('renpy.music=' + str(hasattr(renpy, 'music')))\n" +
+                "        lines.append('renpy.list_files=' + str(hasattr(renpy, 'list_files')))\n" +
+                "        lines.append('renpy.load_module=' + str(hasattr(renpy, 'load_module')))\n" +
                 "    except Exception as _e:\n" +
                 "        lines.append('诊断失败: ' + repr(_e))\n" +
                 "    _rp_dump('ATEXIT', '\\n'.join(lines))\n" +

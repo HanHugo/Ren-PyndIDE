@@ -320,9 +320,6 @@ fun SettingsScreen(
 
             Spacer(Modifier.height(24.dp))
 
-
-            Spacer(Modifier.height(24.dp))
-
             // ── 外观：独立页面入口，个性化已合并进去 ──
             SettingSection(title = t("外观"), delayBase = 60) {
                 SettingRow(

@@ -11,6 +11,7 @@ import com.renpy.mobile.core.kernel.ActiveBuildRegistry
 import com.renpy.mobile.core.kernel.ProcessCancelToken
 import com.renpy.mobile.core.kernel.ProcessPidRegistry
 import com.renpy.mobile.core.kernel.SupervisedProcessRunner
+import com.renpy.mobile.core.diagnostic.BuildErrorParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +73,10 @@ object ApkBuilder {
         val success: Boolean,
         val message: String,
         val apkPath: String? = null,
+        /** 失败时提炼出的真实错误行（来自完整 build.log 或异常堆栈）。 */
+        val errorLines: List<String> = emptyList(),
+        /** 完整 build.log 文件路径（位于应用私有目录，供导出完整日志使用）。 */
+        val logPath: String = "",
     )
 
     /** 打包阶段（供 UI 显示进度）。 */
@@ -196,14 +201,14 @@ object ApkBuilder {
             onProgress(Stage.DISTRIBUTION, 15)
             assembleDistribution(sdkBase, project, dist, onLog)
 
-            // ── 1b) 写入自定义图标/启动图资源（RAPT 从 dist 根目录读取）──
-            if (config.iconPath.isNotEmpty() || config.splashPath.isNotEmpty()) {
-                onLog(t("正在写入自定义图标与启动图…"))
-                ApkAssets.applyToDistribution(
-                    ApkAssets.Config(iconPath = config.iconPath, splashPath = config.splashPath),
-                    dist,
-                )
-            }
+            // ── 1b) 写入图标/启动图资源：无论是否自选图标都生成齐 15 个密度 PNG，
+            // 否则 RAPT 原型 mipmap-anydpi-v26/icon.xml 引用的 icon_background/icon_foreground 会缺失导致 AAPT2 链接失败。 ──
+            onLog(t("正在生成各密度应用图标" + (if (config.iconPath.isNotEmpty()) "与启动图…" else "（默认图标）…")))
+            ApkAssets.applyToDistribution(
+                ApkAssets.Config(iconPath = config.iconPath, splashPath = config.splashPath),
+                dist,
+                raptDir = raptBase,
+            )
 
             // ── 2) android.json（RAPT 从 distribution 目录读取，必须写到 dist）──
             onProgress(Stage.CONFIGURE, 25)
@@ -333,10 +338,18 @@ object ApkBuilder {
                 onLog(t("打包成功：{0}（{1} MB）", apk.name, apk.length() / 1024 / 1024))
                 BuildResult(true, t("打包成功：{0}", apk.name), apk.absolutePath)
             } else {
-                val msg = if (exitCode != 0) "打包失败（退出码 $exitCode），请查看 build.log" else t("打包结束但未找到 APK，请查看 build.log")
+                val fullLog = runCatching { if (logFile.exists()) logFile.readText() else "" }.getOrDefault("")
+                val errLines = BuildErrorParser.extractBuildErrors(fullLog)
+                val msg = BuildErrorParser.summarizeBuildFailure(exitCode, noApk = apks.isEmpty(), errors = errLines)
                 onLog(msg)
-                onLog("--- 日志尾部 ---\n$tail")
-                BuildResult(false, msg)
+                onLog(BuildErrorParser.formatSummaryBlock(errLines.ifEmpty { listOf(msg) }))
+                onLog("--- 日志尾部（完整日志可点导出按钮保存） ---\n$tail")
+                BuildResult(
+                    success = false,
+                    message = msg,
+                    errorLines = errLines.ifEmpty { listOf(msg) },
+                    logPath = logFile.absolutePath,
+                )
             }
         } catch (ce: CancellationException) {
             buildToken.cancel()
@@ -345,8 +358,21 @@ object ApkBuilder {
         } catch (e: Exception) {
             buildToken.cancel()
             ProcessPidRegistry.killRecordedTree(File(workDir(context), BUILD_PID_FILE))
-            onLog(t("打包异常：{0}", e.message ?: ""))
-            BuildResult(false, t("打包异常：{0}", e.message ?: t("未知错误")))
+            val sw = java.io.StringWriter()
+            e.printStackTrace(java.io.PrintWriter(sw))
+            val trace = sw.toString()
+            val logFile = File(workDir(context), "build.log")
+            runCatching { logFile.appendText("\n[IDE 打包异常堆栈]\n$trace\n") }
+            val msg = "打包异常：${e.javaClass.simpleName}: ${e.message ?: t("未知错误")}"
+            onLog(msg)
+            onLog(trace.takeLast(2500))
+            val frames = trace.lines().map { it.trim() }.filter { it.startsWith("at ") }.take(5)
+            BuildResult(
+                false,
+                msg,
+                errorLines = listOf(msg) + frames,
+                logPath = logFile.absolutePath,
+            )
         } finally {
             ActiveBuildRegistry.release(buildToken)
         }
@@ -413,9 +439,9 @@ object ApkBuilder {
             append("  \"orientation\": \"${config.orientation}\",\n")
             append("  \"permissions\": [\"VIBRATE\", \"INTERNET\"],\n")
             append("  \"store\": \"none\",\n")
-            // 有自定义图标时启用 iconmaker：驱动脚本注入了 pygame stub，
-            // iconmaker 用我们预生成的前景/背景 png 生成各密度 mipmap。
-            append("  \"update_icons\": ${config.iconPath.isNotEmpty()},\n")
+            // 始终启用 iconmaker：dist 中已预生成齐 15 个 android-{name}-{dpi}.png，
+            // IconMaker.write_icon 全部走 shutil.copy，不触发 pygame.image 图像处理。
+            append("  \"update_icons\": true,\n")
             append("  \"update_always\": true,\n")
             append("  \"update_keystores\": true\n")
             append("}\n")

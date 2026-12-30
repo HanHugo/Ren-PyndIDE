@@ -131,14 +131,96 @@ object ApkAssets {
      * 把自定义图标与启动图写进 distribution 根目录，供 RAPT 生成资源。
      * 仅当对应路径指向存在的文件时写入；否则不写（RAPT 使用默认图标/启动图）。
      */
-    suspend fun applyToDistribution(config: Config, dist: File) = withContext(Dispatchers.IO) {
-        if (!config.iconPath.isNullOrEmpty()) {
-            val icon = File(config.iconPath)
-            if (icon.exists()) generateIcon(icon, dist)
+    /** RAPT iconmaker 为 5 个 DPI 生成的三类 PNG 基础名，对应输出名 android-{name}-{dpi}.png。 */
+    private val ICON_BASE_NAMES = listOf("icon", "icon_background", "icon_foreground")
+    private val ICON_DPIS = listOf("mdpi" to 1f, "hdpi" to 1.5f, "xhdpi" to 2f, "xxhdpi" to 3f, "xxxhdpi" to 4f)
+
+    /**
+     * 无论用户是否自选图标，都保证 dist 下写齐 iconmaker 直接复制的 15 个
+     * android-{name}-{dpi}.png（配合 ApkBuilder 的 update_icons=true，IconMaker.write_icon
+     * 100% 命中 shutil.copy，不会回退到设备端缺失的 pygame.image/transform）。
+     */
+    suspend fun applyToDistribution(config: Config, dist: File, raptDir: File? = null) = withContext(Dispatchers.IO) {
+        val iconPath = config.iconPath.trim()
+        if (iconPath.isNotEmpty()) {
+            val icon = File(iconPath)
+            if (!icon.exists()) throw IllegalArgumentException("自定义图标文件不存在：$iconPath")
+            generateIcon(icon, dist)
+        } else {
+            generateDefaultIcon(dist, raptDir)
+        }
+        val missing = missingIconFiles(dist)
+        if (missing.isNotEmpty()) {
+            throw IllegalStateException("图标资源生成不完整，缺少：" + missing.joinToString("、"))
         }
         if (!config.splashPath.isNullOrEmpty()) {
             val splash = File(config.splashPath)
             if (splash.exists()) generateSplash(splash, dist)
+        }
+    }
+
+    fun missingIconFiles(dist: File): List<String> {
+        val out = mutableListOf<String>()
+        for (name in ICON_BASE_NAMES) {
+            for ((dpi, _) in ICON_DPIS) {
+                val f = File(dist, "android-$name-$dpi.png")
+                if (!f.isFile || f.length() <= 0L) out.add(f.name)
+            }
+        }
+        return out
+    }
+
+    /**
+     * 未自选图标时用 RAPT 官方 templates/ 下的默认前景/背景/遮罩素材生成全套 15 个 PNG。
+     * legacy 图标的几何裁切与 alpha 遮罩乘法与官方 IconMaker.make_icon 一致。
+     */
+    private fun generateDefaultIcon(dist: File, raptDir: File?) {
+        val tplDir = raptDir?.let { File(it, "templates") }
+        val bgSrc = tplDir?.let { BitmapFactory.decodeFile(File(it, "android-icon_background.png").absolutePath) }
+        val fgSrc = tplDir?.let { BitmapFactory.decodeFile(File(it, "android-icon_foreground.png").absolutePath) }
+        val maskSrc = tplDir?.let { BitmapFactory.decodeFile(File(it, "android-icon_mask.png").absolutePath) }
+
+        for ((dpi, scale) in ICON_DPIS) {
+            val size108 = (108 * scale).toInt()
+            val size48 = (48 * scale).toInt()
+
+            val bg108: Bitmap = if (bgSrc != null) Bitmap.createScaledBitmap(bgSrc, size108, size108, true)
+                else Bitmap.createBitmap(size108, size108, Bitmap.Config.ARGB_8888).also {
+                    Canvas(it).drawColor(Color.rgb(99, 102, 241))
+                }
+            savePng(bg108, File(dist, "android-icon_background-$dpi.png"))
+
+            val fg108: Bitmap = if (fgSrc != null) Bitmap.createScaledBitmap(fgSrc, size108, size108, true)
+                else Bitmap.createBitmap(size108, size108, Bitmap.Config.ARGB_8888)
+            savePng(fg108, File(dist, "android-icon_foreground-$dpi.png"))
+
+            // 与 IconMaker.make_icon 一致：bigsize=1.5*size 合成后裁掉四周 0.25*size 外扩边
+            val big = (size48 * 1.5f).toInt()
+            val bgBig = Bitmap.createScaledBitmap(bg108, big, big, true)
+            val fgBig = Bitmap.createScaledBitmap(fg108, big, big, true)
+            val composed = Bitmap.createBitmap(big, big, Bitmap.Config.ARGB_8888)
+            val cc = Canvas(composed)
+            cc.drawBitmap(bgBig, 0f, 0f, null)
+            cc.drawBitmap(fgBig, 0f, 0f, null)
+            val offset = (0.25f * size48).toInt().coerceAtMost(big - size48).coerceAtLeast(0)
+            val cropped = Bitmap.createBitmap(composed, offset, offset, size48, size48).copy(Bitmap.Config.ARGB_8888, true)
+            if (maskSrc != null) {
+                val m = Bitmap.createScaledBitmap(maskSrc, size48, size48, true)
+                val w = size48; val h = size48
+                val px = IntArray(w * h); val mp = IntArray(w * h)
+                cropped.getPixels(px, 0, w, 0, 0, w, h)
+                m.getPixels(mp, 0, w, 0, 0, w, h)
+                for (idx in px.indices) {
+                    val p = px[idx]; val mk = mp[idx]
+                    val r = Color.red(p) * Color.red(mk) / 255
+                    val g = Color.green(p) * Color.green(mk) / 255
+                    val b = Color.blue(p) * Color.blue(mk) / 255
+                    val a = Color.alpha(p) * Color.alpha(mk) / 255
+                    px[idx] = Color.argb(a, r, g, b)
+                }
+                cropped.setPixels(px, 0, w, 0, 0, w, h)
+            }
+            savePng(cropped, File(dist, "android-icon-$dpi.png"))
         }
     }
 
@@ -151,7 +233,8 @@ object ApkAssets {
      *  - icon：legacy 静态图标（背景+前景合成后圆形裁剪），基准 48dp
      */
     private fun generateIcon(src: File, dist: File) {
-        val original = BitmapFactory.decodeFile(src.absolutePath) ?: return
+        val original = BitmapFactory.decodeFile(src.absolutePath)
+            ?: throw IllegalArgumentException("图标图片无法解码（可能已损坏或格式不支持），请换一张 PNG/JPG 图片：${src.name}")
         val safe = ensureMutable(original)
         val dominant = averageColor(safe)
 

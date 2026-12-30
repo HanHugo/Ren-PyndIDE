@@ -379,7 +379,12 @@ fun InstallSegments(steps: List<StepProgress>) {
 }
 
 @Composable
-fun LogBox(lines: List<String>, title: String? = null) {
+fun LogBox(
+    lines: List<String>,
+    title: String? = null,
+    fullLines: List<String>? = null,
+    onExport: (() -> Unit)? = null,
+) {
     val messenger = LocalMessenger.current
     val clipboard = LocalClipboardManager.current
     val text = lines.takeLast(300).joinToString("\n")
@@ -404,12 +409,23 @@ fun LogBox(lines: List<String>, title: String? = null) {
             } else {
                 Spacer(Modifier.weight(1f))
             }
+            if (onExport != null) {
+                IconButton(onClick = onExport) {
+                    Icon(
+                        Icons.Filled.Download,
+                        contentDescription = t("导出完整日志"),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
             IconButton(onClick = {
-                if (text.isBlank()) {
+                val copyText = (fullLines?.joinToString("\n") ?: text)
+                if (copyText.isBlank()) {
                     messenger.show(t("暂无日志内容"), MessageTone.WARNING)
                 } else {
-                    clipboard.setText(AnnotatedString(text))
-                    messenger.show(t("日志已复制到剪贴板"), MessageTone.SUCCESS)
+                    clipboard.setText(AnnotatedString(copyText))
+                    messenger.show(t("完整日志已复制到剪贴板"), MessageTone.SUCCESS)
                 }
             }) {
                 Icon(

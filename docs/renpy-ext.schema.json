@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/HanHugo/Ren-PyndIDE/docs/renpy-ext.schema.json",
+  "title": "RenPyndIDE 扩展清单 renpy-ext.json",
+  "type": "object",
+  "required": ["id"],
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.-]{2,80}$",
+      "description": "扩展唯一标识（字母、数字、下划线、点、连字符，2~80 位）"
+    },
+    "name": {
+      "type": "string",
+      "default": "",
+      "description": "显示名称；留空或省略时回退为 id"
+    },
+    "version": {
+      "type": "string",
+      "default": "1.0.0",
+      "description": "语义化版本号（字符串）；留空或省略时为 1.0.0"
+    },
+    "author": {
+      "type": "string",
+      "default": ""
+    },
+    "description": {
+      "type": "string",
+      "default": ""
+    },
+    "formatVersion": {
+      "type": "integer",
+      "default": 1,
+      "description": "扩展包格式版本，当前为 1"
+    },
+    "renpyMinVersion": {
+      "type": "string",
+      "default": "",
+      "description": "要求的最低 Ren'Py 版本（仅作信息展示，如 8.6.1）"
+    },
+    "category": {
+      "type": "string",
+      "default": "other",
+      "description": "分类标签（如 script、ui、translation、audio、other）"
+    },
+    "entryRoot": {
+      "type": "string",
+      "default": "game",
+      "description": "清单声明的入口根目录标识（默认 game；实际路径映射规则以包内是否含 game/ 目录为准）"
+    },
+    "requiresRuntime": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "依赖的运行时支持包 ID 列表；缺失时静态检查报 runtime_missing 并阻止默认安装"
+    },
+    "permissionsHint": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "description": "向使用者说明的权限/用途提示（仅展示，不授予额外系统权限）"
+    }
+  }
+}

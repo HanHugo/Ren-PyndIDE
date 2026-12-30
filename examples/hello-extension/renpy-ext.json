@@ -1,0 +1,13 @@
+{
+  "id": "com.example.hello",
+  "name": "示例：Hello 扩展",
+  "version": "1.0.0",
+  "author": "RenPyndIDE",
+  "description": "最小可安装扩展示例：新增一个 label ext_hello_extension 与屏幕，不覆盖任何原游戏文件。",
+  "formatVersion": 1,
+  "renpyMinVersion": "8.6.1",
+  "category": "script",
+  "entryRoot": "game",
+  "requiresRuntime": [],
+  "permissionsHint": []
+}

@@ -321,6 +321,48 @@ object ManualData {
                     "game/script.rpy\ngame/characters.rpy"),
             ),
         ),
+        ManualCategory(
+            id = "extension",
+            title = "扩展开发",
+            description = "Ren'PyndIDE 扩展（原生 .rpy 脚本与资源包）的清单格式、目录映射、安装限制与上架索引。完整文档见仓库 docs/EXTENSIONS.md。",
+            entries = listOf(
+                ManualEntry(
+                    "renpy-ext.json 清单",
+                    "扩展清单字段与 id 命名规则",
+                    "renpy-ext.json（JSON 对象，放在扩展根目录）",
+                    "必填/常用字段：id（必填，仅限字母、数字、.、_、-，长度 2~80）、name（默认取 id）、version（默认 1.0.0）、author、description、formatVersion（默认 1）、renpyMinVersion、category（默认 other）、entryRoot（默认 game）、requiresRuntime（字符串数组，声明依赖的运行时包 id）、permissionsHint（字符串数组）。不带清单的散装 .rpy 会自动生成临时 id（com.ext.文件名或中文名哈希）。",
+                    "{\n  \"id\": \"com.example.hello\",\n  \"name\": \"示例扩展\",\n  \"version\": \"1.0.0\",\n  \"author\": \"YourName\",\n  \"category\": \"script\",\n  \"requiresRuntime\": []\n}",
+                ),
+                ManualEntry(
+                    "目录结构与映射",
+                    "game/ 保留目录层级，无 game/ 自动隔离到 game/extensions/<id>/",
+                    "压缩包含 game/ 目录 → 按 game/ 下相对路径写入项目 game/\n压缩包不含 game/ → 写入项目 game/extensions/<扩展id>/",
+                    "系统会优先寻找最外层包含 .rpy/.py 的 game/ 目录（自动兼容 GitHub 压缩包 xxx-master/game/ 多套一层的情况）。有 game/ 目录时，该目录下的相对路径原样映射到项目 game/ 下；没有 game/ 目录时，清单所在目录下的支持文件统一映射到 game/extensions/<id>/，不污染项目根目录。单文件 .rpy 导入也固定落到 game/extensions/<id>/。",
+                    "# 包内：renpy-ext.json + hello.rpy\n# 安装后：<项目>/game/extensions/com.example.hello/hello.rpy",
+                ),
+                ManualEntry(
+                    "支持格式与体积限制",
+                    "zip 或单个 .rpy；二进制原生库会被静态检查拦截",
+                    "支持导入：.zip 压缩包、单个 .rpy 脚本（本地或下载链接）",
+                    "扩展包最多 10,000 个文件条目，单文件不超过 25MB，解压后总大小不超过 100MB。拒绝绝对路径、盘符和 .. 越界路径；自动忽略 . 开头的隐藏目录/文件与 __MACOSX。game/ 映射分支下非原生二进制文件均可保留（.so/.pyd/.dll/.dylib 会被标记为二进制风险，安装前告警并可仅装纯脚本）；无 game/ 分支仅收 .rpy、.py 及常见图片/音频/字体（png、jpg、jpeg、webp、ogg、oga、wav、mp3、opus、ttf、otf）。.rpy/.py 自动转码 UTF-8。",
+                    "常见静态提示：\nrisky_call（风险提示，warn）\noverwrite（覆盖同名文件，warn，自动备份可恢复）\nconflicts（同名 label/screen 冲突，阻断默认安装）\nruntime_missing / binary（ERROR 级）",
+                ),
+                ManualEntry(
+                    "安装、停用与卸载",
+                    "覆盖自动备份；停用移出 game/ 树",
+                    "台账目录：<项目>/.renpyndide/extensions/<id>/manifest-state.json\n停用存放：<项目>/.renpyndide/extensions-disabled/<id>/",
+                    "安装前自动把将被覆盖的同名文件逐字节备份到台账目录的 backups/ 下。停用会把文件移出 game/ 到 extensions-disabled（Ren'Py 不再扫描），重新启用再移回。卸载时恢复安装前备份的原文件并移除扩展新增文件；若文件后来被手动改过，卸载工具会提示是否强制移除。修改扩展后建议重新点一次「编译」，让 .rpyc 同步更新。",
+                    "",
+                ),
+                ManualEntry(
+                    "扩展市场 index.json",
+                    "通过 GitHub 索引仓发布扩展（sha256 强校验）",
+                    "index.json 根对象：name（字符串）、version（1）、extensions（数组）",
+                    "默认市场索引来自 GitHub 仓 HanHugo/Ren-PyndIDE-extensions 的 main/index.json。每个条目字段：id、name、version、author、description、category、downloadUrl（http/https 直链 zip）、sha256（64 位十六进制，安装前强校验压缩包 sha256 不匹配则拒绝）、sizeBytes（字节数）。id 不可重复。",
+                    "{\n  \"name\": \"Ren'Py 社区精选\",\n  \"version\": 1,\n  \"extensions\": [\n    {\n      \"id\": \"com.example.hello\",\n      \"name\": \"示例扩展\",\n      \"version\": \"1.0.0\",\n      \"author\": \"YourName\",\n      \"description\": \"最小扩展示例\",\n      \"category\": \"script\",\n      \"downloadUrl\": \"https://github.com/you/repo/releases/download/v1/hello.zip\",\n      \"sha256\": \"<64位十六进制sha256>\",\n      \"sizeBytes\": 1024\n    }\n  ]\n}",
+                ),
+            ),
+        ),
     )
 
     /** 按关键词在标题/摘要/说明/语法中搜索；空查询返回全部分类。 */

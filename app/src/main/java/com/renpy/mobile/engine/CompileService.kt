@@ -77,6 +77,17 @@ class CompileService : Service() {
 
         fun isExternalProcess(): Boolean = usingExternalProcess
 
+        /** 外部编译进程已退出时返回真实退出码（0 正常 / 非 0 错误或信号），仍在运行或回退路径返回 null。 */
+        fun getCompileProcessExitCode(): Int? {
+            if (!usingExternalProcess) return null
+            val p = compileProcess ?: return null
+            return try {
+                p.exitValue()
+            } catch (_: IllegalThreadStateException) {
+                null
+            }
+        }
+
         /** 主进程调用：写请求、标记 RUNNING、启动编译进程。 */
         fun start(context: Context, soPath: String, sysPath: String, renpyPy: String,
                   project: String) {
