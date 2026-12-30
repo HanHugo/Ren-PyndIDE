@@ -195,23 +195,25 @@ Ren-PyndIDE-extensions/
     └── <id>-<version>.zip              # 上架包本体，downloadUrl 指向其 raw 链接
 ```
 
-上架步骤（以 `packages/md3-renpyndide-1.0.0.zip` 为例）：
+上架步骤（以已上架的 `packages/com.md3.kit-1.0.0.zip` 为例）：
 
 ```bash
 # 1) 计算校验值与大小
-sha256sum md3-renpyndide-1.0.0.zip
-stat -c %s md3-renpyndide-1.0.0.zip
+sha256sum md3-renpyndide-1.0.0.zip      # 393f4590c4dc2ee9b824e2a55240931f4342b348b21067a2db4c0ae9f5263d4a
+stat -c %s md3-renpyndide-1.0.0.zip     # 3634933
 # 2) 把 zip 放进索引仓 packages/，并更新 index.json 的 extensions 条目
 # 3) 提交并推送 main，App 扩展市场刷新即可看到
 ```
 
 ### 当前已收录扩展
 
-| id | 名称 | 版本 | 分类 | 说明 |
-|---|---|---|---|---|
-| `com.md3.kit` | MD3 (Material Design 3) 自实现组件库 | 1.0.0 | `ui` | 纯 Python 自实现 CAM16/HCT 配色、扫描线光栅器、SVG 图标光栅器、自绘 Displayable 与 `md3_` screen 组件库；含中文字体资源，`entryRoot = "game"` |
+| id | 名称 | 版本 | 分类 | 下载直链 | 大小 / SHA-256 |
+|---|---|---|---|---|---|
+| `com.md3.kit` | MD3 (Material Design 3) 自实现组件库 | 1.0.0 | `ui` | `https://raw.githubusercontent.com/HanHugo/Ren-PyndIDE-extensions/main/packages/com.md3.kit-1.0.0.zip` | 3,634,933 字节 / `393f4590c4dc2ee9b824e2a55240931f4342b348b21067a2db4c0ae9f5263d4a` |
 
-`com.md3.kit` 同时是一个较完整的示例包：包含 Python 模块（`game/md3/*.py`）、脚本入口（`game/md3_*.rpy`）与字体资源（`game/md3/assets/fonts/*.ttf`），可作为带资源目录扩展的参考结构。
+- `com.md3.kit` 的说明：纯 Python 自实现 CAM16/HCT 配色、扫描线光栅器、SVG 图标光栅器、自绘 Displayable 与 `md3_` screen 组件库；含中文字体资源，`entryRoot = "game"`。
+- `com.md3.kit` 同时是一个较完整的示例包：包含 Python 模块（`game/md3/*.py`）、脚本入口（`game/md3_*.rpy`）与字体资源（`game/md3/assets/fonts/*.ttf`），可作为带资源目录扩展的参考结构。
+- 对应 `index.json` 条目中的 `sha256` 与 `sizeBytes` 必须与上表一致，否则市场安装会在下载校验阶段拒绝安装。
 
 ---
 

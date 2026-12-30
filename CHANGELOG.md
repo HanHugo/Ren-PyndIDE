@@ -15,7 +15,8 @@
 - **首启引导重做**：仅保留核心 SDK 引导流程，界面与步骤精简
 - **预览调试器**：独立 `:game` 进程加载 Ren'Py 引擎真机预览（arm64），M3E 悬浮面板/悬浮球、自定义图标与配色；RAPT 进程树监管（取消/超时/互斥）、构建日志按 runTag 绑定
 - **静态检查与打包**：预置图标构建前直接写入工程 `res/`；签名私钥迁入应用私有目录并用 Android Keystore 加密口令
-- **扩展体系与官方精选索引**：原生扩展包安装/停用/卸载/回滚，官方索引仓 `HanHugo/Ren-PyndIDE-extensions`；新增扩展示例 `examples/hello-extension`，完善 `docs/EXTENSIONS.md` 并新增 `docs/BUILD.md`
+- **扩展体系与官方精选索引**：原生扩展包安装/停用/卸载/回滚，官方索引仓 `HanHugo/Ren-PyndIDE-extensions`；新增扩展示例 `examples/hello-extension`，完善 `docs/EXTENSIONS.md` 并新增 `docs/BUILD.md`；扩展市场已上架 **MD3 组件库 `com.md3.kit` 1.0.0**（`packages/com.md3.kit-1.0.0.zip`，SHA-256 `393f4590…5263d4a`）
+- **文档完善**：README / README_EN 新增「快速上手」章节；新增贡献指南 `CONTRIBUTING.md`（开发环境、提交规范、AGPL 许可要求）；`docs/EXTENSIONS.md` 补全已收录扩展示例与索引校验说明
 - **云金库 / 更新校验 / 多语言 / 终端**：GitHub OAuth + PBKDF2/AES-256-GCM 云金库（仅私有仓）、更新 SHA-256 + 签名证书校验、6 种界面语言与自定义翻译包、内置 Termux 终端与 Shizuku 静默安装
 - 新增 29 个纯 JVM 单元测试文件（`:app:testDebugUnitTest`）
 

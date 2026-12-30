@@ -44,6 +44,16 @@ This project is licensed under the **GNU Affero General Public License v3.0 (AGP
 - Multilingual UI: Follow system / Simplified Chinese / Traditional Chinese / English / 日本語 / Русский with instant switching; missing entries fall back to Simplified Chinese; custom translation packs can be imported / exported (see [I18N_GUIDE.md](I18N_GUIDE.md))
 - Built-in terminal (Termux emulator)
 
+## Quick Start
+
+1. After installing the APK, follow the first-run wizard to download and install the core SDK (Ren'Py engine + build toolchain).
+2. Create a project (choose an engine version) or import an existing Ren'Py project folder / `.zip`.
+3. Edit scripts in the editor, tap Compile to produce `.rpyc`, then tap Preview to launch the on-device `:game` process and bring up the floating debugger.
+4. On the build page, generate or import a signing key and tap Build to produce an installable APK; install or share it in one tap when done.
+5. To add extensions such as MD3, install them from Extensions → Curated & Import using the official index, then recompile once so the `.rpyc` files are regenerated.
+
+> An unsigned `assembleRelease` output cannot be installed directly; see [docs/BUILD.md](docs/BUILD.md) for signing configuration.
+
 ## Download
 
 - Latest release: [GitHub Releases](https://github.com/HanHugo/Ren-PyndIDE/releases/latest) — or download [RenPyndIDE.apk](https://github.com/HanHugo/Ren-PyndIDE/releases/latest/download/RenPyndIDE.apk) directly.
@@ -61,6 +71,7 @@ This project is licensed under the **GNU Affero General Public License v3.0 (AGP
 | [I18N_GUIDE.md](I18N_GUIDE.md) | Multilingual / translation pack mechanism (`t("中文原文")`, pack format) |
 | [CHANGELOG.md](CHANGELOG.md) | Changelog |
 | [examples/hello-extension](examples/hello-extension) | Minimal installable extension example |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contributing guide (dev setup, commit conventions, AGPL license requirements) |
 
 ## Changelog
 

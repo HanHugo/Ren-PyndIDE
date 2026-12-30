@@ -44,6 +44,16 @@
 - 多语言界面：跟随系统 / 简体中文 / 繁體中文 / English / 日本語 / Русский，切换即时生效；未命中条目回退简体中文；支持导入 / 导出自定义翻译包（详见 [I18N_GUIDE.md](I18N_GUIDE.md)）
 - 内置终端（Termux 终端模拟器）
 
+## 快速上手
+
+1. 安装 APK 后首次启动，按引导完成核心 SDK（Ren'Py 引擎 + 构建工具链）下载与安装。
+2. 新建项目（选择引擎版本）或导入现有的 Ren'Py 项目文件夹 / `.zip`。
+3. 在编辑器里改脚本，点「编译」生成 `.rpyc`；点「预览」用独立 `:game` 进程启动真机预览并唤起调试悬浮球。
+4. 在打包页补齐或生成签名密钥，点「打包」产出可安装 APK；成功后可一键安装或分享。
+5. 需要 MD3 等扩展时，到「扩展 → 精选与导入」从官方索引安装，再重新编译一次让 `.rpyc` 生效。
+
+> 无签名的 `assembleRelease` 产物无法直接安装；签名配置见 [docs/BUILD.md](docs/BUILD.md)。
+
 ## 下载安装
 
 - 最新正式版：[GitHub Releases（latest）](https://github.com/HanHugo/Ren-PyndIDE/releases/latest)
@@ -62,6 +72,7 @@
 | [I18N_GUIDE.md](I18N_GUIDE.md) | 多语言与翻译包机制（`t("中文原文")`、翻译包格式） |
 | [CHANGELOG.md](CHANGELOG.md) | 版本更新日志 |
 | [examples/hello-extension](examples/hello-extension) | 最小可安装扩展示例 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献指南（开发环境、提交规范、AGPL 许可要求） |
 
 ## 更新日志
 
