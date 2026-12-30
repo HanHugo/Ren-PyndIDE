@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
+import com.renpy.mobile.core.diagnostic.ApkIconPlan
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -159,16 +160,7 @@ object ApkAssets {
         }
     }
 
-    fun missingIconFiles(dist: File): List<String> {
-        val out = mutableListOf<String>()
-        for (name in ICON_BASE_NAMES) {
-            for ((dpi, _) in ICON_DPIS) {
-                val f = File(dist, "android-$name-$dpi.png")
-                if (!f.isFile || f.length() <= 0L) out.add(f.name)
-            }
-        }
-        return out
-    }
+    fun missingIconFiles(dist: File): List<String> = ApkIconPlan.missingFromDistribution(dist)
 
     /**
      * 未自选图标时用 RAPT 官方 templates/ 下的默认前景/背景/遮罩素材生成全套 15 个 PNG。

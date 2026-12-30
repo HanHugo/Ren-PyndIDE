@@ -204,6 +204,7 @@ object ApkBuilder {
             // ── 1b) 写入图标/启动图资源：无论是否自选图标都生成齐 15 个密度 PNG，
             // 否则 RAPT 原型 mipmap-anydpi-v26/icon.xml 引用的 icon_background/icon_foreground 会缺失导致 AAPT2 链接失败。 ──
             onLog(t("正在生成各密度应用图标" + (if (config.iconPath.isNotEmpty()) "与启动图…" else "（默认图标）…")))
+            onLog("图标管线标识：direct-res-v7（15 张预生成 PNG 直写工程 mipmap 目录并双重自检）")
             ApkAssets.applyToDistribution(
                 ApkAssets.Config(iconPath = config.iconPath, splashPath = config.splashPath),
                 dist,
@@ -339,10 +340,13 @@ object ApkBuilder {
                 BuildResult(true, t("打包成功：{0}", apk.name), apk.absolutePath)
             } else {
                 val fullLog = runCatching { if (logFile.exists()) logFile.readText() else "" }.getOrDefault("")
-                val errLines = BuildErrorParser.extractBuildErrors(fullLog)
-                val msg = BuildErrorParser.summarizeBuildFailure(exitCode, noApk = apks.isEmpty(), errors = errLines)
+                val rawErrors = BuildErrorParser.extractBuildErrors(fullLog)
+                val msg = BuildErrorParser.summarizeBuildFailure(exitCode, noApk = apks.isEmpty(), errors = rawErrors)
+                val errLines = rawErrors.ifEmpty { listOf(msg) }
+                val summaryBlock = BuildErrorParser.formatSummaryBlock(errLines)
                 onLog(msg)
-                onLog(BuildErrorParser.formatSummaryBlock(errLines.ifEmpty { listOf(msg) }))
+                onLog(summaryBlock)
+                runCatching { logFile.appendText("\n\n" + summaryBlock + "\n") }
                 onLog("--- 日志尾部（完整日志可点导出按钮保存） ---\n$tail")
                 BuildResult(
                     success = false,
@@ -946,6 +950,39 @@ plat.sdk     = ANDROID_SDK
 plat.adb     = os.path.join(ANDROID_SDK, "platform-tools", "adb")
 plat.gradlew = GRADLEW
 
+ICON_DPI_NAMES = ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
+ICON_BASE_NAMES = ("icon_background", "icon_foreground", "icon")
+
+def _ensure_icons_into_project():
+    # direct-res-v7：不依赖 IconMaker 是否被调用，也不依赖 pygame.image。
+    # 在 Gradle 启动前（copy_project / IconMaker 均已结束后）把预生成的 15 张 PNG
+    # 直接写入 plat.path("project/app/src/main/res/mipmap-<dpi>/") 并逐张校验非空。
+    src_missing = []
+    for dpi in ICON_DPI_NAMES:
+        for name in ICON_BASE_NAMES:
+            sp = os.path.join(DIST, "android-" + name + "-" + dpi + ".png")
+            if not os.path.isfile(sp) or os.path.getsize(sp) <= 0:
+                src_missing.append(sp)
+    if src_missing:
+        raise RuntimeError("图标预生成源文件缺失（15 个未齐）：" + ", ".join(src_missing))
+
+    written = 0
+    for dpi in ICON_DPI_NAMES:
+        res_dir = plat.path("project/app/src/main/res/mipmap-" + dpi)
+        os.makedirs(res_dir, exist_ok=True)
+        for name in ICON_BASE_NAMES:
+            sp = os.path.join(DIST, "android-" + name + "-" + dpi + ".png")
+            dp = os.path.join(res_dir, name + ".png")
+            shutil.copyfile(sp, dp)
+            if not os.path.isfile(dp) or os.path.getsize(dp) <= 0:
+                raise RuntimeError("图标写入工程后校验失败（0 字节）：" + dp)
+            written += 1
+    sample = plat.path("project/app/src/main/res/mipmap-mdpi/icon_background.png")
+    anydpi_xml = plat.path("project/app/src/main/res/mipmap-anydpi-v26/icon.xml")
+    log("icons direct-write OK: " + str(written) + "/15 -> " + plat.path("project/app/src/main/res")
+        + " (icon_background mdpi=" + str(os.path.getsize(sample)) + "B"
+        + ", anydpi-icon.xml=" + str(os.path.isfile(anydpi_xml)) + ")")
+
 class BuilderInterface(riface.Interface):
     def info(self, prompt):
         log("INFO " + str(prompt).replace("\n", " ")[:200])
@@ -968,6 +1005,7 @@ class BuilderInterface(riface.Interface):
         args = [str(a) for a in args]
         if args and "gradlew" in args[0]:
             self._patch_gradle()
+            _ensure_icons_into_project()
             # SDK 解压到设备时 prototype/gradlew 丢失了可执行位，copytree 复制后仍是 644，
             # 直接执行会 PermissionError。双保险：chmod +x，并改用 `sh gradlew ...` 显式调用，
             # 绕开 shebang 里可能存在的硬编码 /data/data/com.termux 路径。
@@ -1312,7 +1350,7 @@ log("DONE")
                     fresh.lineSequence().forEach { line: String ->
                         val l = line.trim()
                         if (l.isBlank()) return@forEach
-                        if (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]")) onLog(l.take(280))
+                        if (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]") || BuildErrorParser.isBuildErrorLine(l)) onLog(l.take(400))
                         when {
                             l.contains("STAGE=CONFIGURE", true) -> { pct = 55; onProgress(Stage.GENERATE_PROJECT, 55) }
                             l.contains("STAGE=BUILD", true) -> { pct = 70; onProgress(Stage.BUILD_APK, 70) }
@@ -1327,7 +1365,7 @@ log("DONE")
             if (finalText.length > lastLen) {
                 finalText.substring(lastLen).lineSequence().forEach { line: String ->
                     val l = line.trim()
-                    if (l.isNotBlank() && (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]"))) onLog(l.take(280))
+                    if (l.isNotBlank() && (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]") || BuildErrorParser.isBuildErrorLine(l))) onLog(l.take(400))
                 }
             }
             res

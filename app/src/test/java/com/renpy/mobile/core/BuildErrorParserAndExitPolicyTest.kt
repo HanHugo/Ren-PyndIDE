@@ -43,6 +43,16 @@ class BuildErrorParserAndExitPolicyTest {
     }
 
     @Test
+    fun realtimeForwardIncludesAaptResourceErrorsAndSkipsRoutineTasks() {
+        assertTrue(BuildErrorParser.isBuildErrorLine("org.renpy.myfirstgame1.app-main-27:/mipmap-anydpi-v26/icon.xml:3: error: resource mipmap/icon_background (aka org.renpy.myfirstgame1:mipmap/icon_background) not found."))
+        assertTrue(BuildErrorParser.isBuildErrorLine("> Task :app:processReleaseResources FAILED"))
+        assertTrue(BuildErrorParser.isBuildErrorLine("FAILURE: Build failed with an exception."))
+        assertTrue(BuildErrorParser.isBuildErrorLine("Execution failed for task ':app:processReleaseResources'."))
+        assertFalse(BuildErrorParser.isBuildErrorLine("> Task :app:preBuild UP-TO-DATE"))
+        assertFalse(BuildErrorParser.isBuildErrorLine("41 actionable tasks: 41 executed"))
+    }
+
+    @Test
     fun failureSummaryContainsExitCodeAndRealErrors() {
         val msg = BuildErrorParser.summarizeBuildFailure(1, noApk = true, errors = listOf("aapt: error: resource mipmap/icon_background not found"))
         assertTrue(msg.contains("退出码 1"))

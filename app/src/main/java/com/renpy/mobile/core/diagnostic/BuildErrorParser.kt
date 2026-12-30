@@ -18,6 +18,20 @@ object BuildErrorParser {
     fun formatSummaryBlock(errors: List<String>): String =
         MARKER_START + "\n" + errors.joinToString("\n") + "\n" + MARKER_END
 
+    /** 实时转发到 UI 的构建关键错误行（AAPT/Gradle 报错行不以 [apk] 开头，不能因此漏掉）。 */
+    fun isBuildErrorLine(line: String): Boolean {
+        val t = line.trim()
+        if (t.isEmpty()) return false
+        val lower = t.lowercase()
+        return lower.contains("error:") ||
+            resourceNotFound.containsMatchIn(t) ||
+            lower.startsWith("fail ") ||
+            lower.contains("failed") ||
+            lower.startsWith("failure:") ||
+            lower.contains("what went wrong") ||
+            lower.contains("build failed")
+    }
+
     /** 优先取打包器已提炼好的摘要块，避免 UI 端重复解析超长日志。 */
     fun fromLogLines(lines: List<String>): List<String> {
         val joined = lines.joinToString("\n")
