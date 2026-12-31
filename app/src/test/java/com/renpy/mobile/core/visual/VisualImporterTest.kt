@@ -162,7 +162,7 @@ class VisualImporterTest {
             label start:
                 # 这是注释
                 # 第二行
-                e "他说：\"走吧\"\\n[[不是插值] 100%%"
+                e "他说：\"走吧\"\n[[不是插值] 100%%"
                 return
         """.trimIndent()
         val project = RpyImporter.importScript(script).project
