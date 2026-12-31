@@ -80,9 +80,9 @@
 
 ## 许可证
 
-本项目采用 **GNU Affero General Public License v3.0（AGPL-3.0）** 授权，全文见 [LICENSE](LICENSE)。你可以自由使用、修改、分发本软件；若修改后以分发的 APK 或网络服务形式向他人提供，须按 AGPL-3.0 的要求提供对应的完整源代码与许可声明。
+本项目采用 **GNU Affero General Public License v3.0（AGPL-3.0）** 授权，全文见 [LICENSE](LICENSE)（Copyright © 2026 HanHugo）。你可以自由使用、修改、分发本软件；若修改后以分发的 APK 或网络服务形式向他人提供，须按 AGPL-3.0 的要求提供对应的完整源代码与许可声明。
 
-第三方组件（Ren'Py 引擎 / SDK、renpy-mcp、CPython、Termux bootstrap、字体、AndroidX 等）遵循各自的许可，App 内「关于 → 开源许可」有完整清单与说明。
+第三方组件（Ren'Py 引擎 / SDK、renpy-mcp、CPython、Termux bootstrap 与终端模拟器、Shizuku、NeMoWister nvcore、Android SDK 构建工具、字体、Live2D 模型「缘」、AndroidX 等）遵循各自的许可，来源与修改说明见 [third-party/README.md](third-party/README.md)，App 内「关于 → 开源许可」有完整清单，许可全文随包放在 `assets/licenses/` 并可在许可页内直接查看。
 
 ## English
 

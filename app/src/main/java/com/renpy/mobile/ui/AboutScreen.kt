@@ -675,6 +675,7 @@ private fun ChannelCard(
 @Composable
 private fun LicenseRow(item: LicenseItem, onOpenUrl: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
+    var showFullText by remember(item.name) { mutableStateOf(false) }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -728,6 +729,11 @@ private fun LicenseRow(item: LicenseItem, onOpenUrl: (String) -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(6.dp))
+                    if (item.textAsset != null) {
+                        TextButton(onClick = { showFullText = true }) {
+                            Text(t("查看许可全文"))
+                        }
+                    }
                     TextButton(onClick = { onOpenUrl(item.url) }) {
                         Text(t("查看官方许可页"))
                         Spacer(Modifier.width(4.dp))
@@ -739,5 +745,12 @@ private fun LicenseRow(item: LicenseItem, onOpenUrl: (String) -> Unit) {
                 }
             }
         }
+    }
+    if (showFullText && item.textAsset != null) {
+        LicenseTextDialog(
+            title = item.name,
+            assetPath = item.textAsset,
+            onDismiss = { showFullText = false },
+        )
     }
 }

@@ -134,7 +134,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 
-    // Termux 终端模拟器（Apache 2.0）：真 PTY + 完整终端能力
+    // Termux 终端模拟器（GPL-3.0 only，终端库部分代码源自 Apache-2.0 的 Android-Terminal-Emulator）：真 PTY + 完整终端能力；来源与许可见 third-party/
     implementation(project(":termux-libs:terminal-view"))
 
     // Shizuku（Apache 2.0）：仅用于打包后可选的 APK 静默安装（SilentInstaller）。

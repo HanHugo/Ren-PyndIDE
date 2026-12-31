@@ -79,9 +79,9 @@ Full version history: [CHANGELOG.md](CHANGELOG.md). The current `refactor/microk
 
 ## License
 
-Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**; see [LICENSE](LICENSE). You are free to use, modify and distribute this software; if you modify it and make it available to others as a distributed APK or as a network service, AGPL-3.0 requires you to provide the corresponding complete source code and license notices.
+Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**; see [LICENSE](LICENSE) (Copyright © 2026 HanHugo). You are free to use, modify and distribute this software; if you modify it and make it available to others as a distributed APK or as a network service, AGPL-3.0 requires you to provide the corresponding complete source code and license notices.
 
-Third-party components (Ren'Py engine / SDK, renpy-mcp, CPython, Termux bootstrap, fonts, AndroidX, etc.) remain under their own licenses; see "About → Open-source licenses" inside the app.
+Third-party components (Ren'Py engine / SDK, renpy-mcp, CPython, Termux bootstrap and terminal emulator, Shizuku, NeMoWister nvcore, Android SDK build tools, fonts, Live2D model "Yuan", AndroidX, etc.) remain under their own licenses; sources and modifications are documented in [third-party/README.md](third-party/README.md), the full list is in "About → Open-source licenses" inside the app, and the full license texts ship in `assets/licenses/` and can be opened from that page.
 
 ## 中文
 
