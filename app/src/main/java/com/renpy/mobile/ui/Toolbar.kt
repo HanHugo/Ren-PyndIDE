@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuOpen
+import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Build
@@ -55,6 +56,7 @@ fun AppToolbar(
     quickToolsOpen: Boolean = false,
     onToggleQuickTools: () -> Unit = {},
     onToggleLayoutAssistant: () -> Unit = {},
+    onOpenVisualEditor: () -> Unit = {},
     onOpenManual: () -> Unit = {},
     onOpenExtensions: () -> Unit = {},
     onOpenFind: () -> Unit = {},
@@ -93,6 +95,14 @@ fun AppToolbar(
                 Icon(
                     Icons.Filled.Dashboard,
                     contentDescription = t("布局助手"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            // 可视化编辑器：节点图编剧本
+            IconButton(onClick = onOpenVisualEditor) {
+                Icon(
+                    Icons.Filled.AccountTree,
+                    contentDescription = t("可视化编辑器"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

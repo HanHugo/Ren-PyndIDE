@@ -1,0 +1,582 @@
+package com.renpy.mobile.ui.visual
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import com.renpy.mobile.core.visual.ProjectIndex
+import com.renpy.mobile.core.visual.VisualNodeType
+import com.renpy.mobile.i18n.t
+import com.renpy.mobile.project.ProjectInfo
+import com.renpy.mobile.ui.theme.roundedShape
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 可视化编辑器全屏页（剧本流节点图；舞台摆位随后）。
+ *
+ * 打开：优先 `visual_editor/project.json`，否则导入 `game/ 下 .rpy`。
+ * 保存：project.json + 导出 `game/ve_generated/ 下 .rpy`，走 ProjectFileStore 原子写。
+ * 动效纪律：画布/拖拽/缩放零动效跟手；抽屉与菜单用平台组件；校验提示就地出现不弹窗打断。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VisualEditorScreen(
+    project: ProjectInfo,
+    onClose: () -> Unit,
+    onToast: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val editorState = remember(project.path) {
+        VisualEditorState(
+            com.renpy.mobile.core.visual.VisualProject(name = project.name),
+        )
+    }
+    var loading by remember { mutableStateOf(true) }
+    LaunchedEffect(project.path) {
+        // 导入 .rpy 可能读很多文件，放 IO 线程，画布先显示加载态
+        val (visualProject, warnings) = withContext(Dispatchers.IO) {
+            VisualEditorState.openProject(File(project.path), project.name)
+        }
+        editorState.load(visualProject, warnings)
+        loading = false
+    }
+    val ui by editorState.state.collectAsState()
+    val graph = ui.activeGraph
+
+    var inspectorNodeId by remember { mutableStateOf<String?>(null) }
+    var stageNodeId by remember { mutableStateOf<String?>(null) }
+    var addMenuOpen by remember { mutableStateOf(false) }
+    var fitRequest by remember { mutableIntStateOf(0) }
+    var showIssues by remember { mutableStateOf(false) }
+    var showExitConfirm by remember { mutableStateOf(false) }
+    var newGraphLabel by remember { mutableStateOf<String?>(null) }
+    var renameLabel by remember { mutableStateOf<String?>(null) }
+    var centerWorldX by remember { mutableDoubleStateOf(0.0) }
+    var centerWorldY by remember { mutableDoubleStateOf(0.0) }
+    var saving by remember { mutableStateOf(false) }
+
+    // 项目索引（图片名/label 补全），IO 线程构建一次
+    var imageNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var imageAssets by remember { mutableStateOf<List<String>>(emptyList()) }
+    var indexedLabels by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(project.path) {
+        val index = withContext(Dispatchers.IO) {
+            runCatching { ProjectIndex.build(File(project.path)) }.getOrNull()
+        }
+        if (index != null) {
+            imageNames = (
+                index.images.map { it.name } +
+                    index.imageAssets.map { asset ->
+                        asset.substringAfterLast('/').substringBeforeLast('.').replace('_', ' ')
+                    } +
+                    ui.project.images.map { it.name }
+                ).distinct().sorted()
+            indexedLabels = index.labelNames()
+            imageAssets = index.imageAssets
+        }
+    }
+    val labelNames = (indexedLabels + ui.project.graphs.map { it.label }).distinct().sorted()
+
+    fun save(after: (() -> Unit)? = null) {
+        if (saving) return
+        saving = true
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { editorState.saveAndExport(File(project.path)) }
+                    .getOrElse {
+                        VisualEditorState.SaveResult(false, listOf(it.message ?: t("保存失败")))
+                    }
+            }
+            saving = false
+            when {
+                result.success -> onToast(
+                    t("已保存并导出 {0} 个脚本到 game/ve_generated", result.exportedFiles.size),
+                )
+                result.savedJson -> onToast(t("已保存 project.json，但导出未完成：{0}", result.errors.firstOrNull() ?: ""))
+                else -> onToast(result.errors.firstOrNull() ?: t("保存失败"))
+            }
+            // 保存完成后再退出，避免关页面取消协程导致写一半
+            after?.invoke()
+        }
+    }
+
+    fun requestClose() {
+        if (ui.dirty) showExitConfirm = true else onClose()
+    }
+    BackHandler(enabled = stageNodeId == null) { requestClose() }
+
+    val errors = ui.issues.filter { it.severity == "error" }
+    val warnings = ui.issues.filter { it.severity != "error" }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(
+                            text = t("可视化编辑器"),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = buildString {
+                                append(project.name)
+                                if (graph != null) append(" · label ").append(graph.label)
+                                if (ui.dirty) append(" · ").append(t("未保存"))
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = { requestClose() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = t("返回"))
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { editorState.undo() }, enabled = ui.canUndo) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = t("撤销"))
+                    }
+                    IconButton(onClick = { editorState.redo() }, enabled = ui.canRedo) {
+                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = t("重做"))
+                    }
+                    IconButton(onClick = { fitRequest++ }) {
+                        Icon(Icons.Filled.FitScreen, contentDescription = t("适配全图"))
+                    }
+                    IconButton(onClick = { save() }, enabled = !saving) {
+                        Icon(
+                            Icons.Filled.Save,
+                            contentDescription = t("保存并导出 .rpy"),
+                            tint = if (ui.dirty) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+            )
+
+            // 图切换条：每张图一个 label
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                ui.project.graphs.forEach { g ->
+                    FilterChip(
+                        selected = g.id == ui.activeGraphId,
+                        onClick = { editorState.selectGraph(g.id) },
+                        label = { Text(g.label) },
+                        modifier = Modifier.padding(end = 6.dp).heightIn(min = 48.dp),
+                    )
+                }
+                TextButton(
+                    onClick = { newGraphLabel = "" },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(t("新 label"))
+                }
+                if (graph != null) {
+                    TextButton(
+                        onClick = { renameLabel = graph.label },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(t("改名"))
+                    }
+                }
+            }
+
+            // 校验/导入提示条（就地提示，点击看详情）
+            val bannerText = when {
+                errors.isNotEmpty() -> t("校验错误 {0} 项，导出将被阻断", errors.size)
+                warnings.isNotEmpty() -> t("校验警告 {0} 项", warnings.size)
+                ui.importWarnings.isNotEmpty() -> t("导入提示 {0} 项", ui.importWarnings.size)
+                else -> null
+            }
+            if (bannerText != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .clip(roundedShape(10.dp))
+                        .background(
+                            if (errors.isNotEmpty()) MaterialTheme.colorScheme.errorContainer
+                            else MaterialTheme.colorScheme.tertiaryContainer,
+                        )
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (errors.isNotEmpty()) Icons.Filled.Error else Icons.Filled.Warning,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (errors.isNotEmpty()) MaterialTheme.colorScheme.onErrorContainer
+                        else MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = bannerText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (errors.isNotEmpty()) MaterialTheme.colorScheme.onErrorContainer
+                        else MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { showIssues = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(t("详情"))
+                    }
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (graph != null) {
+                    NodeGraphCanvas(
+                        graph = graph,
+                        characters = ui.project.characters,
+                        selectedNodeId = ui.selectedNodeId,
+                        fitRequest = fitRequest,
+                        onSelectNode = { editorState.selectNode(it) },
+                        onMoveNode = { id, x, y -> editorState.moveNode(id, x, y) },
+                        onConnect = { from, port, to ->
+                            if (!editorState.connect(from, port, to)) {
+                                onToast(t("不能连到这里"))
+                            }
+                        },
+                        onOpenInspector = { id ->
+                            editorState.pushUndo()
+                            inspectorNodeId = id
+                        },
+                        onViewportCenterChanged = { x, y -> centerWorldX = x; centerWorldY = y },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            if (loading) t("正在导入脚本…")
+                            else t("还没有节点图，点上方「新 label」创建"),
+                        )
+                    }
+                }
+
+                // 选中节点时底部操作条：编辑 / 删除（不遮挡画布中心）
+                val selected = ui.selectedNode
+                if (selected != null && inspectorNodeId == null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(12.dp)
+                            .clip(roundedShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f))
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                    ) {
+                        Icon(
+                            imageVector = nodeIcon(selected.type),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = nodeTypeLabel(selected.type),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        TextButton(
+                            onClick = {
+                                editorState.pushUndo()
+                                inspectorNodeId = selected.id
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text(t("编辑")) }
+                        if (selected.type in setOf(
+                                VisualNodeType.SCENE, VisualNodeType.SHOW, VisualNodeType.HIDE,
+                                VisualNodeType.DIALOGUE, VisualNodeType.NARRATION,
+                            )
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    editorState.pushUndo()
+                                    stageNodeId = selected.id
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text(t("舞台")) }
+                        }
+                    }
+                }
+
+                // 添加节点
+                Box(modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                    FloatingActionButton(onClick = { addMenuOpen = true }) {
+                        Icon(Icons.Filled.Add, contentDescription = t("添加节点"))
+                    }
+                    DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
+                        ADDABLE_TYPES.forEach { type ->
+                            DropdownMenuItem(
+                                text = { Text(nodeTypeLabel(type)) },
+                                leadingIcon = {
+                                    Icon(
+                                        nodeIcon(type),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                },
+                                onClick = {
+                                    addMenuOpen = false
+                                    // 错开落点，避免连续添加完全重叠
+                                    val offset = (graph?.nodes?.size ?: 0) % 5 * 28.0
+                                    editorState.addNode(type, centerWorldX + offset, centerWorldY + offset)
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 节点检查器抽屉
+    val inspectorNode = graph?.nodes?.firstOrNull { it.id == inspectorNodeId }
+    if (inspectorNode != null && graph != null) {
+        NodeInspectorSheet(
+            node = inspectorNode,
+            graph = graph,
+            characters = ui.project.characters,
+            imageNames = imageNames,
+            labelNames = labelNames,
+            onUpdate = { transform -> editorState.updateNode(inspectorNode.id, transform) },
+            onOpenStage = {
+                // 撤销快照打开检查器时已压过，舞台编辑共用同一步撤销
+                stageNodeId = inspectorNode.id
+                inspectorNodeId = null
+            },
+            onDisconnectPort = { port -> editorState.disconnectPort(inspectorNode.id, port) },
+            onDeleteNode = {
+                editorState.deleteNode(inspectorNode.id)
+                inspectorNodeId = null
+            },
+            onDismiss = { inspectorNodeId = null },
+        )
+    }
+
+    // 舞台摆位全屏覆盖
+    val stageNode = graph?.nodes?.firstOrNull { it.id == stageNodeId }
+    if (stageNode != null && graph != null) {
+        StageEditorScreen(
+            projectRoot = File(project.path),
+            graph = graph,
+            focusNode = stageNode,
+            characters = ui.project.characters,
+            imageDefs = ui.project.images,
+            imageAssets = imageAssets,
+            onUpdateNode = { nodeId, transform -> editorState.updateNode(nodeId, transform) },
+            onClose = { stageNodeId = null },
+        )
+    }
+
+    if (showIssues) {
+        AlertDialog(
+            onDismissRequest = { showIssues = false },
+            icon = {
+                Icon(
+                    if (errors.isEmpty()) Icons.Filled.CheckCircle else Icons.Filled.Error,
+                    contentDescription = null,
+                )
+            },
+            title = { Text(t("校验与导入提示")) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    if (ui.issues.isEmpty() && ui.importWarnings.isEmpty()) {
+                        Text(t("没有问题。"))
+                    }
+                    ui.issues.forEach { issue ->
+                        Text(
+                            text = (if (issue.severity == "error") "✕ " else "! ") + issue.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (issue.severity == "error") MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurface,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    ui.importWarnings.forEach { warning ->
+                        Text("· $warning", style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showIssues = false }) { Text(t("知道了")) }
+            },
+        )
+    }
+
+    newGraphLabel?.let { value ->
+        LabelNameDialog(
+            title = t("新建 label 图"),
+            initial = value,
+            onDismiss = { newGraphLabel = null },
+            onConfirm = { label ->
+                newGraphLabel = null
+                editorState.addGraph(label)
+            },
+        )
+    }
+    renameLabel?.let { value ->
+        LabelNameDialog(
+            title = t("重命名 label"),
+            initial = value,
+            onDismiss = { renameLabel = null },
+            onConfirm = { label ->
+                renameLabel = null
+                graph?.let { editorState.renameGraphLabel(it.id, label) }
+            },
+        )
+    }
+
+    if (showExitConfirm) {
+        AlertDialog(
+            onDismissRequest = { showExitConfirm = false },
+            title = { Text(t("有未保存的更改")) },
+            text = { Text(t("节点图还没保存。保存会同时导出 .rpy 到 game/ve_generated。")) },
+            confirmButton = {
+                Button(onClick = {
+                    showExitConfirm = false
+                    save(after = onClose)
+                }) { Text(t("保存并退出")) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showExitConfirm = false
+                        onClose()
+                    }) { Text(t("不保存退出")) }
+                    TextButton(onClick = { showExitConfirm = false }) { Text(t("取消")) }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LabelNameDialog(
+    title: String,
+    initial: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var value by remember(initial) { mutableStateOf(initial) }
+    val valid = value.matches(Regex("^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$"))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it.trim() },
+                    label = { Text("label") },
+                    singleLine = true,
+                    isError = value.isNotEmpty() && !valid,
+                    supportingText = {
+                        if (value.isNotEmpty() && !valid) {
+                            Text(t("只能用字母、数字、下划线，且不能以数字开头"))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(value) }, enabled = valid) { Text(t("确定")) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(t("取消")) }
+        },
+    )
+}
+
+private val ADDABLE_TYPES = listOf(
+    VisualNodeType.DIALOGUE,
+    VisualNodeType.NARRATION,
+    VisualNodeType.MENU,
+    VisualNodeType.CONDITION,
+    VisualNodeType.SCENE,
+    VisualNodeType.SHOW,
+    VisualNodeType.HIDE,
+    VisualNodeType.ASSIGN,
+    VisualNodeType.JUMP,
+    VisualNodeType.CALL,
+    VisualNodeType.RETURN,
+    VisualNodeType.PAUSE,
+    VisualNodeType.COMMENT,
+    VisualNodeType.PYTHON,
+)
