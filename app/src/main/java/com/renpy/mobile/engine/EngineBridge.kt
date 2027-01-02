@@ -140,6 +140,35 @@ def _write_status(_s):
             _f.flush()
     except Exception:
         pass
+# 与预览游戏进程 PythonSDLActivity 一致的 renpy 顶层 API 固化：
+# 脚本 init 块若 import renpy，store.renpy 会被覆盖为顶层 renpy 包（本身不含 music/list_files/load_module）。
+# import_all 完成后把 renpy.exports 公开属性写入顶层 renpy.__dict__，并用 __getattr__ 兜底，杜绝非致命 AttributeError 刷屏。
+try:
+    import renpy as _rp
+    def _rp_getattr(_name):
+        if _name.startswith('__'):
+            raise AttributeError(_name)
+        _exp = _rp.__dict__.get('exports')
+        if _exp is not None:
+            try:
+                return getattr(_exp, _name)
+            except AttributeError:
+                pass
+        raise AttributeError("module 'renpy' has no attribute " + repr(_name))
+    _rp.__getattr__ = _rp_getattr
+    _rp_orig_import_all = _rp.import_all
+    def _rp_import_all():
+        _rp_orig_import_all()
+        try:
+            import renpy.exports as _rp_exp
+            for _k, _v in list(_rp_exp.__dict__.items()):
+                if not _k.startswith('__') and _k not in _rp.__dict__:
+                    _rp.__dict__[_k] = _v
+        except Exception:
+            pass
+    _rp.import_all = _rp_import_all
+except Exception:
+    pass
 _cs.argv = [_REAL_RENPY] + list(_cs.argv[1:])
 try:
     _cr.run_path(_REAL_RENPY, run_name='__main__')
@@ -350,18 +379,26 @@ except BaseException:
                         val line = raw.trim().removeSuffix("\r")
                         if (line.isBlank()) continue
                         val lower = line.lowercase()
-                        val interesting = lower.contains("[stage]") || lower.contains("[bridge]") ||
-                            lower.contains("error") || lower.contains("traceback") ||
-                            lower.contains("exception") || lower.contains("compiling ") ||
-                            lower.contains("rpyc") ||
-                            // faulthandler 每 15 秒 dump 的 Python 栈，用来定位卡在哪个函数
-                            lower.contains("thread") || lower.contains("current thread") ||
-                            lower.contains("file \"") || lower.contains("most recent call first")
+                        // 用户可见编译日志只保留真实进度与真实错误：内部 dlopen/stage/bridge 诊断留在落盘日志里不刷屏
+                        val isNativeNoise = lower.contains("[stage]") || lower.contains("[bridge]") ||
+                            lower.contains("dlsym") || lower.contains("dlopen") || lower.contains("py_setpath") ||
+                            lower.contains("py_initialize") || lower.contains("appendinittab")
+                        val isRealError = lower.contains("traceback") ||
+                            lower.contains("attributeerror") || lower.contains("syntaxerror") ||
+                            lower.contains("nameerror") || lower.contains("typeerror") ||
+                            lower.contains("valueerror") || lower.contains("importerror") ||
+                            lower.contains("modulenotfounderror") || lower.contains("oserror") ||
+                            lower.contains("compile_error") || lower.contains("compile_exit") ||
+                            lower.contains("error:") || lower.contains("while running game code")
+                        val interesting = !isNativeNoise && (
+                            isRealError || lower.contains("compiling ") || lower.contains("rpyc") ||
+                                lower.contains("current thread") || lower.contains("file \"") ||
+                                lower.contains("most recent call first")
+                            )
                         if (interesting) {
                             onLog(
-                                if (lower.contains("error") || lower.contains("traceback")) LogLevel.ERROR
-                                else LogLevel.INFO,
-                                "│ $line".take(300),
+                                if (isRealError) LogLevel.ERROR else LogLevel.INFO,
+                                (if (isRealError) "│ " else "  ") + line.take(280),
                             )
                             shown++
                         }

@@ -7,6 +7,9 @@ import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -43,6 +46,8 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,14 +69,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.renpy.mobile.core.visual.ProjectIndex
 import com.renpy.mobile.core.visual.VisualNodeType
 import com.renpy.mobile.i18n.t
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.ui.theme.roundedShape
 import java.io.File
+import com.renpy.mobile.core.visual.RpyExporter
+import com.renpy.mobile.core.visual.ScreenSkeleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -131,6 +140,16 @@ fun VisualEditorScreen(
     var stageNodeId by remember { mutableStateOf<String?>(null) }
     var addMenuOpen by remember { mutableStateOf(false) }
     var fitRequest by remember { mutableIntStateOf(0) }
+    var focusNodeId by remember { mutableStateOf<String?>(null) }
+    var focusRequest by remember { mutableIntStateOf(0) }
+    var snapGrid by remember { mutableStateOf(modePrefs.getBoolean("snap_grid", true)) }
+    var pendingQuickLink by remember { mutableStateOf<Triple<String, String, Pair<Float, Float>>?>(null) }
+    var showNodeSearch by remember { mutableStateOf(false) }
+    var showScriptPreview by remember { mutableStateOf(false) }
+    var previewFiles by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var previewSelectedFile by remember { mutableStateOf<String?>(null) }
+    var previewError by remember { mutableStateOf<String?>(null) }
+    var screenIndexRefresh by remember { mutableIntStateOf(0) }
     var showIssues by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
     var newGraphLabel by remember { mutableStateOf<String?>(null) }
@@ -144,7 +163,7 @@ fun VisualEditorScreen(
     var imageAssets by remember { mutableStateOf<List<String>>(emptyList()) }
     var indexedLabels by remember { mutableStateOf<List<String>>(emptyList()) }
     var screenNames by remember { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(project.path, ui.dirty) {
+    LaunchedEffect(project.path, ui.dirty, screenIndexRefresh) {
         val index = withContext(Dispatchers.IO) {
             runCatching { ProjectIndex.build(File(project.path)) }.getOrNull()
         }
@@ -346,6 +365,41 @@ fun VisualEditorScreen(
                     Spacer(Modifier.width(4.dp))
                     Text("引导", style = MaterialTheme.typography.labelMedium)
                 }
+                TextButton(
+                    onClick = { showNodeSearch = true },
+                    modifier = Modifier.heightIn(min = 38.dp),
+                ) { Text("查找卡片", style = MaterialTheme.typography.labelMedium) }
+                TextButton(
+                    onClick = {
+                        editorState.autoArrangeActiveGraph()
+                        fitRequest++
+                    },
+                    modifier = Modifier.heightIn(min = 38.dp),
+                ) { Text("整理布局", style = MaterialTheme.typography.labelMedium) }
+                FilterChip(
+                    selected = snapGrid,
+                    onClick = {
+                        snapGrid = !snapGrid
+                        modePrefs.edit().putBoolean("snap_grid", snapGrid).apply()
+                    },
+                    label = { Text("网格吸附") },
+                    modifier = Modifier.padding(end = 6.dp).heightIn(min = 38.dp),
+                )
+                TextButton(
+                    onClick = {
+                        val exported = runCatching { RpyExporter.export(ui.project.copy(activeGraphId = ui.activeGraphId)) }
+                        exported.onSuccess { files ->
+                            previewFiles = files
+                            previewSelectedFile = files.keys.firstOrNull { it.startsWith("10_ve_story") } ?: files.keys.firstOrNull()
+                            previewError = null
+                        }.onFailure { e ->
+                            previewFiles = emptyMap()
+                            previewError = e.message ?: "导出预览生成失败"
+                        }
+                        showScriptPreview = true
+                    },
+                    modifier = Modifier.heightIn(min = 38.dp),
+                ) { Text("预览脚本", style = MaterialTheme.typography.labelMedium) }
             }
 
             // 校验/导入提示条（就地提示，点击看详情）
@@ -426,6 +480,13 @@ fun VisualEditorScreen(
                             inspectorNodeId = id
                         },
                         onViewportCenterChanged = { x, y -> centerWorldX = x; centerWorldY = y },
+                        onMoveNodeEnd = { id -> if (snapGrid) editorState.snapNodeToGrid(id) },
+                        onConnectDroppedToBlank = { fromId, port, wx, wy ->
+                            pendingQuickLink = Triple(fromId, port, wx to wy)
+                            showSimpleAddSheet = true
+                        },
+                        focusNodeId = focusNodeId,
+                        focusRequest = focusRequest,
                         simpleSummaries = simpleMode,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -484,6 +545,12 @@ fun VisualEditorScreen(
                         }
                         if (selected.type != VisualNodeType.START) {
                             TextButton(
+                                onClick = { editorState.cloneNode(selected.id) },
+                                modifier = Modifier.heightIn(min = 40.dp),
+                            ) { Text("克隆") }
+                        }
+                        if (selected.type != VisualNodeType.START) {
+                            TextButton(
                                 onClick = { editorState.deleteNode(selected.id) },
                                 modifier = Modifier.heightIn(min = 40.dp),
                             ) { Text("删除", color = MaterialTheme.colorScheme.error) }
@@ -493,7 +560,7 @@ fun VisualEditorScreen(
 
                 // 添加卡片入口：简单与高级共用瀑布流面板（仅条目文案与类型范围不同）
                 FloatingActionButton(
-                    onClick = { showSimpleAddSheet = true },
+                    onClick = { pendingQuickLink = null; showSimpleAddSheet = true },
                     modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
                 ) {
                     Icon(Icons.Filled.Add, contentDescription = t("添加节点"))
@@ -560,6 +627,14 @@ fun VisualEditorScreen(
                 { launchGalleryImport(inspectorNode.id, inspectorNode.type) }
             } else null,
             screenNames = screenNames,
+            onCreateScreen = { sName ->
+                scope.launch(Dispatchers.IO) {
+                    val (ok, msg) = ScreenSkeleton.createInProject(java.io.File(project.path), sName)
+                    withContext(Dispatchers.Main) {
+                        if (ok) screenIndexRefresh++ else onToast(msg)
+                    }
+                }
+            },
         )
     }
 
@@ -645,12 +720,137 @@ fun VisualEditorScreen(
         AddNodeWaterfallSheet(
             simpleMode = simpleMode,
             onPick = { type, music ->
-                val offset = (graph?.nodes?.size ?: 0) % 4 * 32.0
-                val id = editorState.addNode(type, centerWorldX + offset, centerWorldY + offset)
-                if (music) editorState.updateNode(id) { it.copy(text = "play music \"\"") }
+                val link = pendingQuickLink
+                if (link != null) {
+                    val (fromId, port, pt) = link
+                    val id = editorState.addNodeConnectedFrom(type, pt.first.toDouble(), pt.second.toDouble(), fromId, port)
+                    if (music) editorState.updateNode(id) { it.copy(text = "play music \"\"") }
+                    pendingQuickLink = null
+                    showSimpleAddSheet = false
+                } else {
+                    val offset = (graph?.nodes?.size ?: 0) % 4 * 32.0
+                    val id = editorState.addNode(type, centerWorldX + offset, centerWorldY + offset)
+                    if (music) editorState.updateNode(id) { it.copy(text = "play music \"\"") }
+                }
             },
-            onDismiss = { showSimpleAddSheet = false },
+            onDismiss = {
+                pendingQuickLink = null
+                showSimpleAddSheet = false
+            },
         )
+    }
+
+    if (showNodeSearch) {
+        val searchSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var searchQuery by remember { mutableStateOf("") }
+        ModalBottomSheet(
+            onDismissRequest = { showNodeSearch = false },
+            sheetState = searchSheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                Text("查找卡片", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("按台词、标题或界面名搜索当前段落") },
+                    singleLine = true,
+                )
+                Spacer(Modifier.height(10.dp))
+                val matches = graph?.nodes.orEmpty().filter { n ->
+                    searchQuery.isBlank() || n.title.contains(searchQuery, ignoreCase = true) ||
+                        n.text.contains(searchQuery, ignoreCase = true) ||
+                        n.screenName.contains(searchQuery, ignoreCase = true)
+                }
+                if (matches.isEmpty()) {
+                    Text("没有找到匹配的卡片", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
+                        items(matches) { n ->
+                            Column(
+                                modifier = Modifier.fillMaxWidth()
+                                    .clip(roundedShape(12.dp))
+                                    .padding(vertical = 2.dp),
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        editorState.selectNode(n.id)
+                                        focusNodeId = n.id
+                                        focusRequest++
+                                        showNodeSearch = false
+                                    },
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    shape = roundedShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            nodeTypeLabel(n.type) + (n.title.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                        if (n.text.isNotBlank()) {
+                                            Text(n.text.take(60), style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showScriptPreview) {
+        val previewSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showScriptPreview = false },
+            sheetState = previewSheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                Text("导出脚本预览", style = MaterialTheme.typography.titleLarge)
+                Text("只读预览，尚未写入 game/；点保存并导出后生效", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(10.dp))
+                val err = previewError
+                if (err != null) {
+                    Surface(shape = roundedShape(16.dp), color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(err, modifier = Modifier.padding(14.dp), color = MaterialTheme.colorScheme.error)
+                    }
+                } else {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        previewFiles.keys.forEach { fname ->
+                            FilterChip(
+                                selected = fname == previewSelectedFile,
+                                onClick = { previewSelectedFile = fname },
+                                label = { Text(fname, maxLines = 1) },
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Surface(shape = roundedShape(14.dp), color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()) {
+                        SelectionContainer {
+                            Column(modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()).padding(12.dp)) {
+                                Text(
+                                    text = previewFiles[previewSelectedFile].orEmpty(),
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showSimpleNewGraph) {

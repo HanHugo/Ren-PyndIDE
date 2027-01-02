@@ -138,6 +138,10 @@ fun NodeGraphCanvas(
     onDisconnectPort: (fromNodeId: String, port: String) -> Unit = { _, _ -> },
     onOpenInspector: (String) -> Unit,
     onViewportCenterChanged: (worldX: Double, worldY: Double) -> Unit,
+    onMoveNodeEnd: (String) -> Unit = {},
+    onConnectDroppedToBlank: ((fromNodeId: String, port: String, worldX: Float, worldY: Float) -> Unit)? = null,
+    focusNodeId: String? = null,
+    focusRequest: Int = 0,
     simpleSummaries: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -190,6 +194,18 @@ fun NodeGraphCanvas(
         pan = Offset(
             (canvasSize.width - (maxX - minX) * fitScale * pxPerDp) / 2f - minX * fitScale * pxPerDp,
             (canvasSize.height - (maxY - minY) * fitScale * pxPerDp) / 2f - minY * fitScale * pxPerDp,
+        )
+        reportCenter()
+    }
+
+    LaunchedEffect(focusRequest, focusNodeId, canvasSize != IntSize.Zero) {
+        if (focusRequest == 0 || canvasSize == IntSize.Zero) return@LaunchedEffect
+        val target = focusNodeId?.let { graph.nodeById(it) } ?: return@LaunchedEffect
+        val s = 1.0f
+        scale = s
+        pan = Offset(
+            canvasSize.width / 2f - (target.x.toFloat() + NODE_W / 2f) * s * pxPerDp,
+            canvasSize.height / 2f - (target.y.toFloat() + nodeHeight(target) / 2f) * s * pxPerDp,
         )
         reportCenter()
     }
@@ -439,6 +455,7 @@ fun NodeGraphCanvas(
                 onDragTo = { worldX, worldY ->
                     onMoveNode(nodeId, worldX, worldY)
                 },
+                onDragEnd = { onMoveNodeEnd(nodeId) },
                 onPortDragStart = { port ->
                     selectedEdgeId = null
                     linkingFrom = nodeId
@@ -451,7 +468,17 @@ fun NodeGraphCanvas(
                 },
                 onPortDragEnd = {
                     val snap = snapTargetFor(nodeId, linkingWorld)
-                    if (snap != null) onConnect(nodeId, linkingPort, snap.id)
+                    if (snap != null) {
+                        onConnect(nodeId, linkingPort, snap.id)
+                    } else if (onConnectDroppedToBlank != null) {
+                        val origin = outputPortWorld(node, linkingPort)
+                        val dist = kotlin.math.hypot(
+                            (linkingWorld.x - origin.x).toDouble(),
+                            (linkingWorld.y - origin.y).toDouble(),
+                        )
+                        // 拖出超过 80dp 且未落在其它卡片上：在落点快速建卡并连线
+                        if (dist > 80.0) onConnectDroppedToBlank(nodeId, linkingPort, linkingWorld.x, linkingWorld.y)
+                    }
                     linkingFrom = null
                 },
                 onPortDragCancel = { linkingFrom = null },
@@ -548,6 +575,7 @@ private fun NodeCard(
     onDoubleTap: () -> Unit,
     onDragStart: () -> Unit,
     onDragTo: (worldX: Double, worldY: Double) -> Unit,
+    onDragEnd: () -> Unit,
     onPortDragStart: (port: String) -> Unit,
     onPortDragBy: (dx: Float, dy: Float) -> Unit,
     onPortDragEnd: () -> Unit,
@@ -567,6 +595,7 @@ private fun NodeCard(
     val doubleTapState = rememberUpdatedState(onDoubleTap)
     val dragStartState = rememberUpdatedState(onDragStart)
     val dragToState = rememberUpdatedState(onDragTo)
+    val dragEndState = rememberUpdatedState(onDragEnd)
     val nodeState = rememberUpdatedState(node)
     val pxPerDpState = rememberUpdatedState(LocalDensity.current.density)
     val cardGestures = remember(node.id) {
@@ -586,6 +615,8 @@ private fun NodeCard(
                         accY = nodeState.value.y.toDouble()
                         dragStartState.value()
                     },
+                    onDragEnd = { dragEndState.value() },
+                    onDragCancel = { dragEndState.value() },
                 ) { change, dragAmount ->
                     change.consume()
                     // dragAmount 是已除以 graphicsLayer scale 的局部像素，再除以 pxPerDp 转世界 dp

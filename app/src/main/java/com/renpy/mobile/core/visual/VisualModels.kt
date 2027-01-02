@@ -4,7 +4,7 @@ package com.renpy.mobile.core.visual
  * 可视化编辑器核心数据模型（纯 JVM，零 Android 依赖，可主机单测、为 Flutter 双版本复用留接口）。
  *
  * 字段设计对齐 Yuuteki/renpy_version（MIT）Schema v2 的思路：graphs/nodes/edges +
- * characters/images/variables，权威状态存 `<project>/visual_editor/project.json`，
+ * characters/images/variables，权威状态存 `<project>/.renpyndide/visual-editor/project.json`，
  * 导出到 `game/ve_generated/ 下 .rpy 文件`。仅借鉴模型字段与导出约定，未复制其桌面 UI 代码。
  * 未知字段经 [extra] 原样透传，保证与桌面版互通不丢数据。
  */

@@ -119,6 +119,14 @@ fun EditorScreen(
     var pendingErrorJump by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var showVisualEditor by rememberSaveable { mutableStateOf(false) }
     var showCompileActions by remember { mutableStateOf(false) }
+    // 打开工程即把旧版根目录 visual_editor/ 自动迁入隐藏 .renpyndide/visual-editor/（不删数据）
+    LaunchedEffect(project.path) {
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                com.renpy.mobile.core.visual.VisualStorage.migrateLegacyStorage(java.io.File(project.path))
+            }
+        }
+    }
     var compiling by remember { mutableStateOf(false) }
     // 编译进度：(已编译数, 总数, 当前脚本, 阶段)
     var compileDone by remember { mutableIntStateOf(0) }

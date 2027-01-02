@@ -3,6 +3,7 @@ package com.renpy.mobile.ui.visual
 import com.renpy.mobile.core.extension.ExtLinter
 import com.renpy.mobile.core.project.ProjectFileStore
 import com.renpy.mobile.core.project.WriteOutcome
+import com.renpy.mobile.core.visual.GraphAutoLayout
 import com.renpy.mobile.core.visual.RpyExporter
 import com.renpy.mobile.core.visual.RpyImporter
 import com.renpy.mobile.core.visual.VisualCodec
@@ -12,6 +13,7 @@ import com.renpy.mobile.core.visual.VisualIssue
 import com.renpy.mobile.core.visual.VisualMenuChoice
 import com.renpy.mobile.core.visual.VisualNode
 import com.renpy.mobile.core.visual.VisualNodeType
+import com.renpy.mobile.core.visual.VisualStorage
 import com.renpy.mobile.core.visual.VisualProject
 import com.renpy.mobile.core.visual.VisualValidator
 import java.io.File
@@ -558,6 +560,64 @@ class VisualEditorState(initial: VisualProject) {
         }
     }
 
+    /** 克隆指定节点（START 不可克隆，避免同 label 多个入口）：继承内容字段，不复制连线。 */
+    fun cloneNode(nodeId: String): String {
+        val graph = _state.value.activeGraph ?: return ""
+        val source = graph.nodeById(nodeId) ?: return ""
+        if (source.type == VisualNodeType.START) return ""
+        pushUndo()
+        val (nx, ny) = GraphAutoLayout.clonePosition(graph, source)
+        val clone = source.copy(id = uniqueId("node"), x = nx, y = ny)
+        mutateGraph(graph.id) { g -> g.copy(nodes = g.nodes + clone) }
+        _state.update { it.copy(selectedNodeId = clone.id) }
+        return clone.id
+    }
+
+    /** 从指定卡片端口拖到空白画布松手：在落点建卡并自动从该端口连线到新卡。 */
+    fun addNodeConnectedFrom(
+        type: VisualNodeType,
+        worldX: Double,
+        worldY: Double,
+        fromNodeId: String,
+        port: String,
+    ): String {
+        val graph = _state.value.activeGraph ?: return ""
+        if (graph.nodeById(fromNodeId) == null) return ""
+        pushUndo()
+        val node = defaultNode(type, GraphAutoLayout.snap(worldX), GraphAutoLayout.snap(worldY))
+        val newEdge = VisualEdge(id = uniqueId("edge"), fromNodeId = fromNodeId, port = port, toNodeId = node.id)
+        mutateGraph(graph.id) { g ->
+            val replaced = g.edges.filterNot { it.fromNodeId == fromNodeId && it.port == port }
+            g.copy(nodes = g.nodes + node, edges = replaced + newEdge)
+        }
+        _state.update { it.copy(selectedNodeId = node.id) }
+        return node.id
+    }
+
+    /** 自动分层整理当前图节点位置（压一次撤销快照，可一键撤销）。 */
+    fun autoArrangeActiveGraph() {
+        val graph = _state.value.activeGraph ?: return
+        pushUndo()
+        val positions = GraphAutoLayout.layout(graph)
+        mutateGraph(graph.id) { g ->
+            g.copy(nodes = g.nodes.map { n ->
+                positions[n.id]?.let { (x, y) -> n.copy(x = x, y = y) } ?: n
+            })
+        }
+    }
+
+    /** 拖动结束后网格吸附（复用拖动开始时的撤销快照，不额外压撤销）。 */
+    fun snapNodeToGrid(nodeId: String, grid: Int = GraphAutoLayout.GRID) {
+        val graph = _state.value.activeGraph ?: return
+        val node = graph.nodeById(nodeId) ?: return
+        val sx = GraphAutoLayout.snap(node.x, grid)
+        val sy = GraphAutoLayout.snap(node.y, grid)
+        if (sx == node.x && sy == node.y) return
+        mutateGraph(graph.id, markDirty = true) { g ->
+            g.copy(nodes = g.nodes.map { if (it.id == nodeId) it.copy(x = sx, y = sy) else it })
+        }
+    }
+
     /**
      * 删除 menu 的第 [choiceIndex] 个选项，并同步修正 `choice:N` 出边：
      * 删掉被删选项对应的连线（分支目标节点保留），后面选项的端口号前移 1。
@@ -627,11 +687,11 @@ class VisualEditorState(initial: VisualProject) {
 
     /**
      * 保存顺序：
-     * 1. 原子写 `visual_editor/project.json`（失败或冲突即返回，不动其它文件）；
+     * 1. 原子写隐藏存档 `.renpyndide/visual-editor/project.json`（失败或冲突即返回，不动其它文件）；
      * 2. 校验（含与 `game/` 下未接管脚本 label 冲突检查），失败只留草稿 JSON，dirty 保持 true；
      * 3. 写 `game/ve_generated/` 下全部导出脚本，任一失败保持 dirty=true 且不移动原文件；
      * 4. 清理不再生成的旧 `10_ve_story_*.rpy`（仅删带生成器标记的文件）；
-     * 5. 把本次接管的原始 `.rpy` 移到 `visual_editor/imported_backup/game/` 下（任一步失败回滚已移动文件），
+     * 5. 把本次接管的原始 `.rpy` 移到隐藏备份目录（任一步失败回滚已移动文件），
      *    全部成功后才清 dirty 并更新 project.json。
      */
     fun saveAndExport(projectRoot: File): SaveResult {
@@ -644,7 +704,7 @@ class VisualEditorState(initial: VisualProject) {
         fun fail(message: String, savedJson: Boolean) = SaveResult(false, listOf(message), savedJson = savedJson)
 
         fun writeJson(proj: VisualProject): WriteOutcome {
-            val jsonFile = store.fileOf("visual_editor/project.json")
+            val jsonFile = store.fileOf(VisualStorage.PROJECT_JSON)
             jsonFile.parentFile?.mkdirs()
             return store.writeUtf8(jsonFile, VisualCodec.encode(proj))
         }
@@ -711,10 +771,10 @@ class VisualEditorState(initial: VisualProject) {
         for (rel in pendingImportedSources.sorted()) {
             val src = store.fileOf("game/$rel")
             if (!src.isFile) continue
-            var bak = store.fileOf("visual_editor/imported_backup/game/$rel")
+            var bak = store.fileOf("$BACKUP_DIR/$rel")
             var n = 2
             while (bak.exists()) {
-                bak = store.fileOf("visual_editor/imported_backup/game/$rel.bak$n")
+                bak = store.fileOf("$BACKUP_DIR/$rel.bak$n")
                 n++
             }
             try {
@@ -831,7 +891,7 @@ class VisualEditorState(initial: VisualProject) {
     companion object {
         private const val MAX_UNDO = 50
         const val KEY_IMPORTED_SOURCES = "importedSources"
-        const val BACKUP_DIR = "visual_editor/imported_backup/game"
+        const val BACKUP_DIR = ".renpyndide/visual-editor/imported_backup/game"
 
         private fun sourceListOf(project: VisualProject): List<String> =
             (project.extra[KEY_IMPORTED_SOURCES] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
@@ -845,12 +905,13 @@ class VisualEditorState(initial: VisualProject) {
         }
 
         /**
-         * 打开项目：优先读 `visual_editor/project.json` 权威状态；
+         * 打开项目：先把旧版 visual_editor/ 目录迁入隐藏 `.renpyndide/visual-editor/`，再读权威状态；
          * 不存在则导入 `game/ 下 .rpy`（排除 ve_generated 导出产物，按 UTF-8/UTF-16/GB18030 解码），
          * 原文件列表记入 project.extra[KEY_IMPORTED_SOURCES] 供首次保存时备份移出（打开本身不改磁盘）。
          */
         fun openProject(projectRoot: File, projectName: String): Pair<VisualProject, List<String>> {
-            val jsonFile = File(projectRoot, "visual_editor/project.json")
+            runCatching { VisualStorage.migrateLegacyStorage(projectRoot) }
+            val jsonFile = File(projectRoot, VisualStorage.PROJECT_JSON)
             if (jsonFile.isFile) {
                 runCatching { VisualCodec.decode(jsonFile.readText(Charsets.UTF_8)) }
                     .getOrNull()
@@ -894,10 +955,11 @@ class VisualEditorState(initial: VisualProject) {
 
         /**
          * 一键还原备份：把 `visual_editor/imported_backup/game/` 里的原脚本移回 `game/`。
-         * 为避免还原后与新导出脚本重复，还原前把 `game/ve_generated` 和 `visual_editor/project.json`
-         * 一并挪到 `visual_editor/restore_backup_<时间戳>/` 下（保留不删）。若目标位置已存在同名文件则拒绝覆盖。
+         * 为避免还原后与新导出脚本重复，还原前把 `game/ve_generated` 和画布存档
+         * 一并挪到隐藏目录 `restore_backup_<时间戳>/` 下（保留不删）。若目标位置已存在同名文件则拒绝覆盖。
          */
         fun restoreImportedBackup(projectRoot: File): Pair<Boolean, String> {
+            runCatching { VisualStorage.migrateLegacyStorage(projectRoot) }
             val backupRoot = File(projectRoot, BACKUP_DIR)
             if (!backupRoot.isDirectory) return false to "没有可还原的可视化导入备份"
             val files = backupRoot.walkTopDown().filter { it.isFile }.toList()
@@ -909,10 +971,10 @@ class VisualEditorState(initial: VisualProject) {
                     conflicts.take(3).joinToString { it.relativeTo(backupRoot).path }
             }
             val stamp = System.currentTimeMillis()
-            val stashRoot = File(projectRoot, "visual_editor/restore_backup_$stamp").apply { mkdirs() }
+            val stashRoot = File(projectRoot, "${VisualStorage.STORAGE_DIR}/restore_backup_$stamp").apply { mkdirs() }
             val veGen = File(projectRoot, "game/ve_generated")
             if (veGen.exists()) veGen.renameTo(File(stashRoot, "ve_generated"))
-            val jsonFile = File(projectRoot, "visual_editor/project.json")
+            val jsonFile = File(projectRoot, VisualStorage.PROJECT_JSON)
             if (jsonFile.isFile) jsonFile.renameTo(File(stashRoot, "project.json"))
 
             var restored = 0
@@ -926,7 +988,7 @@ class VisualEditorState(initial: VisualProject) {
                 }
             }
             backupRoot.deleteRecursively()
-            return true to "已还原 $restored 个原始脚本（原可视化导出与 project.json 已移至 ${stashRoot.name}）"
+            return true to "已还原 $restored 个原始脚本（原可视化导出与画布存档已备份保留）"
         }
     }
 }

@@ -86,6 +86,11 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
     var modelList by remember { mutableStateOf<List<String>?>(null) }
     var balanceText by remember { mutableStateOf<String?>(null) }
     var resultMsg by remember { mutableStateOf<String?>(null) }
+    var showFetchSheet by remember { mutableStateOf(false) }
+    var fetchMode by remember { mutableStateOf(AiFetchSheetMode.MODELS) }
+    var modelsError by remember { mutableStateOf<String?>(null) }
+    var balanceOk by remember { mutableStateOf(false) }
+    var balanceRaw by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         val c = AiConfig.load(context)
@@ -161,30 +166,38 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
     }
 
     fun fetchModels() {
-        // 拉模型列表就是为了挑模型，不要求模型名已填；只看当前表单地址和 Key
+        fetchMode = AiFetchSheetMode.MODELS
+        showFetchSheet = true
         if (baseUrl.trim().isBlank() || apiKey.trim().isBlank()) {
-            resultMsg = t("✗ 请先填写 API 地址和 Key")
+            modelList = emptyList()
+            modelsError = "请先填写 API 地址和 Key 后再拉取模型"
             return
         }
         val cfg = save(quiet = true)
         loadingModels = true
+        modelsError = null
         resultMsg = null
         scope.launch {
             val r = LlmClient.listModels(cfg)
             loadingModels = false
             r.onSuccess { list ->
                 modelList = list.map { it.id }
+                modelsError = null
                 resultMsg = "✓ 获取到 ${list.size} 个模型"
             }.onFailure { e ->
                 modelList = emptyList()
-                resultMsg = "✗ 获取模型列表失败：${e.message?.take(160)}"
+                modelsError = e.message?.take(220) ?: "网络请求失败或接口返回无法解析"
+                resultMsg = "✗ 获取模型列表失败"
             }
         }
     }
 
     fun fetchBalance() {
+        fetchMode = AiFetchSheetMode.BALANCE
+        showFetchSheet = true
         if (baseUrl.trim().isBlank() || apiKey.trim().isBlank()) {
-            resultMsg = t("✗ 请先填写 API 地址和 Key")
+            balanceOk = false
+            balanceText = "请先填写 API 地址和 Key 后再查询余额"
             return
         }
         val cfg = save(quiet = true)
@@ -193,8 +206,10 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
         scope.launch {
             val info = LlmClient.fetchBalance(cfg)
             loadingBalance = false
+            balanceOk = info.ok
             balanceText = info.display
-            if (!info.ok) resultMsg = "✗ ${info.display.take(80)}"
+            balanceRaw = info.raw
+            if (!info.ok) resultMsg = "✗ 余额查询失败"
         }
     }
 
@@ -361,49 +376,6 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
                 else MaterialTheme.colorScheme.error)
         }
 
-        modelList?.let { list ->
-            Spacer(Modifier.height(8.dp))
-            Text("可用模型（${list.size}）", style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = roundedShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            ) {
-                LazyColumn(modifier = Modifier.heightIn(max = 160.dp).padding(10.dp)) {
-                    items(list) { id ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (id == model) {
-                                Icon(Icons.Filled.CheckCircle, null,
-                                    Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Text(id, style = MaterialTheme.typography.bodySmall,
-                                color = if (id == model) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.clickable { model = id; save(quiet = true) })
-                        }
-                    }
-                }
-            }
-        }
-
-        balanceText?.let { text ->
-            Spacer(Modifier.height(8.dp))
-            Text(t("余额"), style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = roundedShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            ) {
-                Text(text, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(12.dp))
-            }
-        }
-
         if (logs.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
             Text(t("测试日志"), style = MaterialTheme.typography.titleSmall,
@@ -432,6 +404,28 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
             t("AI 助手通过内置 Python（renpy-mcp）直接读写项目文件，不上传源码。API Key 加密保存在系统 Keystore。"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+
+    if (showFetchSheet) {
+        AiFetchResultSheet(
+            mode = fetchMode,
+            loading = if (fetchMode == AiFetchSheetMode.MODELS) loadingModels else loadingBalance,
+            models = modelList,
+            modelsError = modelsError,
+            balanceOk = balanceOk,
+            balanceDisplay = balanceText,
+            balanceRaw = balanceRaw,
+            currentModel = model,
+            onPickModel = { id ->
+                model = id
+                save(quiet = true)
+                showFetchSheet = false
+            },
+            onRetry = {
+                if (fetchMode == AiFetchSheetMode.MODELS) fetchModels() else fetchBalance()
+            },
+            onDismiss = { showFetchSheet = false },
         )
     }
 }

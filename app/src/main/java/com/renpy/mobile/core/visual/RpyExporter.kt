@@ -38,7 +38,7 @@ object RpyExporter {
     }
 
     private fun header(project: VisualProject): String = buildString {
-        appendLine("# $GENERATOR_MARK，请勿手改；改动请同步 visual_editor/project.json。")
+        appendLine("# $GENERATOR_MARK，请勿手改；请回到可视化编辑器修改后重新导出。")
         if (project.name.isNotEmpty()) appendLine("# 项目：${project.name.replace("\n", " ")}")
         appendLine()
     }

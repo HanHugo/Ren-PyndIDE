@@ -72,12 +72,13 @@ label start:
         assertTrue("保存失败: ${res.errors}", res.success)
         assertEquals(3, res.backedUpCount)
 
-        // 原文件已移出 game/，但已备份到 visual_editor/imported_backup/
+        // 原文件已移出 game/，备份到隐藏目录，根目录不再产生 visual_editor
         assertFalse(File(game, "script.rpy").exists())
         assertFalse(File(game, "chars.rpy").exists())
         assertFalse(File(game, "ui.rpy").exists())
-        assertTrue(File(root, "visual_editor/imported_backup/game/script.rpy").isFile)
-        assertTrue(File(root, "visual_editor/imported_backup/game/ui.rpy").isFile)
+        assertTrue(File(root, ".renpyndide/visual-editor/imported_backup/game/script.rpy").isFile)
+        assertTrue(File(root, ".renpyndide/visual-editor/imported_backup/game/ui.rpy").isFile)
+        assertFalse(File(root, "visual_editor").exists())
 
         // 全工程只剩一处 label start
         val labelCount = game.walkTopDown().filter { it.isFile && it.extension == "rpy" }
@@ -99,7 +100,13 @@ label start:
         assertTrue(File(game, "script.rpy").readText().contains("label start:"))
         assertTrue(File(game, "ui.rpy").isFile)
         assertFalse(File(game, "ve_generated").exists())
-        assertFalse(File(root, "visual_editor/project.json").exists())
+        assertFalse(File(root, ".renpyndide/visual-editor/project.json").exists())
+        assertFalse(File(root, "visual_editor").exists())
+        // 画布存档被移入隐藏 restore_backup_<时间戳> 保留而未丢失
+        val restoredStash = File(root, ".renpyndide/visual-editor")
+            .listFiles { d -> d.isDirectory && d.name.startsWith("restore_backup_") }
+            ?.flatMap { it.listFiles()?.toList().orEmpty() } ?: emptyList()
+        assertTrue(restoredStash.any { it.name == "project.json" })
         val labelAfterRestore = game.walkTopDown().filter { it.isFile && it.extension == "rpy" }
             .count { it.readText().contains("label start:") }
         assertEquals(1, labelAfterRestore)

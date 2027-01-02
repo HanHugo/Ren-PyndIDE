@@ -144,6 +144,11 @@ fun AiProvidersScreen(onBack: () -> Unit) {
     var loadingBalance by remember { mutableStateOf(false) }
 
     // 结果弹层
+    var showFetchSheet by remember { mutableStateOf(false) }
+    var fetchMode by remember { mutableStateOf(AiFetchSheetMode.MODELS) }
+    var modelsError by remember { mutableStateOf<String?>(null) }
+    var balanceOk by remember { mutableStateOf(false) }
+    var balanceRaw by remember { mutableStateOf("") }
     var showResultSheet by remember { mutableStateOf(false) }
     var resultTab by remember { mutableStateOf(0) } // 0=模型 1=余额 2=日志
 
@@ -272,17 +277,23 @@ fun AiProvidersScreen(onBack: () -> Unit) {
 
     fun fetchModels() {
         saveProfile(quiet = true)
-        if (editBaseUrl.isBlank() || editApiKey.isBlank()) { resultMsg = t("✗ 请先填写地址和 Key"); return }
-        loadingModels = true; resultMsg = null; modelList = null
-        resultTab = 0; showResultSheet = true
+        fetchMode = AiFetchSheetMode.MODELS
+        showFetchSheet = true
+        if (editBaseUrl.isBlank() || editApiKey.isBlank()) {
+            modelList = emptyList()
+            modelsError = "请先填写接口地址和 API Key"
+            return
+        }
+        loadingModels = true; resultMsg = null
+        modelsError = null
         val cfg = currentConfig()
         scope.launch {
             LlmClient.listModels(cfg).onSuccess { list ->
                 modelList = list.map { it.id }
-                resultMsg = "✓ 获取到 ${list.size} 个模型"
+                resultMsg = if (list.isEmpty()) null else "✓ 获取到 ${list.size} 个模型"
             }.onFailure { e ->
                 modelList = emptyList()
-                resultMsg = "✗ 获取失败：${e.message?.take(160)}"
+                modelsError = e.message?.take(220) ?: "网络请求失败或返回格式无法解析"
             }
             loadingModels = false
         }
@@ -290,13 +301,20 @@ fun AiProvidersScreen(onBack: () -> Unit) {
 
     fun fetchBalance() {
         saveProfile(quiet = true)
-        if (editBaseUrl.isBlank() || editApiKey.isBlank()) { resultMsg = t("✗ 请先填写地址和 Key"); return }
-        loadingBalance = true; resultMsg = null; balanceText = null
-        resultTab = 1; showResultSheet = true
+        fetchMode = AiFetchSheetMode.BALANCE
+        showFetchSheet = true
+        if (editBaseUrl.isBlank() || editApiKey.isBlank()) {
+            balanceOk = false
+            balanceText = "请先填写接口地址和 API Key"
+            return
+        }
+        loadingBalance = true; resultMsg = null
         val cfg = currentConfig()
         scope.launch {
             val info = LlmClient.fetchBalance(cfg)
+            balanceOk = info.ok
             balanceText = info.display
+            balanceRaw = info.raw
             if (!info.ok) resultMsg = "✗ ${info.display.take(80)}"
             loadingBalance = false
         }
@@ -304,7 +322,8 @@ fun AiProvidersScreen(onBack: () -> Unit) {
 
     // 返回键：详情页先回列表；列表页退出
     BackHandler {
-        if (showResultSheet) showResultSheet = false
+        if (showFetchSheet) showFetchSheet = false
+        else if (showResultSheet) showResultSheet = false
         else if (detail) detail = false
         else onBack()
     }
@@ -614,75 +633,52 @@ fun AiProvidersScreen(onBack: () -> Unit) {
         }
     }
 
-    // ── 结果弹层：模型列表 / 余额 / 测试日志 ──
+    if (showFetchSheet) {
+        AiFetchResultSheet(
+            mode = fetchMode,
+            loading = if (fetchMode == AiFetchSheetMode.MODELS) loadingModels else loadingBalance,
+            models = modelList,
+            modelsError = modelsError ?: if (modelList?.isEmpty() == true) "未获取到模型，请检查模型列表权限" else null,
+            balanceOk = balanceOk,
+            balanceDisplay = balanceText ?: resultMsg,
+            balanceRaw = balanceRaw,
+            currentModel = editModel,
+            onPickModel = { id ->
+                editModel = id
+                saveProfile(quiet = true)
+                showFetchSheet = false
+            },
+            onRetry = {
+                if (fetchMode == AiFetchSheetMode.MODELS) fetchModels() else fetchBalance()
+            },
+            onDismiss = { showFetchSheet = false },
+        )
+    }
+
+    // 测试运行日志独立底部弹窗（不再与模型/余额混用三页签）
     if (showResultSheet) {
         ModalBottomSheet(
             onDismissRequest = { showResultSheet = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            containerColor = MaterialTheme.colorScheme.surface,
         ) {
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-                Text(t("检测结果"), style = MaterialTheme.typography.titleLargeEmphasized)
+                Text("测试运行日志", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = resultTab == 0, onClick = { resultTab = 0 }, label = { Text(t("模型")) })
-                    FilterChip(selected = resultTab == 1, onClick = { resultTab = 1 }, label = { Text(t("余额")) })
-                    FilterChip(selected = resultTab == 2, onClick = { resultTab = 2 }, label = { Text(t("日志")) })
-                }
-                Spacer(Modifier.height(12.dp))
-                val resultTabFadeSpec: FiniteAnimationSpec<Float> = expressiveEffectsSpec(reduced)
-                AnimatedContent(targetState = resultTab, transitionSpec = {
-                    fadeIn(resultTabFadeSpec) togetherWith fadeOut(resultTabFadeSpec)
-                }, label = "resultTab") { tab ->
-                when (tab) {
-                    0 -> {
-                        val list = modelList
-                        if (loadingModels) Text(t("正在获取模型…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else if (list == null) Text(resultMsg ?: t("尚未获取，点「模型列表」按钮"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else if (list.isEmpty()) Text(resultMsg ?: t("未获取到模型列表，请检查 API 地址和 Key"), color = MaterialTheme.colorScheme.error)
-                        else Surface(shape = roundedShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.heightIn(max = 340.dp)
-                                .verticalScroll(rememberScrollState()).padding(10.dp)) {
-                                Text("共 ${list.size} 个模型，点击即可填入模型名", style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
-                                list.forEach { id ->
-                                    Text(id, style = MaterialTheme.typography.bodySmall,
-                                        color = if (id == editModel) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)
-                                            .clickable { editModel = id; saveProfile(quiet = true) })
-                                }
+                if (logs.isEmpty()) {
+                    Text(t("暂无日志"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Surface(shape = roundedShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.heightIn(max = 380.dp)
+                            .verticalScroll(rememberScrollState()).padding(14.dp)) {
+                            logs.forEach { line ->
+                                Text(line, style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
                             }
                         }
                     }
-                    1 -> {
-                        val text = balanceText
-                        if (loadingBalance) Text(t("正在查询…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else if (text == null) Text(resultMsg ?: t("尚未查询，点「查询余额」按钮"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else Surface(shape = roundedShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier.fillMaxWidth()) {
-                            Text(text, style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.padding(12.dp))
-                        }
-                    }
-                    else -> {
-                        if (logs.isEmpty()) Text(t("暂无日志"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else Surface(shape = roundedShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                            modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.heightIn(max = 340.dp)
-                                .verticalScroll(rememberScrollState()).padding(12.dp)) {
-                                logs.forEach { line ->
-                                    Text(line, style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
-                                }
-                            }
-                        }
-                    }
-                }
                 }
             }
         }

@@ -64,6 +64,7 @@ fun NodeInspectorSheet(
     onDismiss: () -> Unit,
     onPickFromGallery: (() -> Unit)? = null,
     screenNames: List<String> = emptyList(),
+    onCreateScreen: ((String) -> Unit)? = null,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -351,6 +352,19 @@ fun NodeInspectorSheet(
                         onChange = { v -> onUpdate { it.copy(extra = it.extra + ("screenArgs" to v.trim())) } },
                     )
                     Hint("call screen 会打开界面并等玩家触发 Return 等动作后返回，继续执行后面的节点；show screen 只显示界面不阻塞剧情。界面本身的布局需在项目 .rpy 的 screen 名称: 块中定义（导入原脚本时会原样保留到 05_ve_raw_top_level.rpy）。")
+                    if (onCreateScreen != null) {
+                        val sName = node.screenName.trim()
+                        if (sName.isNotBlank() && sName !in screenNames) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { onCreateScreen(sName) },
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            ) {
+                                Text("在工程中创建 $sName 界面骨架")
+                            }
+                            Hint("当前工程还没有这个 screen 的定义，运行时会跳过或报错。点此会在 game/ve_screens.rpy 生成带返回按钮的基础界面骨架。")
+                        }
+                    }
                 }
             }
 
