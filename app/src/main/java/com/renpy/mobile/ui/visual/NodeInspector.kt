@@ -56,6 +56,7 @@ fun NodeInspectorSheet(
     imageNames: List<String>,
     labelNames: List<String>,
     onUpdate: ((VisualNode) -> VisualNode) -> Unit,
+    onRemoveMenuChoice: (Int) -> Unit,
     onOpenStage: () -> Unit,
     onDisconnectPort: (port: String) -> Unit,
     onDeleteNode: () -> Unit,
@@ -193,11 +194,7 @@ fun NodeInspectorSheet(
                                 modifier = Modifier.weight(1f),
                             )
                             IconButton(
-                                onClick = {
-                                    onUpdate { n ->
-                                        n.copy(menuChoices = n.menuChoices.filterIndexed { i, _ -> i != index })
-                                    }
-                                },
+                                onClick = { onRemoveMenuChoice(index) },
                                 modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(Icons.Filled.Delete, contentDescription = t("删除选项"))
@@ -316,7 +313,7 @@ fun NodeInspectorSheet(
                     minLines = 2,
                 )
                 VisualNodeType.PYTHON -> Field(
-                    label = t("Ren'Py / Python 原文（每行一条语句）"),
+                    label = t("Ren'Py 语句原文（多行保留缩进，Python 用 $ 或 python: 块）"),
                     value = node.text,
                     onChange = { v -> onUpdate { it.copy(text = v) } },
                     minLines = 3,

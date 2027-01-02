@@ -204,7 +204,7 @@ object StageImageResolver {
         // 目录式：images/eileen/happy.png <-> eileen happy
         assets.firstOrNull { asset ->
             val noExt = asset.substringBeforeLast('.')
-            normalize(noExt.substringAfterLast("images/")) == wanted
+            normalize(noExt.substringAfter("images/", noExt)) == wanted
         }?.let { return it }
         // 退而求其次：同 tag 第一张（eileen happy 没找到时先显示 eileen 任意一张）
         val tag = normalize(name.substringBefore(' '))
@@ -212,9 +212,13 @@ object StageImageResolver {
             ?: assets.firstOrNull { normalize(it).contains("/$tag/") }
     }
 
-    /** 资产路径反推图片名：images/bg_room.png -> bg room。 */
-    fun imageNameOf(assetPath: String): String =
-        baseName(assetPath).replace('_', ' ').trim()
+    /** 资产路径反推图片名（遵循 Ren'Py 自动图片约定：images/ 下的子目录也构成图片名）。 */
+    fun imageNameOf(assetPath: String): String {
+        val normalized = assetPath.replace('\\', '/')
+        val rel = normalized.substringAfter("images/", normalized)
+        val noExt = rel.substringBeforeLast('.')
+        return noExt.replace('/', ' ').replace('_', ' ').replace(Regex("\\s+"), " ").trim()
+    }
 
     private fun baseName(path: String): String =
         path.substringAfterLast('/').substringBeforeLast('.')

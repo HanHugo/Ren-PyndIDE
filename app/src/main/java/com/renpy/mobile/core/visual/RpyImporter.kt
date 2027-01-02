@@ -3,15 +3,14 @@ package com.renpy.mobile.core.visual
 /**
  * 现有 Ren'Py .rpy 脚本 -> 节点图导入（纯 JVM）。
  *
- * 与 [RpyExporter] 配对做往返：导出文件里的 `# @ve:node=<graphId>:<nodeId>`
- * 注释在导入时恢复 graph/node id；手写脚本按语法解析成节点，无法识别的
- * 语句降级为 PYTHON 原样节点（整块保留），保证不丢内容、再导出可运行。
+ * 与 [RpyExporter] 配对做往返：导出文件里的 `# @ve:node=<graphId>:<nodeId>` 与
+ * `# @ve:start=<graphId>:<nodeId>` 注释在导入时恢复 graph/node id；手写脚本按语法
+ * 解析成节点，无法识别的语句降级为 PYTHON 原样节点（保留相对缩进，整块再导出）。
  *
- * 已知保真缺口（导入保留在 extra/警告里，导出器暂不还原）：
- * 对话属性（`e happy "hi"`）、menu 提示说话人、Character 的 name/color
- * 之外参数、label 参数、return 值、文本插值 `[name]`/标签 `{b}` 会被
- * 导出器转义为字面量、顶层 screen/style/transform/init 块只存入
- * project.extra["rawDefinitions"] 不再导出。
+ * 保真约定：字符串层只做反斜杠转义，Ren'Py 的 `[x]` 插值、`{b}` 标签、`[[`/`%%` 原样保留；
+ * label 参数、对话属性、call/return 参数、Character 额外参数写入 extra 并由导出器还原；
+ * 无法结构化的顶层 screen/style/transform/init 块按原始缩进存入 project.extra["rawDefinitions"]，
+ * 由导出器写入 05_ve_raw_top_level.rpy。
  */
 object RpyImporter {
 
@@ -141,18 +140,27 @@ object RpyImporter {
                     c.startsWith("image ") -> { parseImageDef(c); pos++ }
                     // 舞台 transform 已预扫描还原到节点 extra，不进 rawDefinitions
                     c.startsWith("transform ve_pos_") -> { pos++; collectBlock(line.indent) }
-                    c == "init:" || c.startsWith("init ") && c.endsWith(":") -> {
-                        // init 块内的 define/default/image 继续识别，其余原样保存
+                    c == "init:" || (c.startsWith("init ") && c.endsWith(":")) -> {
                         pos++
                         val block = collectBlock(line.indent)
-                        for (b in block) {
-                            when {
-                                b.content.startsWith("define ") || b.content.startsWith("default ") ->
-                                    parseDefinition(b.content)
-                                b.content.startsWith("image ") -> parseImageDef(b.content)
-                                b.content.startsWith("#") -> Unit
-                                else -> rawTop(b)
+                        // 纯 define/default/image/注释的 init 块可以拆成定义；混有 Python 等语句时
+                        // 连 init 头整块原样保留，避免剥掉块头后语句失效。
+                        val splittable = block.isNotEmpty() && block.all { b ->
+                            b.content.startsWith("#") ||
+                                (b.content.startsWith("define ") || b.content.startsWith("default ") ||
+                                    b.content.startsWith("image ")) && !b.content.contains('\n')
+                        }
+                        if (splittable) {
+                            for (b in block) {
+                                when {
+                                    b.content.startsWith("define ") || b.content.startsWith("default ") ->
+                                        parseDefinition(b.content)
+                                    b.content.startsWith("image ") -> parseImageDef(b.content)
+                                }
                             }
+                        } else {
+                            rawTop(line)
+                            block.forEach { rawTop(it) }
                         }
                     }
                     else -> { rawTop(line); pos++; collectBlock(line.indent).forEach { rawTop(it) } }
@@ -191,7 +199,14 @@ object RpyImporter {
             val charMatch = Regex("""^Character\s*\((.*)\)$""", RegexOption.DOT_MATCHES_ALL).matchEntire(expr)
             if (!isDefault && charMatch != null) {
                 val args = splitArgs(charMatch.groupValues[1])
-                val displayName = args.firstOrNull()?.let { unquote(it.trim()) } ?: name
+                val firstArg = args.firstOrNull()?.trim()
+                // 首参不是字符串字面量（如 Character(_("名字")) 或动态表达式）时按原样定义保留
+                if (firstArg != null && firstArg.isNotEmpty() && unquote(firstArg) == null) {
+                    state.rawDefinitions += c
+                    state.warnings += "${state.currentFile}: Character 参数非字面量字符串，原样保存"
+                    return
+                }
+                val displayName = firstArg?.let { unquote(it) } ?: name
                 val color = args.firstOrNull { it.trim().startsWith("color=") }
                     ?.substringAfter('=')?.trim()?.let { unquote(it) } ?: ""
                 val otherArgs = args.drop(1).filter { !it.trim().startsWith("color=") }
@@ -345,11 +360,18 @@ object RpyImporter {
                         continue
                     }
                     val c = line.content
+                    val veStart = Regex("""^#\s*@ve:start=([^:\s]+):(\S+)\s*$""").matchEntire(c)
                     val ve = Regex("""^#\s*@ve:node=([^:\s]+):(\S+)\s*$""").matchEntire(c)
                     when {
+                        veStart != null -> {
+                            // START 节点有独立标记，绝不靠「后无语句」猜测
+                            pendingVeId = null
+                            currentGraphId = veStart.groupValues[1]
+                            val sid = uniqueId(veStart.groupValues[2])
+                            items += Item(layout(VisualNode(sid, VisualNodeType.START), depth))
+                            p++
+                        }
                         ve != null -> {
-                            // 上一个 @ve 后无语句 => 它是 START 节点（导出时不产生行）
-                            pendingVeId?.let { items += startItem(it, depth) }
                             currentGraphId = ve.groupValues[1]
                             pendingVeId = ve.groupValues[2]
                             p++
@@ -363,12 +385,9 @@ object RpyImporter {
                         else -> items += parseStatement(indent, depth)
                     }
                 }
-                pendingVeId?.let { items += startItem(it, depth); pendingVeId = null }
+                pendingVeId = null
                 return items
             }
-
-            private fun startItem(id: String, depth: Int): Item =
-                Item(layout(VisualNode(nextNodeId(id), VisualNodeType.START), depth))
 
             private fun collectSub(parentIndent: Int): List<RawLine> {
                 val out = mutableListOf<RawLine>()
@@ -513,7 +532,7 @@ object RpyImporter {
                     c.startsWith("jump ") -> {
                         val target = c.removePrefix("jump ").trim()
                         when {
-                            target.startsWith(".") -> { p++; Item(gotoLocal = target) }
+                            target.startsWith(".") -> { takeVeId(); p++; Item(gotoLocal = target) }
                             VisualValidator.isValidLabel(target) ->
                                 node(VisualNode(nextNodeId(veId), VisualNodeType.JUMP, targetLabel = target))
                             else -> degrade()
@@ -669,7 +688,10 @@ object RpyImporter {
         return Triple(speaker, text, attrs)
     }
 
-    /** 去引号并还原转义（含 [[ {{ %%）；非字符串字面量返回 null。 */
+    /**
+     * 去引号并还原 Python 字符串层反斜杠转义；非字符串字面量返回 null。
+     * `[[`/`{{`/`%%` 属于 Ren'Py 文本层转义，保持原文不动，与 [RpyExporter.quote] 严格互逆。
+     */
     fun unquote(s: String): String? {
         val t = s.trim()
         if (t.length < 2 || (t.first() != '"' && t.first() != '\'') || t.last() != t.first()) return null
@@ -678,19 +700,15 @@ object RpyImporter {
         var i = 0
         while (i < body.length) {
             val ch = body[i]
-            when {
-                ch == '\\' && i + 1 < body.length -> {
-                    when (body[i + 1]) {
-                        'n' -> sb.append('\n'); 'r' -> sb.append('\r'); 't' -> sb.append('\t')
-                        '\\' -> sb.append('\\'); '"' -> sb.append('"'); '\'' -> sb.append('\'')
-                        else -> { sb.append('\\'); sb.append(body[i + 1]) }
-                    }
-                    i += 2
+            if (ch == '\\' && i + 1 < body.length) {
+                when (body[i + 1]) {
+                    'n' -> sb.append('\n'); 'r' -> sb.append('\r'); 't' -> sb.append('\t')
+                    '\\' -> sb.append('\\'); '"' -> sb.append('"'); '\'' -> sb.append('\'')
+                    else -> { sb.append('\\'); sb.append(body[i + 1]) }
                 }
-                ch == '[' && body.getOrNull(i + 1) == '[' -> { sb.append('['); i += 2 }
-                ch == '{' && body.getOrNull(i + 1) == '{' -> { sb.append('{'); i += 2 }
-                ch == '%' && body.getOrNull(i + 1) == '%' -> { sb.append('%'); i += 2 }
-                else -> { sb.append(ch); i++ }
+                i += 2
+            } else {
+                sb.append(ch); i++
             }
         }
         return sb.toString()

@@ -136,13 +136,15 @@ class VisualCoreTest {
     }
 
     @Test
-    fun quoteEscapesRenpySpecials() {
+    fun quoteEscapesStringLayerOnlyAndKeepsRenpyMarkup() {
         assertEquals("\"a\\\"b\"", RpyExporter.quote("a\"b"))
         assertEquals("\"a\\\\b\"", RpyExporter.quote("a\\b"))
-        assertEquals("\"[[name]\"", RpyExporter.quote("[name]"))
-        assertEquals("\"{{b}粗{{/b}\"", RpyExporter.quote("{b}粗{/b}"))
-        assertEquals("\"100%%\"", RpyExporter.quote("100%"))
+        assertEquals("\"[name]\"", RpyExporter.quote("[name]"))
+        assertEquals("\"{b}粗{/b}\"", RpyExporter.quote("{b}粗{/b}"))
+        assertEquals("\"[[转义]] 100%\"", RpyExporter.quote("[[转义]] 100%"))
         assertEquals("\"第一行\\n第二行\"", RpyExporter.quote("第一行\n第二行"))
+        val sample = "你好 [name] {b}粗{/b} [[转义]] 100% \"引号\""
+        assertEquals(sample, RpyImporter.unquote(RpyExporter.quote(sample)))
     }
 
     @Test

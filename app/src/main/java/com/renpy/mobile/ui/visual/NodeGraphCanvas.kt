@@ -332,10 +332,12 @@ private fun NodeCard(
     val (container, onContainer) = nodeColors(node.type)
     val borderColor = if (selected) MaterialTheme.colorScheme.primary
     else MaterialTheme.colorScheme.outlineVariant
-    Box(modifier = modifier.width(NODE_W.dp).height(nodeHeight(node).dp)) {
+    // 外层底部多留 24dp 给端口 48dp 命中框下半部分，避免超出父布局边界被裁掉触控
+    Box(modifier = modifier.width(NODE_W.dp).height((nodeHeight(node) + 24f).dp)) {
         Column(
             modifier = Modifier
-                .fillMaxSize()
+                .width(NODE_W.dp)
+                .height(nodeHeight(node).dp)
                 .clip(roundedShape(14.dp))
                 .background(container)
                 .border(if (selected) 2.5.dp else 1.dp, borderColor, roundedShape(14.dp))

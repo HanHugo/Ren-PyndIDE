@@ -1,0 +1,277 @@
+package com.renpy.mobile.core.visual
+
+import com.renpy.mobile.ui.visual.VisualEditorState
+import java.io.File
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * 可视化修复回归测试（覆盖代码审查发现的 P0/P1 问题）。
+ * 导出的样例同步写入 [FIXTURE_OUT]，供测试外用真实 Ren'Py lexer/parser 再校验一遍。
+ */
+class VisualFixRegressionTest {
+
+    companion object {
+        val FIXTURE_OUT: File = File("/tmp/ve-fixed-rpy").apply { mkdirs() }
+    }
+
+    private fun saveFixture(name: String, project: VisualProject) {
+        val dir = File(FIXTURE_OUT, name).apply { deleteRecursively(); mkdirs() }
+        val files = RpyExporter.export(project)
+        for ((rel, text) in files) {
+            val f = File(dir, "game/$rel")
+            f.parentFile?.mkdirs()
+            f.writeText(text)
+        }
+    }
+
+    private fun storyText(files: Map<String, String>): String =
+        files.entries.filter { it.key.contains("10_ve_story_") }.joinToString("\n") { it.value }
+
+    @Test
+    fun multilinePythonKeepsRelativeIndent() {
+        val src = """
+label start:
+    python:
+        x = 1
+        if x:
+            y = 2
+    while True:
+        ${'$'} x += 1
+        if x > 3:
+            ${'$'} break
+    "done"
+    return
+""".trimIndent()
+        val project = RpyImporter.importScript(src).project
+        val story = storyText(RpyExporter.export(project))
+        assertTrue("python 块内缩进应保留", story.contains("python:\n        x = 1\n        if x:\n            y = 2"))
+        assertTrue("while 块内缩进应保留", story.contains("while True:\n        ${'$'} x += 1\n        if x > 3:\n            ${'$'} break"))
+        saveFixture("python_multiline", project)
+    }
+
+    @Test
+    fun takeoverMovesOriginalScriptsOutOfGameWithoutDuplicateLabels() {
+        val root = Files.createTempDirectory("ve-takeover").toFile()
+        val game = File(root, "game").apply { mkdirs() }
+        File(game, "script.rpy").writeText("label start:\n    \"Hello\"\n    return\n")
+        File(game, "chars.rpy").writeText("define e = Character(\"Eileen\", color=\"#c8ffc8\")\n")
+        File(game, "ui.rpy").writeText("screen my_screen():\n    text \"hi\"\n")
+
+        val (p, _) = VisualEditorState.openProject(root, "demo")
+        val state = VisualEditorState(p)
+        state.load(p)
+        // 打开（未保存）时原文件不动
+        assertTrue(File(game, "script.rpy").isFile)
+        val res = state.saveAndExport(root)
+        assertTrue("保存失败: ${res.errors}", res.success)
+        assertEquals(3, res.backedUpCount)
+
+        // 原文件已移出 game/，但已备份到 visual_editor/imported_backup/
+        assertFalse(File(game, "script.rpy").exists())
+        assertFalse(File(game, "chars.rpy").exists())
+        assertFalse(File(game, "ui.rpy").exists())
+        assertTrue(File(root, "visual_editor/imported_backup/game/script.rpy").isFile)
+        assertTrue(File(root, "visual_editor/imported_backup/game/ui.rpy").isFile)
+
+        // 全工程只剩一处 label start
+        val labelCount = game.walkTopDown().filter { it.isFile && it.extension == "rpy" }
+            .count { it.readText().contains("label start:") }
+        assertEquals(1, labelCount)
+        assertTrue(File(game, "ve_generated/05_ve_raw_top_level.rpy").readText().contains("screen my_screen():"))
+
+        // 再次打开走 project.json，二次保存幂等成功
+        val (p2, _) = VisualEditorState.openProject(root, "demo")
+        val st2 = VisualEditorState(p2).apply { load(p2) }
+        assertTrue(st2.saveAndExport(root).success)
+        val labelCount2 = game.walkTopDown().filter { it.isFile && it.extension == "rpy" }
+            .count { it.readText().contains("label start:") }
+        assertEquals(1, labelCount2)
+
+        // 还原备份：原脚本回到 game/，ve_generated 和 project.json 移出 game 编译路径
+        val (ok, msg) = VisualEditorState.restoreImportedBackup(root)
+        assertTrue("$msg", ok)
+        assertTrue(File(game, "script.rpy").readText().contains("label start:"))
+        assertTrue(File(game, "ui.rpy").isFile)
+        assertFalse(File(game, "ve_generated").exists())
+        assertFalse(File(root, "visual_editor/project.json").exists())
+        val labelAfterRestore = game.walkTopDown().filter { it.isFile && it.extension == "rpy" }
+            .count { it.readText().contains("label start:") }
+        assertEquals(1, labelAfterRestore)
+    }
+
+    @Test
+    fun gb18030ScriptDecodedCorrectly() {
+        val root = Files.createTempDirectory("ve-gbk").toFile()
+        File(root, "game").mkdirs()
+        File(root, "game/script.rpy").writeBytes(
+            "label start:\n    \"你好世界\"\n    return\n".toByteArray(charset("GB18030")),
+        )
+        val (p, _) = VisualEditorState.openProject(root, "demo")
+        assertTrue(p.graphs.flatMap { it.nodes }.any { it.text.contains("你好世界") })
+        val st = VisualEditorState(p).apply { load(p) }
+        assertTrue(st.saveAndExport(root).success)
+        val veFiles = File(root, "game/ve_generated").listFiles().orEmpty().map { it.readText() }
+        assertTrue(veFiles.any { it.contains("你好世界") && !it.contains('\uFFFD') })
+    }
+
+    @Test
+    fun staleGeneratedFilesRemovedButForeignFilesKept() {
+        val root = Files.createTempDirectory("ve-stale").toFile()
+        File(root, "game/ve_generated").mkdirs()
+        File(root, "game/ve_generated/manual_note.rpy").writeText("# 用户手写文件\nlabel user_manual:\n    return\n")
+        val start = VisualNode("s", VisualNodeType.START)
+        val st = VisualEditorState(
+            VisualProject(graphs = listOf(VisualGraph("g1", "first_chapter", listOf(start)))),
+        )
+        assertTrue(st.saveAndExport(root).success)
+        assertTrue(File(root, "game/ve_generated/10_ve_story_first_chapter.rpy").isFile)
+        st.renameGraphLabel("g1", "second_chapter")
+        assertTrue(st.saveAndExport(root).success)
+        assertFalse(File(root, "game/ve_generated/10_ve_story_first_chapter.rpy").exists())
+        assertTrue(File(root, "game/ve_generated/10_ve_story_second_chapter.rpy").isFile)
+        assertTrue("用户自建文件不能删", File(root, "game/ve_generated/manual_note.rpy").isFile)
+    }
+
+    @Test
+    fun removeMenuChoiceReindexesEdgesAndUndoWorks() {
+        val start = VisualNode("s", VisualNodeType.START)
+        val menu = VisualNode(
+            "m", VisualNodeType.MENU, menuPrompt = "选",
+            menuChoices = listOf(VisualMenuChoice("A"), VisualMenuChoice("B"), VisualMenuChoice("C")),
+        )
+        val a = VisualNode("na", VisualNodeType.NARRATION, text = "选了A")
+        val b = VisualNode("nb", VisualNodeType.NARRATION, text = "选了B")
+        val c = VisualNode("nc", VisualNodeType.NARRATION, text = "选了C")
+        val g = VisualGraph(
+            "g", "start", listOf(start, menu, a, b, c),
+            listOf(
+                VisualEdge("e0", "s", "m"),
+                VisualEdge("e1", "m", "na", "choice:0"),
+                VisualEdge("e2", "m", "nb", "choice:1"),
+                VisualEdge("e3", "m", "nc", "choice:2"),
+            ),
+        )
+        val state = VisualEditorState(VisualProject(graphs = listOf(g)))
+        state.removeMenuChoice("m", 0)
+        val mAfter = state.state.value.project.graphs[0].nodeById("m")!!
+        assertEquals(listOf("B", "C"), mAfter.menuChoices.map { it.text })
+        val ports = state.state.value.project.graphs[0].edges.filter { it.fromNodeId == "m" }
+            .associate { it.port to it.toNodeId }
+        assertEquals(mapOf("choice:0" to "nb", "choice:1" to "nc"), ports)
+
+        val story = storyText(RpyExporter.export(state.state.value.project))
+        val idxB = story.indexOf("\"B\":")
+        val idxC = story.indexOf("\"C\":")
+        assertTrue(idxB >= 0 && idxC > idxB)
+        assertTrue(story.substring(idxB, idxC).contains("选了B") && !story.substring(idxB, idxC).contains("选了C"))
+        assertTrue("被断开的 A 分支节点文本仍保留在导出文件里（兜底）", story.contains("选了A"))
+        assertTrue(VisualValidator.validate(state.state.value.project).none { it.severity == "error" })
+    }
+
+    @Test
+    fun emptyMenuBlockedAsError() {
+        val start = VisualNode("s", VisualNodeType.START)
+        val menu = VisualNode("m", VisualNodeType.MENU, menuPrompt = "空", menuChoices = emptyList())
+        val p = VisualProject(graphs = listOf(VisualGraph("g", "start", listOf(start, menu))))
+        assertTrue(VisualValidator.validate(p).any { it.severity == "error" && it.nodeId == "m" })
+        val root = Files.createTempDirectory("ve-emptymenu").toFile()
+        val st = VisualEditorState(p)
+        st.updateNode("m") { it.copy(menuPrompt = "空") } // 标记 dirty
+        val r = st.saveAndExport(root)
+        assertFalse(r.success)
+        assertTrue(st.state.value.dirty)
+    }
+
+    @Test
+    fun jumpLocalRoundTripKeepsAllTextAndSingleStart() {
+        val src = "label start:\n    \"第一句\"\n    jump .skip_me\n    \"跳过的台词\"\n    label .skip_me:\n        \"落点台词\"\n        return\n"
+        val project = RpyImporter.importScript(src).project
+        val story = storyText(RpyExporter.export(project))
+        assertTrue(story.contains("\"第一句\""))
+        assertTrue(story.contains("\"跳过的台词\""))
+        assertTrue(story.contains("\"落点台词\""))
+        assertEquals(1, Regex("""(?m)^label [^.\s][^\s]*\s*:""").findAll(story).count())
+        saveFixture("jump_local", project)
+    }
+
+    @Test
+    fun externalLabelConflictBlocksExportAndKeepsDirtyAndOriginal() {
+        val root = Files.createTempDirectory("ve-conflict").toFile()
+        File(root, "game").mkdirs()
+        File(root, "game/script.rpy").writeText("label start:\n    return\n")
+        val (p, _) = VisualEditorState.openProject(root, "demo")
+        val st = VisualEditorState(p).apply { load(p) }
+        // 打开编辑器之后外部又新增了一个脚本定义了 extra_end
+        File(root, "game/extra.rpy").writeText("label extra_end:\n    return\n")
+        val gId = st.state.value.project.graphs.first().id
+        st.renameGraphLabel(gId, "extra_end")
+        val res = st.saveAndExport(root)
+        assertFalse(res.success)
+        assertTrue(res.errors.any { it.contains("extra_end") })
+        assertTrue(st.state.value.dirty)
+        assertTrue("冲突的外部脚本不能被搬走", File(root, "game/extra.rpy").isFile)
+        assertTrue("原 script.rpy 也不应在失败时被搬走", File(root, "game/script.rpy").isFile)
+    }
+
+    @Test
+    fun interpolationAndExtrasSurviveRoundTrip() {
+        val src = """
+define e = Character("E", color="#ff0000", voice_tag="e")
+label start(p):
+    e happy "你获得了 [gold] 金币 {b}加粗{/b} [[字面量]"
+    call sub(1, flag=True)
+    return gold
+label sub(a, flag=False):
+    return a
+""".trimIndent()
+        val p1 = RpyImporter.importScript(src).project
+        val files1 = RpyExporter.export(p1)
+        val story1 = storyText(files1)
+        assertTrue(story1.contains("label start(p):"))
+        assertTrue(story1.contains("e happy \"你获得了 [gold] 金币 {b}加粗{/b} [[字面量]\""))
+        assertTrue(story1.contains("call sub(1, flag=True)"))
+        assertTrue(story1.contains("return gold"))
+        val defs1 = files1["ve_generated/01_ve_definitions.rpy"]!!
+        assertTrue(defs1.contains("voice_tag=\"e\""))
+
+        val p2 = RpyImporter.importFiles(files1).project
+        val files2 = RpyExporter.export(p2)
+        assertEquals(files1.keys, files2.keys)
+        for (k in files1.keys) assertEquals("往返不一致 $k", files1[k], files2[k])
+        saveFixture("interpolation_extras", p1)
+    }
+
+    @Test
+    fun mixedInitPythonBlockPreservedWithHeader() {
+        val src = """
+init python:
+    import math
+    def helper(x):
+        return math.sqrt(x)
+    INSIDE_VAR = 1
+
+label start:
+    "hi"
+    return
+""".trimIndent()
+        val p = RpyImporter.importScript(src).project
+        val files = RpyExporter.export(p)
+        val rawFile = files["ve_generated/05_ve_raw_top_level.rpy"]
+        assertNotNull(rawFile)
+        assertTrue(rawFile!!.contains("init python:\n    import math\n    def helper(x):\n        return math.sqrt(x)\n    INSIDE_VAR = 1"))
+        saveFixture("mixed_init_python", p)
+    }
+
+    @Test
+    fun stageImageNameUsesSubdirectories() {
+        assertEquals("eileen happy", StageImageResolver.imageNameOf("images/eileen/happy.png"))
+        assertEquals("bg room", StageImageResolver.imageNameOf("images/bg_room.png"))
+        assertEquals("images/eileen/happy.png", StageImageResolver.resolve("eileen happy", listOf("images/eileen/happy.png")))
+    }
+}

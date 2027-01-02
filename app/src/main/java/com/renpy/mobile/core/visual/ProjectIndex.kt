@@ -1,6 +1,7 @@
 package com.renpy.mobile.core.visual
 
 import com.renpy.mobile.core.extension.ExtLinter
+import com.renpy.mobile.core.project.ProjectFileStore
 import java.io.File
 
 /**
@@ -26,6 +27,10 @@ data class ProjectIndexData(
 object ProjectIndex {
     private val characterRegex =
         Regex("""^\s*(?:define\s+)?([A-Za-z_]\w*)\s*=\s*Character\s*\(""")
+    private val imageSymbolRegex =
+        Regex("""^\s*image\s+([A-Za-z_]\w*(?:\s+[A-Za-z_]\w*)*)\s*(?:=|:)""")
+    private val screenSymbolRegex =
+        Regex("""^\s*screen\s+([A-Za-z_]\w*)\s*(?:\(|:)""")
     private val imageExts = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
     private val audioExts = setOf("ogg", "mp3", "wav", "opus", "flac", "m4a")
 
@@ -40,12 +45,19 @@ object ProjectIndex {
             val ext = f.extension.lowercase()
             when {
                 ext == "rpy" -> {
-                    val text = runCatching { String(f.readBytes(), Charsets.UTF_8) }.getOrDefault("")
+                    val text = runCatching { ProjectFileStore.decode(f.readBytes()).text }.getOrDefault("")
                     symbols += ExtLinter.extractSymbols(text, rel)
+                        .filter { it.kind == "label" || it.kind == "define" }
                         .map { ProjectSymbol(it.kind, it.name, it.file, it.line) }
                     text.lineSequence().forEachIndexed { idx, line ->
                         characterRegex.find(line)?.let { m ->
                             symbols += ProjectSymbol("character", m.groupValues[1], rel, idx + 1)
+                        }
+                        imageSymbolRegex.find(line)?.let { m ->
+                            symbols += ProjectSymbol("image", m.groupValues[1], rel, idx + 1)
+                        }
+                        screenSymbolRegex.find(line)?.let { m ->
+                            symbols += ProjectSymbol("screen", m.groupValues[1], rel, idx + 1)
                         }
                     }
                 }

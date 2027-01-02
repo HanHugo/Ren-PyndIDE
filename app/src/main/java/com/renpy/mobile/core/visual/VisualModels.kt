@@ -157,7 +157,14 @@ object VisualValidator {
     fun isValidLabel(label: String): Boolean = labelRegex.matches(label)
     fun isValidIdentifier(name: String): Boolean = identRegex.matches(name)
 
-    fun validate(project: VisualProject): List<VisualIssue> {
+    /**
+     * [externalLabels]：工程内未由可视化接管的脚本中已有 label（名 -> 位置说明），
+     * 用于阻断会与外部脚本重复定义的 label。
+     */
+    fun validate(
+        project: VisualProject,
+        externalLabels: Map<String, String> = emptyMap(),
+    ): List<VisualIssue> {
         val issues = mutableListOf<VisualIssue>()
         val graphIds = mutableSetOf<String>()
         val labels = mutableSetOf<String>()
@@ -169,6 +176,12 @@ object VisualValidator {
                 issues += VisualIssue("error", "label 名不合法：${graph.label}", graph.id)
             } else if (!labels.add(graph.label)) {
                 issues += VisualIssue("error", "label 重复：${graph.label}", graph.id)
+            } else if (graph.label in externalLabels) {
+                issues += VisualIssue(
+                    "error",
+                    "label「${graph.label}」与未接管的脚本 ${externalLabels[graph.label]} 重名，导出会重复定义",
+                    graph.id,
+                )
             }
             val nodeIds = mutableSetOf<String>()
             for (node in graph.nodes) {
@@ -186,12 +199,18 @@ object VisualValidator {
                         }
                     VisualNodeType.MENU ->
                         if (node.menuChoices.isEmpty()) {
-                            issues += VisualIssue("warning", "menu 节点没有选项", graph.id, node.id)
+                            issues += VisualIssue("error", "menu 节点至少需要一个选项", graph.id, node.id)
                         }
-                    VisualNodeType.DIALOGUE ->
+                    VisualNodeType.DIALOGUE -> {
                         if (node.characterId.isNotEmpty() && project.characterById(node.characterId) == null) {
                             issues += VisualIssue("warning", "对话引用了不存在的角色：${node.characterId}", graph.id, node.id)
                         }
+                        if (node.characterId.isEmpty() && node.speaker.isNotEmpty() &&
+                            !isValidIdentifier(node.speaker)
+                        ) {
+                            issues += VisualIssue("error", "说话人变量名不合法：${node.speaker}", graph.id, node.id)
+                        }
+                    }
                     else -> Unit
                 }
             }
@@ -199,8 +218,25 @@ object VisualValidator {
                 issues += VisualIssue("warning", "图 ${graph.label} 没有 start 节点，导出将从第一个节点开始", graph.id)
             }
             for (edge in graph.edges) {
-                if (edge.fromNodeId !in nodeIds || edge.toNodeId !in nodeIds) {
+                val from = graph.nodeById(edge.fromNodeId)
+                if (from == null || graph.nodeById(edge.toNodeId) == null) {
                     issues += VisualIssue("error", "边 ${edge.id} 引用了不存在的节点", graph.id)
+                    continue
+                }
+                when {
+                    edge.port.startsWith("choice:") -> {
+                        val idx = edge.port.removePrefix("choice:").toIntOrNull()
+                        if (from.type != VisualNodeType.MENU || idx == null ||
+                            idx < 0 || idx >= from.menuChoices.size
+                        ) {
+                            issues += VisualIssue("error", "选项连线端口无效：${edge.port}（请检查选项是否被删改）", graph.id, from.id)
+                        }
+                    }
+                    edge.port == VisualEdge.PORT_TRUE || edge.port == VisualEdge.PORT_FALSE -> {
+                        if (from.type != VisualNodeType.CONDITION) {
+                            issues += VisualIssue("error", "分支端口只能用于条件节点：${edge.port}", graph.id, from.id)
+                        }
+                    }
                 }
             }
         }

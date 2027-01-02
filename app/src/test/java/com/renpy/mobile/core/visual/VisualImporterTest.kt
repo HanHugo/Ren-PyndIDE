@@ -170,7 +170,7 @@ class VisualImporterTest {
         val comment = graph.nodes.single { it.type == VisualNodeType.COMMENT }
         assertEquals("这是注释\n第二行", comment.text)
         val dialogue = graph.nodes.single { it.type == VisualNodeType.DIALOGUE }
-        assertEquals("他说：\"走吧\"\n[不是插值] 100%", dialogue.text)
+        assertEquals("他说：\"走吧\"\n[[不是插值] 100%%", dialogue.text)
         assertEquals("e", dialogue.speaker)
     }
 

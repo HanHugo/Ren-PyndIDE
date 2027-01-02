@@ -147,13 +147,15 @@ fun VisualEditorScreen(
             saving = false
             when {
                 result.success -> onToast(
-                    t("已保存并导出 {0} 个脚本到 game/ve_generated", result.exportedFiles.size),
+                    if (result.backedUpCount > 0)
+                        t("已保存并导出 {0} 个脚本，{1} 个原脚本已备份移出", result.exportedFiles.size, result.backedUpCount)
+                    else t("已保存并导出 {0} 个脚本到 game/ve_generated", result.exportedFiles.size),
                 )
                 result.savedJson -> onToast(t("已保存 project.json，但导出未完成：{0}", result.errors.firstOrNull() ?: ""))
                 else -> onToast(result.errors.firstOrNull() ?: t("保存失败"))
             }
-            // 保存完成后再退出，避免关页面取消协程导致写一半
-            after?.invoke()
+            // 只有真正保存并导出成功才退出，避免失败时销毁内存里的未保存修改
+            if (result.success) after?.invoke()
         }
     }
 
@@ -410,6 +412,7 @@ fun VisualEditorScreen(
             imageNames = imageNames,
             labelNames = labelNames,
             onUpdate = { transform -> editorState.updateNode(inspectorNode.id, transform) },
+            onRemoveMenuChoice = { index -> editorState.removeMenuChoice(inspectorNode.id, index) },
             onOpenStage = {
                 // 撤销快照打开检查器时已压过，舞台编辑共用同一步撤销
                 stageNodeId = inspectorNode.id
