@@ -85,9 +85,13 @@ object AiConfig {
         val format: ApiFormat = ApiFormat.OPENAI,
         val userAgent: String = DEFAULT_USER_AGENT,
         val reasoningEffort: ReasoningEffort = ReasoningEffort.OFF,
+        val contextWindowTokens: Int = 0,
     ) {
         /** 当前工作态：给 LlmClient 用的扁平配置。 */
-        fun toConfig(): Config = Config(baseUrl, model, apiKey, enabled, format, userAgent, id, name, reasoningEffort)
+        fun toConfig(): Config = Config(
+            baseUrl, model, apiKey, enabled, format, userAgent, id, name, reasoningEffort,
+            contextWindowTokens = contextWindowTokens,
+        )
     }
 
     /** 兼容旧调用：LlmClient / AgentLoop 使用的扁平配置。 */
@@ -101,6 +105,10 @@ object AiConfig {
         val profileId: String = "",
         val profileName: String = "",
         val reasoningEffort: ReasoningEffort = ReasoningEffort.OFF,
+        val contextWindowTokens: Int = 0,
+        val temperature: Double = 0.3,
+        /** 0 表示协议默认输出上限（OpenAI 省略字段；Claude 默认 8192）。 */
+        val maxTokens: Int = 0,
     )
 
     data class Preset(
@@ -170,6 +178,7 @@ object AiConfig {
             format = format,
             userAgent = p.getString(pf(id, "ua"), DEFAULT_USER_AGENT) ?: DEFAULT_USER_AGENT,
             reasoningEffort = ReasoningEffort.fromName(p.getString(pf(id, "effort"), null)),
+            contextWindowTokens = p.getInt(pf(id, "ctxwin"), 0),
         )
     }
 
@@ -186,6 +195,7 @@ object AiConfig {
             .putString(pf(profile.id, "format"), profile.format.name)
             .putString(pf(profile.id, "ua"), profile.userAgent.trim().ifBlank { DEFAULT_USER_AGENT })
             .putString(pf(profile.id, "effort"), profile.reasoningEffort.name)
+            .putInt(pf(profile.id, "ctxwin"), profile.contextWindowTokens.coerceIn(0, 10_000_000))
         if (profile.apiKey.isNotBlank()) {
             editor.putString(pf(profile.id, "key"), encrypt(context, profile.id, profile.apiKey.trim()))
         }
@@ -196,7 +206,7 @@ object AiConfig {
     fun deleteProfile(context: Context, id: String) {
         val ids = profileIds(context).filter { it != id }
         val editor = prefs(context).edit().putString(KEY_PROFILE_IDS, ids.joinToString(","))
-        listOf("name", "url", "model", "enabled", "format", "ua", "effort", "key").forEach {
+        listOf("name", "url", "model", "enabled", "format", "ua", "effort", "key", "ctxwin").forEach {
             editor.remove(pf(id, it))
         }
         editor.apply()
@@ -255,6 +265,7 @@ object AiConfig {
             format = format,
             userAgent = userAgent,
             reasoningEffort = reasoningEffort,
+            contextWindowTokens = old?.contextWindowTokens ?: 0,
         ))
     }
 

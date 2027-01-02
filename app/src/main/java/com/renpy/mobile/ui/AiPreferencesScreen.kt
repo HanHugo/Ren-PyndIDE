@@ -204,6 +204,64 @@ fun AiPreferencesScreen(onBack: () -> Unit) {
             }
             }
 
+            Spacer(Modifier.height(16.dp))
+
+            // ── 采样参数与上下文压缩 ──
+            var temperature by remember { mutableStateOf(AiPrefs.getTemperature(context).toFloat()) }
+            var maxTokens by remember { mutableStateOf(AiPrefs.getMaxTokens(context)) }
+            var autoCompact by remember { mutableStateOf(AiPrefs.getAutoCompact(context)) }
+            var summaryModel by remember { mutableStateOf(AiPrefs.getSummaryModel(context)) }
+
+            EnterBox(delayMs = 260) {
+                PrefSection(icon = Icons.Filled.AutoAwesome, title = t("采样与上下文")) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(t("温度"), style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        Text(String.format(java.util.Locale.US, "%.1f", temperature),
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Slider(
+                        value = temperature,
+                        onValueChange = { v ->
+                            val snapped = kotlin.math.round(v * 10f) / 10f
+                            temperature = snapped
+                            AiPrefs.setTemperature(context, snapped.toDouble())
+                        },
+                        valueRange = 0f..1.5f,
+                        steps = 14,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(t("最大输出 tokens"), style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                        listOf(0 to "默认", 8192 to "8192", 16384 to "16k", 32768 to "32k").forEach { (v, label) ->
+                            androidx.compose.material3.FilterChip(
+                                selected = maxTokens == v,
+                                onClick = { maxTokens = v; AiPrefs.setMaxTokens(context, v) },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(t("自动压缩上下文"), style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.Switch(checked = autoCompact, onCheckedChange = {
+                            autoCompact = it; AiPrefs.setAutoCompact(context, it)
+                        })
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    androidx.compose.material3.OutlinedTextField(
+                        value = summaryModel,
+                        onValueChange = { summaryModel = it; AiPrefs.setSummaryModel(context, it) },
+                        label = { Text(t("摘要模型（留空用当前模型）")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+
             Spacer(Modifier.height(32.dp))
         }
     }

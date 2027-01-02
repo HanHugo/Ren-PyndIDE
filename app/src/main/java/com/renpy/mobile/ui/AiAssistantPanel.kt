@@ -134,6 +134,7 @@ import com.renpy.mobile.ai.AiAttachment
 import com.renpy.mobile.ai.ChatAttachment
 import com.renpy.mobile.ai.AiConfig
 import com.renpy.mobile.ai.AiPrefs
+import com.renpy.mobile.ai.AiSessionStore
 import com.renpy.mobile.ai.ChatHistory
 import com.renpy.mobile.ai.LlmClient
 import com.renpy.mobile.project.ProjectInfo
@@ -276,10 +277,18 @@ fun AiAssistantPanel(
             )
         }
         ChatHistory.save(context, sessions)
+        val ag = agentRef
+        if (ag != null && ag.ownerSessionId == id) {
+            runCatching { AiSessionStore.save(context, ag.exportSnapshot()) }
+        }
     }
 
     /** 停止当前对话：真正打断流/工具，解除挂起，复位 UI。切会话前先调用以防串台。 */
     fun cancelActiveRun() {
+        val oldAgent = agentRef
+        if (oldAgent != null && oldAgent.ownerSessionId == activeSessionId) {
+            runCatching { AiSessionStore.save(context, oldAgent.exportSnapshot()) }
+        }
         if (agentRef == null && !working) return
         agentRef?.cancel()
         agentRef = null
@@ -394,8 +403,16 @@ fun AiAssistantPanel(
         ownerSession: String?,
         initialHistory: List<LlmClient.Message> = emptyList(),
         turnOffset: Int = 0,
+        initialSnapshot: AiSessionStore.Snapshot? = null,
     ): AgentLoop {
-        agentRef?.let { return it }
+        val expectedSig = AiConfig.load(context).let { "${it.format}|${it.baseUrl}|${it.model}|${it.apiKey}" }
+        var snapshotToUse = initialSnapshot
+        agentRef?.let { existing ->
+            if (existing.currentConfigSignature() == expectedSig) return existing
+            // 用户切换了服务商/模型/Key：把内存中已有上下文迁移到新实例，不丢对话与工具状态
+            snapshotToUse = existing.exportSnapshot().copy(sessionId = ownerSession ?: existing.ownerSessionId)
+            agentRef = null
+        }
         // 捕获本 agent 所属会话 ID：事件回调据此过滤，切会话后旧 agent 的在途事件一律丢弃。
         val boundSession = ownerSession
         val a = AgentLoop(
@@ -403,6 +420,8 @@ fun AiAssistantPanel(
             projectPath = project.path,
             initialHistory = initialHistory,
             turnOffset = turnOffset,
+            initialSnapshot = snapshotToUse,
+            sessionId = ownerSession ?: "",
             onEvent = { ev ->
                 // 串台防护：若当前会话已不是本 agent 所属会话，丢弃在途事件。
                 if (boundSession != activeSessionId) return@AgentLoop
@@ -510,9 +529,13 @@ fun AiAssistantPanel(
                             messages.add(ChatMessage(ChatKind.ERROR, ev.message, errorKind = ev.kind))
                     }
                     is AgentLoop.AgentEvent.ContextCompressed -> {
-                        // 用一个轻量状态条提示用户上下文已压缩（不入库）
                         val idx = messages.indexOfLast { it.kind == ChatKind.STATUS }
-                        val item = ChatMessage(ChatKind.STATUS, "已压缩 ${ev.removedTurns} 轮历史以节省空间")
+                        val label = if (ev.tokensBefore > 0 && ev.tokensAfter > 0) {
+                            "上下文已压缩：${String.format(java.util.Locale.US, "%.1f", ev.tokensBefore / 1000.0)}k → ${String.format(java.util.Locale.US, "%.1f", ev.tokensAfter / 1000.0)}k tokens"
+                        } else {
+                            "已压缩 ${ev.removedTurns} 轮上下文"
+                        }
+                        val item = ChatMessage(ChatKind.STATUS, label)
                         if (idx >= 0) messages[idx] = item else messages.add(item)
                     }
                     is AgentLoop.AgentEvent.Done -> {
@@ -565,10 +588,9 @@ fun AiAssistantPanel(
         }
         focus.clearFocus()
 
-        // ── 修复失忆：在追加本轮 USER 之前，把当前会话此前的 USER/ASSISTANT 纯文本
-        // 快照为 LLM 历史，交给新建的 AgentLoop。只保留对话正文，过滤思考/工具/状态/
-        // 错误气泡，避免污染上下文；取最近 30 条，剩余由 AgentLoop 的压缩器兜底。
-        val historySnapshot = messages
+        // ── 跨轮上下文：优先从会话快照恢复完整工具链与压缩成果；无快照时才回退 UI 最近 30 条正文气泡。 ──
+        val initialSnap = activeSessionId?.let { AiSessionStore.load(context, it) }
+        val historySnapshot = if (initialSnap != null) emptyList() else messages
             .filter { it.kind == ChatKind.USER || it.kind == ChatKind.ASSISTANT }
             .takeLast(30)
             .map { m ->
@@ -600,16 +622,17 @@ fun AiAssistantPanel(
         // 否则新 agent 从 turn=1 重新计数，其 TextDelta 会按 turn=1 找到上一轮遗留的
         // ASSISTANT 气泡并把正文 append 上去，表现为「两次回答粘在一起」。
         val turnOffset = (messages.filter { it.turn >= 0 }.maxOfOrNull { it.turn } ?: -1) + 1
-        agentRef = null
         scope.launch {
-            val agent = ensureAgent(thisRunSession, historySnapshot, turnOffset)
-            agent.run(goal, thisAttachments)
-            // 仅当仍是本轮会话时才复位与落盘，避免切会话后旧协程误写。
-            if (thisRunSession == activeSessionId) {
-                // 兜底清理重复正文气泡（覆盖 error / 主动停止等非常规结束路径）。
-                dedupeDuplicateBodies(messages)
-                working = false
-                persistCurrent()
+            val agent = ensureAgent(thisRunSession, historySnapshot, turnOffset, initialSnap)
+            try {
+                agent.run(goal, thisAttachments)
+            } finally {
+                // 仅当仍是本轮会话时才复位与落盘，避免切会话后旧协程误写。
+                if (thisRunSession == activeSessionId) {
+                    dedupeDuplicateBodies(messages)
+                    working = false
+                    persistCurrent()
+                }
             }
         }
         persistCurrent()
@@ -686,6 +709,37 @@ fun AiAssistantPanel(
                             text = { Text(t("AI 服务商设置")) },
                             leadingIcon = { Icon(Icons.Filled.Settings, null) },
                             onClick = { showMoreMenu = false; onOpenSettings() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(t("压缩上下文")) },
+                            leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, tint = MaterialTheme.colorScheme.primary) },
+                            onClick = {
+                                showMoreMenu = false
+                                if (working) {
+                                    Toast.makeText(context, t("请等当前回复完成后再压缩"), Toast.LENGTH_SHORT).show()
+                                } else {
+                                    val sid = activeSessionId
+                                    val turnOff = (messages.filter { it.turn >= 0 }.maxOfOrNull { it.turn } ?: -1) + 1
+                                    val snap = sid?.let { AiSessionStore.load(context, it) }
+                                    scope.launch {
+                                        try {
+                                            val agent = ensureAgent(sid, emptyList(), turnOff, snap)
+                                            val res = agent.compactNow()
+                                            persistCurrent()
+                                            val msg = if (res.compressed) {
+                                                t("已压缩：{0} → {1} tokens",
+                                                    (res.tokensBefore / 1000.0).toString().take(4),
+                                                    (res.tokensAfter / 1000.0).toString().take(4))
+                                            } else {
+                                                t("当前上下文较小，无需压缩")
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, e.message ?: t("压缩失败"), Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                }
+                            },
                         )
                         DropdownMenuItem(
                             text = { Text(t("清空当前会话")) },
@@ -1111,6 +1165,7 @@ fun AiAssistantPanel(
                 confirmButton = {
                     TextButton(onClick = {
                         sessions.remove(target)
+                        AiSessionStore.clear(context, target.id)
                         if (target.id == activeSessionId) {
                             if (sessions.isNotEmpty()) loadSession(sessions.first().id)
                             else newSession()
@@ -1130,7 +1185,10 @@ fun AiAssistantPanel(
                 text = { Text(t("删除后不可恢复。")) },
                 confirmButton = {
                     TextButton(onClick = {
+                        cancelActiveRun()
+                        agentRef = null
                         messages.remove(target)
+                        activeSessionId?.let { AiSessionStore.clear(context, it) }
                         persistCurrent()
                         deleteTarget = null
                     }) { Text(t("删除")) }
@@ -1148,7 +1206,9 @@ fun AiAssistantPanel(
                 confirmButton = {
                     TextButton(onClick = {
                         cancelActiveRun()
+                        agentRef = null
                         messages.clear()
+                        activeSessionId?.let { AiSessionStore.clear(context, it) }
                         persistCurrent()
                         clearAllConfirm = false
                     }) { Text(t("清空")) }

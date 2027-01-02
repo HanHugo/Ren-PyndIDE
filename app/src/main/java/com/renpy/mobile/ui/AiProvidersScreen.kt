@@ -127,6 +127,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
     var editName by remember { mutableStateOf("") }
     var editBaseUrl by remember { mutableStateOf("") }
     var editModel by remember { mutableStateOf("") }
+    var editContextWindow by remember { mutableStateOf("") }
     var editApiKey by remember { mutableStateOf("") }
     var editUserAgent by remember { mutableStateOf(AiConfig.DEFAULT_USER_AGENT) }
     var uaPresetEnabled by remember { mutableStateOf(true) }
@@ -163,6 +164,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
         editName = p.name
         editBaseUrl = p.baseUrl
         editModel = p.model
+        editContextWindow = p.contextWindowTokens.takeIf { it > 0 }?.toString() ?: ""
         editApiKey = p.apiKey
         editUserAgent = p.userAgent
         uaPresetEnabled = AiConfig.UA_PRESETS.any { it.second == p.userAgent }
@@ -206,6 +208,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
             enabled = profiles.firstOrNull { it.id == selectedId }?.enabled ?: true,
             format = editFormat,
             userAgent = editUserAgent,
+            contextWindowTokens = editContextWindow.trim().toIntOrNull()?.coerceIn(0, 10_000_000) ?: 0,
         ))
         refresh()
         if (!quiet) {
@@ -457,6 +460,15 @@ fun AiProvidersScreen(onBack: () -> Unit) {
                     label = { Text(t("模型名")) }, singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text("deepseek-chat") },
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = editContextWindow, onValueChange = { v ->
+                        editContextWindow = v.filter { ch -> ch.isDigit() }.take(8)
+                    },
+                    label = { Text(t("上下文窗口 tokens（留空自动识别）")) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 Spacer(Modifier.height(8.dp))

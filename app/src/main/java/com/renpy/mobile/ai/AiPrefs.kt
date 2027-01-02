@@ -21,6 +21,42 @@ object AiPrefs {
     private const val K_THINK_ALPHA = "think_card_alpha"
     private const val K_EFFORT = "reasoning_effort"
     private const val K_PERMISSION_MODE = "ai_permission_mode"
+    private const val K_TEMPERATURE = "temperature"
+    private const val K_MAX_TOKENS = "max_tokens"
+    private const val K_AUTO_COMPACT = "auto_compact"
+    private const val K_SUMMARY_MODEL = "summary_model"
+
+    /** 采样温度（默认 0.3）。 */
+    fun getTemperature(c: Context): Double =
+        prefs(c).getFloat(K_TEMPERATURE, 0.3f).toDouble().coerceIn(0.0, 2.0)
+
+    fun setTemperature(c: Context, value: Double) {
+        prefs(c).edit().putFloat(K_TEMPERATURE, value.coerceIn(0.0, 2.0).toFloat()).apply()
+    }
+
+    /** 最大输出 token 数；0 表示不额外限制（Claude 协议内部有协议必填默认值）。 */
+    fun getMaxTokens(c: Context): Int =
+        prefs(c).getInt(K_MAX_TOKENS, 0).coerceIn(0, 131_072)
+
+    fun setMaxTokens(c: Context, value: Int) {
+        prefs(c).edit().putInt(K_MAX_TOKENS, value.coerceIn(0, 131_072)).apply()
+    }
+
+    /** 是否开启上下文超阈值自动压缩（关闭后仍保留工具结果预剪枝防暴涨）。 */
+    fun getAutoCompact(c: Context): Boolean =
+        prefs(c).getBoolean(K_AUTO_COMPACT, true)
+
+    fun setAutoCompact(c: Context, value: Boolean) {
+        prefs(c).edit().putBoolean(K_AUTO_COMPACT, value).apply()
+    }
+
+    /** 可选的独立摘要模型名（留空则沿用当前对话模型）。 */
+    fun getSummaryModel(c: Context): String =
+        prefs(c).getString(K_SUMMARY_MODEL, "") ?: ""
+
+    fun setSummaryModel(c: Context, value: String) {
+        prefs(c).edit().putString(K_SUMMARY_MODEL, value.trim()).apply()
+    }
 
     /** AI 工具权限档位：默认 [com.renpy.mobile.core.kernel.AiPermissionMode.FULL_PROJECT]（项目全权）。 */
     fun getPermissionMode(c: Context): com.renpy.mobile.core.kernel.AiPermissionMode =

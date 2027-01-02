@@ -47,6 +47,8 @@ object LlmClient {
         val name: String? = null,
         /** 多模态附件（图片/音频/文件），仅 user 消息携带；各协议构造函数分别编码。 */
         val attachments: List<AiAttachment> = emptyList(),
+        /** 是否为压缩检查点消息（后续压缩时整体合并，不当作普通用户新轮次切分）。 */
+        val contextCheckpoint: Boolean = false,
     )
 
     data class ToolCall(val index: Int, val id: String, val name: String, val arguments: String)
@@ -64,6 +66,8 @@ object LlmClient {
         data class Error(val message: String, val kind: LlmFailureKind = LlmFailureKind.UNKNOWN) : StreamEvent
         /** 一次重试即将发生（供 UI 展示状态），attempt 从 1 开始。 */
         data class Retry(val attempt: Int, val maxAttempts: Int, val kind: LlmFailureKind, val backoffMs: Long) : StreamEvent
+        /** 服务端返回的真实 token 用量（若上游下发 usage），供上下文水位校准。 */
+        data class Usage(val promptTokens: Int, val completionTokens: Int) : StreamEvent
     }
 
     /**
@@ -92,26 +96,63 @@ object LlmClient {
     )
 
     /**
-     * 把 HTTP 状态码 + 错误正文映射为稳定失败类别。
-     * 判断顺序：先额度/凭证文案（避免被 403 误吞），再按状态码。
+     * 精确额度不足特征：不用裸 "insufficient" / "credit" / "quota"，避免把
+     * "insufficient permissions"（403 权限不足）误判成欠费。
      */
+    internal fun isQuotaText(lower: String): Boolean = listOf(
+        "insufficient_quota", "insufficient balance", "insufficient account balance",
+        "insufficient credit", "balance is insufficient", "not enough balance",
+        "out of credits", "out of balance", "exceeded your current quota",
+        "billing hard limit", "billing_hard_limit", "hard limit reached", "remaining quota",
+        "余额不足", "余额已不足", "账户余额不足", "额度不足", "欠费",
+    ).any { lower.contains(it) }
+
+    /**
+     * 精确上下文超长特征：不用裸 "token" / "maximum" / "context"，
+     * 避免 "max_tokens must be integer"、"context param invalid" 被误判为上下文爆窗。
+     */
+    internal fun isContextOverflowText(lower: String): Boolean = listOf(
+        "context_length_exceeded", "context_window_exceeded", "context length exceeded",
+        "context window exceeded", "maximum context length", "maximum context window",
+        "context length limit", "exceed context length", "exceeds context length",
+        "exceeds the context window", "prompt is too long", "prompt too long",
+        "request entity too large", "too many tokens", "token limit exceeded",
+        "reduce the length of the messages", "reduce your prompt",
+        "maximum number of tokens", "token count exceeds", "exceeds the maximum number of tokens",
+        "input is too long", "input too long", "input exceeds", "上下文超长", "上下文长度",
+        "超出上下文", "超过上下文", "上下文已满", "token 数超过", "令牌数超过",
+    ).any { lower.contains(it) }
+
     fun classifyFailure(code: Int, body: String): LlmFailureKind {
         val lower = body.lowercase()
-        val isQuota = lower.contains("insufficient") || lower.contains("balance") ||
-            lower.contains("quota") || lower.contains("credit") || lower.contains("余额") ||
-            lower.contains("额度") || lower.contains("欠费")
-        val isContext = lower.contains("context") || lower.contains("maximum") ||
-            lower.contains("token") || lower.contains("too long") || lower.contains("超长") ||
-            lower.contains("超出")
+        val isQuota = isQuotaText(lower)
+        val isContext = isContextOverflowText(lower)
         return when {
-            isQuota -> LlmFailureKind.QUOTA
             code == 401 -> LlmFailureKind.INVALID_CREDENTIAL
-            code == 429 -> LlmFailureKind.RATE_LIMIT
+            code == 413 -> LlmFailureKind.CONTEXT_OVERFLOW
+            code == 429 -> if (isQuota) LlmFailureKind.QUOTA else LlmFailureKind.RATE_LIMIT
             code in 500..599 -> LlmFailureKind.OVERLOAD
             code == 408 -> LlmFailureKind.OVERLOAD
-            code == 400 || code == 422 ->
-                if (isContext) LlmFailureKind.CONTEXT_OVERFLOW else LlmFailureKind.RESPONSE_REFUSAL
+            code == 400 || code == 422 -> when {
+                isContext -> LlmFailureKind.CONTEXT_OVERFLOW
+                isQuota -> LlmFailureKind.QUOTA
+                else -> LlmFailureKind.RESPONSE_REFUSAL
+            }
             code == 403 -> LlmFailureKind.RESPONSE_REFUSAL
+            isContext -> LlmFailureKind.CONTEXT_OVERFLOW
+            isQuota -> LlmFailureKind.QUOTA
+            else -> LlmFailureKind.UNKNOWN
+        }
+    }
+
+    /** 流内错误体（HTTP 200 但 body/SSE 携带 error）分类：很多中转站把上下文超限放在 SSE error 里返回。 */
+    internal fun classifyStreamError(body: String): LlmFailureKind {
+        val lower = body.lowercase()
+        return when {
+            isContextOverflowText(lower) -> LlmFailureKind.CONTEXT_OVERFLOW
+            isQuotaText(lower) -> LlmFailureKind.QUOTA
+            lower.contains("rate limit") || lower.contains("too many requests") || lower.contains("过载") || lower.contains("繁忙") -> LlmFailureKind.RATE_LIMIT
+            lower.contains("unauthorized") || lower.contains("invalid api key") || lower.contains("incorrect api key") -> LlmFailureKind.INVALID_CREDENTIAL
             else -> LlmFailureKind.UNKNOWN
         }
     }
@@ -232,7 +273,8 @@ object LlmClient {
                 val whole = runCatching { JSONObject(rawBuffer.toString().trim()) }.getOrNull()
                 if (whole != null) {
                     if (whole.has("error")) {
-                        onEvent(StreamEvent.Error(t("接口返回错误：") + whole.optJSONObject("error")?.optString("message", whole.toString())))
+                        val msg = whole.optJSONObject("error")?.optString("message", whole.toString()) ?: whole.toString()
+                        onEvent(StreamEvent.Error(t("接口返回错误：") + msg, classifyStreamError(msg)))
                         return@withContext
                     }
                     parser.acceptWhole(whole)
@@ -609,7 +651,8 @@ object LlmClient {
             put("messages", msgArr)
             put("stream", true)
             if (tools.isNotEmpty()) put("tools", JSONArray().apply { tools.forEach { put(it) } })
-            put("temperature", 0.3)
+            put("temperature", config.temperature)
+            if (config.maxTokens > 0) put("max_tokens", config.maxTokens)
             // 思考强度：仅当用户显式选择档位（非 OFF）时下发 reasoning_effort。
             // OpenAI o 系列原生支持；DeepSeek / 多数中转站会忽略该字段，不影响普通模型。
             config.reasoningEffort.openAiValue?.let { put("reasoning_effort", it) }
@@ -653,16 +696,32 @@ object LlmClient {
     private fun anthropicBody(config: AiConfig.Config, messages: List<Message>, tools: List<JSONObject>): JSONObject {
         val system = StringBuilder()
         val msgArr = JSONArray()
+        // Anthropic 要求 user/assistant 角色交替：并发工具结果的多个 tool 消息或连续 user 消息必须合并成一个 user content 块数组
+        fun appendBlocks(role: String, blocks: JSONArray) {
+            if (blocks.length() == 0) return
+            val last = if (msgArr.length() > 0) msgArr.optJSONObject(msgArr.length() - 1) else null
+            if (last != null && last.optString("role") == role) {
+                val existing = last.optJSONArray("content") ?: JSONArray().apply {
+                    when (val c = last.opt("content")) {
+                        is String -> if (c.isNotEmpty()) put(JSONObject().put("type", "text").put("text", c))
+                        is JSONArray -> for (i in 0 until c.length()) put(c.get(i))
+                    }
+                }
+                for (i in 0 until blocks.length()) existing.put(blocks.get(i))
+                last.put("content", existing)
+            } else {
+                msgArr.put(JSONObject().put("role", role).put("content", blocks))
+            }
+        }
         for (m in messages) {
             when (m.role) {
                 "system" -> system.append(m.content ?: "").append('\n')
                 "tool" -> {
-                    // 工具结果在 Anthropic 里必须是 user 消息里的 tool_result 块
                     val block = JSONObject()
                         .put("type", "tool_result")
                         .put("tool_use_id", m.toolCallId ?: "")
                         .put("content", m.content ?: "")
-                    msgArr.put(JSONObject().put("role", "user").put("content", JSONArray().put(block)))
+                    appendBlocks("user", JSONArray().put(block))
                 }
                 "assistant" -> {
                     val contentArr = JSONArray()
@@ -680,16 +739,18 @@ object LlmClient {
                                 .put("input", runCatching { JSONObject(str(fn, "arguments") ?: "{}") }.getOrDefault(JSONObject())))
                         }
                     }
-                    msgArr.put(JSONObject().put("role", "assistant").put("content", contentArr))
+                    appendBlocks("assistant", contentArr)
                 }
                 "user" -> {
                     if (m.attachments.isEmpty()) {
-                        msgArr.put(JSONObject().put("role", "user").put("content", m.content ?: ""))
+                        if (!m.content.isNullOrEmpty()) {
+                            appendBlocks("user", JSONArray().put(JSONObject().put("type", "text").put("text", m.content)))
+                        }
                     } else {
-                        msgArr.put(JSONObject().put("role", "user").put("content", anthropicParts(m)))
+                        appendBlocks("user", anthropicParts(m))
                     }
                 }
-                else -> msgArr.put(JSONObject().put("role", "user").put("content", m.content ?: ""))
+                else -> appendBlocks("user", JSONArray().put(JSONObject().put("type", "text").put("text", m.content ?: "")))
             }
         }
         return JSONObject().apply {
@@ -698,7 +759,8 @@ object LlmClient {
             // 按思考强度动态抬高 max_tokens，避免开启思考后预算超限报错。
             val effort = config.reasoningEffort
             val budget = effort.budgetTokens
-            val maxTokens = if (budget > 0) maxOf(4096, budget + 2048) else 4096
+            val maxTokens = if (budget > 0) maxOf(if (config.maxTokens > 0) config.maxTokens else 8192, budget + 4096)
+                            else (if (config.maxTokens > 0) config.maxTokens else 8192)
             put("max_tokens", maxTokens)
             put("stream", true)
             if (budget > 0) {
@@ -797,7 +859,8 @@ object LlmClient {
                 }
                 put("tools", JSONArray().put(JSONObject().put("functionDeclarations", decls)))
             }
-            val genConfig = JSONObject().put("temperature", 0.3)
+            val genConfig = JSONObject().put("temperature", config.temperature)
+            if (config.maxTokens > 0) genConfig.put("maxOutputTokens", config.maxTokens)
             // Gemini 2.5 系列用 thinkingConfig.thinkingBudget 控制思考预算。
             // OFF（默认）档不下发该字段，保持模型原有行为、兼容旧配置；选档后才下发预算。
             // 若需彻底关闭 Gemini 思考，属 2.5 特有行为，未来可另加开关。
@@ -819,6 +882,8 @@ object LlmClient {
     ) {
         private val tcAccum = mutableMapOf<Int, MutableToolCall>()
         private var finishReason = "stop"
+        private var lastInputTokens = 0
+        private var lastOutputTokens = 0
         /** 本轮已输出的正文，用于拦截"流式吐完又补一整段完整文本"导致的重复。 */
         private val emitted = StringBuilder()
 
@@ -849,13 +914,50 @@ object LlmClient {
             // 接口错误对象（部分中转站用 200 + error 体）
             if (chunk.has("error")) {
                 val msg = chunk.optJSONObject("error")?.optString("message", chunk.toString()) ?: chunk.toString()
-                onEvent(StreamEvent.Error(t("接口错误：{0}", msg)))
+                onEvent(StreamEvent.Error(t("接口错误：{0}", msg), classifyStreamError(msg)))
                 return
             }
+            // 先统一提取 usage：OpenAI 最后一个 usage chunk 的 choices 常为空数组，不能放进 acceptOpenAi 被跳过
+            extractUsage(chunk)
             when (format) {
                 ApiFormat.OPENAI -> acceptOpenAi(chunk)
                 ApiFormat.ANTHROPIC -> acceptAnthropic(chunk)
                 ApiFormat.GOOGLE -> acceptGoogle(chunk)
+            }
+        }
+
+        private fun emitUsageIfNew(input: Int, output: Int) {
+            if (input > 0 && (input != lastInputTokens || output != lastOutputTokens)) {
+                lastInputTokens = input
+                lastOutputTokens = output
+                onEvent(StreamEvent.Usage(input, output))
+            } else if (input == 0 && output > 0 && output != lastOutputTokens) {
+                lastOutputTokens = output
+                onEvent(StreamEvent.Usage(lastInputTokens, output))
+            }
+        }
+
+        private fun extractUsage(chunk: JSONObject) {
+            when (format) {
+                ApiFormat.OPENAI -> {
+                    val u = chunk.optJSONObject("usage") ?: return
+                    val p = u.optInt("prompt_tokens", u.optInt("promptTokens", 0))
+                    val c = u.optInt("completion_tokens", u.optInt("completionTokens", 0))
+                    emitUsageIfNew(p, c)
+                }
+                ApiFormat.ANTHROPIC -> {
+                    val u = chunk.optJSONObject("usage")
+                        ?: chunk.optJSONObject("message")?.optJSONObject("usage") ?: return
+                    val p = u.optInt("input_tokens", 0).let { if (it > 0) it else lastInputTokens }
+                    val c = u.optInt("output_tokens", 0)
+                    emitUsageIfNew(p, c)
+                }
+                ApiFormat.GOOGLE -> {
+                    val u = chunk.optJSONObject("usageMetadata") ?: return
+                    val p = u.optInt("promptTokenCount", lastInputTokens)
+                    val c = u.optInt("candidatesTokenCount", lastOutputTokens)
+                    emitUsageIfNew(p, c)
+                }
             }
         }
 
@@ -1104,8 +1206,7 @@ object LlmClient {
         val lower = msg?.lowercase() ?: ""
         val hint = when {
             // 余额 / 分组额度不足：UA 已通过白名单，是账户侧问题。
-            lower.contains("insufficient") || lower.contains("balance") ||
-            lower.contains("余额") || lower.contains("quota") || lower.contains("credit") ->
+            isQuotaText(lower) ->
                 "\n（这是中转站账户/分组余额不足，不是客户端问题。请到服务商后台为该分组充值，或改用有余额的模型/分组。）"
             // 白名单拦截：UA 不被认可。
             lower.contains("client") || lower.contains("编程客户端") ||
