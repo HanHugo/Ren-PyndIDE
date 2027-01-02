@@ -131,6 +131,7 @@ fun NodeGraphCanvas(
     onConnect: (fromNodeId: String, port: String, toNodeId: String) -> Unit,
     onOpenInspector: (String) -> Unit,
     onViewportCenterChanged: (worldX: Double, worldY: Double) -> Unit,
+    simpleSummaries: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -264,6 +265,7 @@ fun NodeGraphCanvas(
             NodeCard(
                 node = node,
                 characters = characters,
+                simpleSummary = simpleSummaries,
                 selected = node.id == selectedNodeId,
                 connectedPorts = graph.edges.filter { it.fromNodeId == node.id }.map { it.port }.toSet(),
                 modifier = Modifier
@@ -341,6 +343,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBezier(
 private fun NodeCard(
     node: VisualNode,
     characters: List<VisualCharacter>,
+    simpleSummary: Boolean,
     selected: Boolean,
     connectedPorts: Set<String>,
     modifier: Modifier = Modifier,
@@ -495,7 +498,7 @@ private fun NodeCard(
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = nodeSummary(node, characters),
+                text = if (simpleSummary) friendlyNodeSummary(node, characters) else nodeSummary(node, characters),
                 style = MaterialTheme.typography.bodySmall,
                 color = onContainer.copy(alpha = 0.9f),
                 maxLines = if (node.type == VisualNodeType.MENU) 1 else 2,
@@ -595,4 +598,32 @@ internal fun nodeSummary(node: VisualNode, characters: List<VisualCharacter>): S
     VisualNodeType.CONDITION -> "if ${node.expression}"
     VisualNodeType.PAUSE -> "pause ${node.expression}"
     VisualNodeType.PYTHON -> node.text.lineSequence().firstOrNull { it.isNotBlank() } ?: ""
+}
+
+
+
+internal fun friendlyNodeSummary(node: VisualNode, characters: List<VisualCharacter>): String = when (node.type) {
+    VisualNodeType.START -> "从这里开始"
+    VisualNodeType.DIALOGUE -> {
+        val speaker = characters.firstOrNull { it.id == node.characterId }?.name
+            ?: node.speaker.ifEmpty { "旁白" }
+        "$speaker：${node.text}"
+    }
+    VisualNodeType.NARRATION, VisualNodeType.COMMENT -> node.text
+    VisualNodeType.MENU -> (node.menuPrompt.ifBlank { "选择一项" }) + "（${node.menuChoices.size} 项）"
+    VisualNodeType.JUMP -> "跳到 ${node.targetLabel}"
+    VisualNodeType.RETURN -> "本段结束"
+    VisualNodeType.SCENE -> "背景：" + node.imageName + when (node.transition) {
+        "dissolve" -> "（淡入淡出）"
+        "fade" -> "（渐黑）"
+        else -> ""
+    }
+    VisualNodeType.SHOW -> "立绘：${node.imageName} · " + when (node.atPosition) {
+        "left" -> "左边"
+        "right" -> "右边"
+        else -> "中间"
+    }
+    VisualNodeType.HIDE -> "隐藏立绘：" + node.imageName
+    VisualNodeType.PAUSE -> "等待 ${node.expression} 秒"
+    else -> nodeSummary(node, characters)
 }

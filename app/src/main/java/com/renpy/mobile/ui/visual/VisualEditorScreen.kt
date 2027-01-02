@@ -92,16 +92,19 @@ fun VisualEditorScreen(
 ) {
     val context = LocalContext.current
     val activity = remember(context) { findVisualActivity(context) }
-    // 默认横屏：进入时切到可左右双向横屏，退出可视化编辑器时恢复用户原本方向
+    // 竖屏显示：进入时切到竖屏，退出可视化编辑器时恢复用户原本方向
     DisposableEffect(activity) {
         if (activity == null) {
             onDispose {}
         } else {
             val previous = activity.requestedOrientation
-            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             onDispose { activity.requestedOrientation = previous }
         }
     }
+    var showSimpleAddSheet by remember { mutableStateOf(false) }
+    var showSimpleNewGraph by remember { mutableStateOf(false) }
+    var showSimpleRenameGraph by remember { mutableStateOf(false) }
     val modePrefs = remember(context) { context.getSharedPreferences("visual_editor_ui", Context.MODE_PRIVATE) }
     var simpleMode by remember { mutableStateOf(modePrefs.getString("mode", "simple") != "advanced") }
 
@@ -241,40 +244,14 @@ fun VisualEditorScreen(
                     }
                 },
                 actions = {
-                    // 模式切换：简单模式（默认）/ 高级模式（节点画布）
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(end = 6.dp),
-                    ) {
-                        FilterChip(
-                            selected = simpleMode,
-                            onClick = {
-                                simpleMode = true
-                                modePrefs.edit().putString("mode", "simple").apply()
-                            },
-                            label = { Text("简单", style = MaterialTheme.typography.labelMedium) },
-                            modifier = Modifier.heightIn(min = 34.dp).padding(end = 4.dp),
-                        )
-                        FilterChip(
-                            selected = !simpleMode,
-                            onClick = {
-                                simpleMode = false
-                                modePrefs.edit().putString("mode", "advanced").apply()
-                            },
-                            label = { Text("高级", style = MaterialTheme.typography.labelMedium) },
-                            modifier = Modifier.heightIn(min = 34.dp),
-                        )
-                    }
                     IconButton(onClick = { editorState.undo() }, enabled = ui.canUndo) {
                         Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = t("撤销"))
                     }
                     IconButton(onClick = { editorState.redo() }, enabled = ui.canRedo) {
                         Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = t("重做"))
                     }
-                    if (!simpleMode) {
-                        IconButton(onClick = { fitRequest++ }) {
-                            Icon(Icons.Filled.FitScreen, contentDescription = t("适配全图"))
-                        }
+                    IconButton(onClick = { fitRequest++ }) {
+                        Icon(Icons.Filled.FitScreen, contentDescription = t("适配全图"))
                     }
                     IconButton(onClick = { save() }, enabled = !saving) {
                         Icon(
@@ -290,40 +267,57 @@ fun VisualEditorScreen(
                 ),
             )
 
-            // 图切换条：每张图一个 label（仅高级模式显示，简单模式左栏自带段落切换）
-            if (!simpleMode) Row(
+            // 第二行：模式切换 + 段落（label）切换条（简单和高级模式共用画布与标签条）
+            Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
+                FilterChip(
+                    selected = simpleMode,
+                    onClick = {
+                        simpleMode = true
+                        modePrefs.edit().putString("mode", "simple").apply()
+                        inspectorNodeId = null
+                    },
+                    label = { Text("简单") },
+                    modifier = Modifier.padding(end = 4.dp).heightIn(min = 38.dp),
+                )
+                FilterChip(
+                    selected = !simpleMode,
+                    onClick = {
+                        simpleMode = false
+                        modePrefs.edit().putString("mode", "advanced").apply()
+                        inspectorNodeId = null
+                    },
+                    label = { Text("高级") },
+                    modifier = Modifier.padding(end = 8.dp).heightIn(min = 38.dp),
+                )
                 ui.project.graphs.forEach { g ->
                     FilterChip(
                         selected = g.id == ui.activeGraphId,
                         onClick = { editorState.selectGraph(g.id) },
-                        label = { Text(g.label) },
-                        modifier = Modifier.padding(end = 6.dp).heightIn(min = 48.dp),
+                        label = { Text(if (simpleMode) editorState.displayNameOf(g) else g.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        modifier = Modifier.padding(end = 6.dp).heightIn(min = 38.dp),
                     )
                 }
                 TextButton(
-                    onClick = { newGraphLabel = "" },
-                    modifier = Modifier.heightIn(min = 48.dp),
+                    onClick = { if (simpleMode) showSimpleNewGraph = true else newGraphLabel = "" },
+                    modifier = Modifier.heightIn(min = 38.dp),
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(t("新 label"))
+                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(if (simpleMode) "新建段落" else t("新 label"), style = MaterialTheme.typography.labelMedium)
                 }
                 if (graph != null) {
                     TextButton(
-                        onClick = { renameLabel = graph.label },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(t("改名"))
-                    }
+                        onClick = {
+                            if (simpleMode) showSimpleRenameGraph = true else renameLabel = graph.label
+                        },
+                        modifier = Modifier.heightIn(min = 38.dp),
+                    ) { Text(if (simpleMode) "改段落名" else t("改名"), style = MaterialTheme.typography.labelMedium) }
                 }
             }
 
@@ -382,20 +376,7 @@ fun VisualEditorScreen(
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (simpleMode) {
-                    if (loading) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text(t("正在导入脚本…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    } else {
-                        SimpleModeEditor(
-                            ui = ui,
-                            editorState = editorState,
-                            imageNames = imageNames,
-                            audioPaths = audioPaths,
-                        )
-                    }
-                } else if (graph != null) {
+                if (graph != null) {
                     NodeGraphCanvas(
                         graph = graph,
                         characters = ui.project.characters,
@@ -414,20 +395,21 @@ fun VisualEditorScreen(
                             inspectorNodeId = id
                         },
                         onViewportCenterChanged = { x, y -> centerWorldX = x; centerWorldY = y },
+                        simpleSummaries = simpleMode,
                         modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             if (loading) t("正在导入脚本…")
-                            else t("还没有节点图，点上方「新 label」创建"),
+                            else t("还没有剧情段落，点上方「新建」创建"),
                         )
                     }
                 }
 
-                // 选中节点时底部操作条：编辑 / 舞台 / 删除（不遮挡画布中心）
+                // 底部选中卡片操作条：编辑 / 舞台 / 删除（两种模式一致）
                 val selected = ui.selectedNode
-                if (!simpleMode && selected != null && inspectorNodeId == null) {
+                if (selected != null && inspectorNodeId == null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -435,7 +417,7 @@ fun VisualEditorScreen(
                             .padding(12.dp)
                             .clip(roundedShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f))
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
                     ) {
                         Icon(
                             imageVector = nodeIcon(selected.type),
@@ -445,17 +427,17 @@ fun VisualEditorScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = nodeTypeLabel(selected.type),
+                            text = if (simpleMode) simpleBarLabel(selected.type) else nodeTypeLabel(selected.type),
                             style = MaterialTheme.typography.labelLarge,
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(4.dp))
                         TextButton(
                             onClick = {
                                 editorState.pushUndo()
                                 inspectorNodeId = selected.id
                             },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text(t("编辑")) }
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) { Text("编辑") }
                         if (selected.type in setOf(
                                 VisualNodeType.SCENE, VisualNodeType.SHOW, VisualNodeType.HIDE,
                                 VisualNodeType.DIALOGUE, VisualNodeType.NARRATION,
@@ -467,43 +449,44 @@ fun VisualEditorScreen(
                                     stageNodeId = selected.id
                                 },
                                 modifier = Modifier.heightIn(min = 40.dp),
-                            ) { Text(t("舞台")) }
+                            ) { Text("舞台") }
                         }
                         if (selected.type != VisualNodeType.START) {
                             TextButton(
                                 onClick = { editorState.deleteNode(selected.id) },
                                 modifier = Modifier.heightIn(min = 40.dp),
-                            ) {
-                                Text("删除", color = MaterialTheme.colorScheme.error)
-                            }
+                            ) { Text("删除", color = MaterialTheme.colorScheme.error) }
                         }
                     }
                 }
 
-                // 添加节点（仅高级模式）
-                if (!simpleMode) Box(modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-                    FloatingActionButton(onClick = { addMenuOpen = true }) {
+                // 添加卡片入口：简单模式弹图标卡片抽屉，高级模式沿用下拉菜单
+                Box(modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                    FloatingActionButton(onClick = {
+                        if (simpleMode) showSimpleAddSheet = true else addMenuOpen = true
+                    }) {
                         Icon(Icons.Filled.Add, contentDescription = t("添加节点"))
                     }
-                    DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
-                        ADDABLE_TYPES.forEach { type ->
-                            DropdownMenuItem(
-                                text = { Text(nodeTypeLabel(type)) },
-                                leadingIcon = {
-                                    Icon(
-                                        nodeIcon(type),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                    )
-                                },
-                                onClick = {
-                                    addMenuOpen = false
-                                    // 错开落点，避免连续添加完全重叠
-                                    val offset = (graph?.nodes?.size ?: 0) % 5 * 28.0
-                                    editorState.addNode(type, centerWorldX + offset, centerWorldY + offset)
-                                },
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            )
+                    if (!simpleMode) {
+                        DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
+                            ADDABLE_TYPES.forEach { type ->
+                                DropdownMenuItem(
+                                    text = { Text(nodeTypeLabel(type)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            nodeIcon(type),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                        )
+                                    },
+                                    onClick = {
+                                        addMenuOpen = false
+                                        val offset = (graph?.nodes?.size ?: 0) % 5 * 28.0
+                                        editorState.addNode(type, centerWorldX + offset, centerWorldY + offset)
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -511,10 +494,28 @@ fun VisualEditorScreen(
         }
     }
 
-    // 节点检查器抽屉
+    // 节点检查器抽屉：简单模式与高级模式用同一个 ModalBottomSheet，只是字段文案简化
     val inspectorNode = graph?.nodes?.firstOrNull { it.id == inspectorNodeId }
     if (inspectorNode != null && graph != null) {
-        NodeInspectorSheet(
+        if (simpleMode) {
+            SimpleNodeSheet(
+                node = inspectorNode,
+                graph = graph,
+                ui = ui,
+                editorState = editorState,
+                imageNames = imageNames,
+                audioPaths = audioPaths,
+                onOpenStage = {
+                    stageNodeId = inspectorNode.id
+                    inspectorNodeId = null
+                },
+                onDeleteNode = {
+                    editorState.deleteNode(inspectorNode.id)
+                    inspectorNodeId = null
+                },
+                onDismiss = { inspectorNodeId = null },
+            )
+        } else NodeInspectorSheet(
             node = inspectorNode,
             graph = graph,
             characters = ui.project.characters,
@@ -593,7 +594,7 @@ fun VisualEditorScreen(
 
     newGraphLabel?.let { value ->
         LabelNameDialog(
-            title = t("新建 label 图"),
+            title = "新建剧情段落",
             initial = value,
             onDismiss = { newGraphLabel = null },
             onConfirm = { label ->
@@ -610,6 +611,44 @@ fun VisualEditorScreen(
             onConfirm = { label ->
                 renameLabel = null
                 graph?.let { editorState.renameGraphLabel(it.id, label) }
+            },
+        )
+    }
+
+    if (showSimpleAddSheet) {
+        SimpleAddNodeSheet(
+            onPick = { type, music ->
+                val offset = (graph?.nodes?.size ?: 0) % 4 * 32.0
+                val id = editorState.addNode(type, centerWorldX + offset, centerWorldY + offset)
+                if (music) editorState.updateNode(id) { it.copy(text = "play music \"\"") }
+            },
+            onDismiss = { showSimpleAddSheet = false },
+        )
+    }
+
+    if (showSimpleNewGraph) {
+        SimpleChineseNameDialog(
+            title = "新建剧情段落",
+            hint = "起个中文名字就行（例如：第一章 相遇），不用想英文代号。",
+            initial = "",
+            onDismiss = { showSimpleNewGraph = false },
+            onConfirm = { name ->
+                editorState.addGraphWithDisplayName(name)
+                showSimpleNewGraph = false
+                fitRequest++
+            },
+        )
+    }
+
+    if (showSimpleRenameGraph && graph != null) {
+        SimpleChineseNameDialog(
+            title = "修改段落名字",
+            hint = "只改这里显示的名字，已经连好的跳转不会失效。",
+            initial = editorState.displayNameOf(graph),
+            onDismiss = { showSimpleRenameGraph = false },
+            onConfirm = { name ->
+                editorState.renameGraphDisplayName(graph.id, name)
+                showSimpleRenameGraph = false
             },
         )
     }
@@ -655,7 +694,7 @@ private fun LabelNameDialog(
                 OutlinedTextField(
                     value = value,
                     onValueChange = { value = it.trim() },
-                    label = { Text("label") },
+                    label = { Text("段落英文名（label）") },
                     singleLine = true,
                     isError = value.isNotEmpty() && !valid,
                     supportingText = {
@@ -698,4 +737,53 @@ private tailrec fun findVisualActivity(context: Context): Activity? = when (cont
     is Activity -> context
     is ContextWrapper -> findVisualActivity(context.baseContext)
     else -> null
+}
+
+
+
+private fun simpleBarLabel(type: VisualNodeType): String = when (type) {
+    VisualNodeType.DIALOGUE -> "角色说话"
+    VisualNodeType.NARRATION -> "旁白"
+    VisualNodeType.SCENE -> "换背景"
+    VisualNodeType.SHOW -> "显示立绘"
+    VisualNodeType.HIDE -> "隐藏立绘"
+    VisualNodeType.MENU -> "选项分支"
+    VisualNodeType.JUMP -> "跳转剧情"
+    VisualNodeType.PAUSE -> "等待"
+    VisualNodeType.COMMENT -> "备注"
+    VisualNodeType.START -> "开始"
+    VisualNodeType.RETURN -> "结束"
+    else -> nodeTypeLabel(type)
+}
+
+@Composable
+private fun SimpleChineseNameDialog(
+    title: String,
+    hint: String,
+    initial: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit,
+) {
+    var value by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    label = { Text("中文名字") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(value.trim()) }, enabled = value.isNotBlank()) { Text("确定") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
