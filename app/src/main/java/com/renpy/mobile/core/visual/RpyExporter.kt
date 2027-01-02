@@ -279,7 +279,13 @@ object RpyExporter {
                         }
                         var stmt = "$callPrefix$name$args"
                         if (node.screenMode != "hide" && node.transition.isNotEmpty()) stmt += " with ${node.transition}"
-                        line(indent, stmt)
+                        if (node.screenMode == "hide") {
+                            line(indent, stmt)
+                        } else {
+                            // call/show 未定义界面会抛 ScreenNotFound 崩溃，用官方 renpy.has_screen 守卫
+                            line(indent, "if renpy.has_screen(${quote(name)}):")
+                            line(indent + 1, stmt)
+                        }
                     }
                 }
             }

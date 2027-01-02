@@ -142,9 +142,9 @@ fun VisualEditorOnboardingOverlay(onFinish: () -> Unit) {
                     2 -> {
                         ConnectDemo()
                         Spacer(Modifier.height(12.dp))
-                        GuideBullet("连线：按住卡片下方的小圆点，拖到另一张卡片上会发光吸附，松手就连好。")
-                        GuideBullet("连错了不想连：拖到空白处松手，或者点屏幕上方弹出的「取消连线」。")
-                        GuideBullet("断开已有连线：手指点一下连线本身，下方会出现「断开连线」按钮；长按底部圆点也能断开该端口连线（都能用右上角撤销恢复）。")
+                        GuideBullet("连线方式一：按住卡片下方的小圆点，拖到另一张卡片上松手就连好。")
+                        GuideBullet("连线方式二：按住卡片上面的小圆点，拖到另一张卡片下面亮起的圆点松手，也能连上。")
+                        GuideBullet("断开连线：直接「双击」连线即可断开；连错了拖去空白处松手或点上方「取消连线」。误断开可用右上角撤销恢复。")
                     }
                     else -> {
                         GuideBullet("默认「简单」模式：添加卡片只给常用中文选项，点卡片「编辑」打开的底部面板也都是大白话。")

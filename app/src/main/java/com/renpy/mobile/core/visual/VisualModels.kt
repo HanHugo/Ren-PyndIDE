@@ -169,6 +169,7 @@ object VisualValidator {
     fun validate(
         project: VisualProject,
         externalLabels: Map<String, String> = emptyMap(),
+        knownScreens: Set<String>? = null,
     ): List<VisualIssue> {
         val issues = mutableListOf<VisualIssue>()
         val graphIds = mutableSetOf<String>()
@@ -209,7 +210,14 @@ object VisualValidator {
                     }
                     VisualNodeType.SCREEN ->
                         if (node.screenName.isBlank()) {
-                            issues += VisualIssue("warning", "screen 界面节点还没填界面名称", graph.id, node.id)
+                            issues += VisualIssue("warning", "screen 界面节点还没填界面名称，运行时会自动跳过", graph.id, node.id)
+                        } else if (knownScreens != null && node.screenName.trim() !in knownScreens) {
+                            issues += VisualIssue(
+                                "warning",
+                                "界面「${node.screenName.trim()}」在工程脚本里还没有 screen 定义，运行时会自动跳过（可在 .rpy 中写 screen ${node.screenName.trim()}:，或在检查器改选已有界面名）",
+                                graph.id,
+                                node.id,
+                            )
                         }
                     VisualNodeType.ASSIGN ->
                         if (!isValidIdentifier(node.expression)) {

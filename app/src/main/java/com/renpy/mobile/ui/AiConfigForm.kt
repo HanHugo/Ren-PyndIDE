@@ -161,8 +161,9 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
     }
 
     fun fetchModels() {
-        if (!AiConfig.isConfigured(context)) {
-            resultMsg = t("✗ 请先填写 API 地址、Key 和模型名")
+        // 拉模型列表就是为了挑模型，不要求模型名已填；只看当前表单地址和 Key
+        if (baseUrl.trim().isBlank() || apiKey.trim().isBlank()) {
+            resultMsg = t("✗ 请先填写 API 地址和 Key")
             return
         }
         val cfg = save(quiet = true)
@@ -182,8 +183,8 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
     }
 
     fun fetchBalance() {
-        if (!AiConfig.isConfigured(context)) {
-            resultMsg = t("✗ 请先填写 API 地址、Key 和模型名")
+        if (baseUrl.trim().isBlank() || apiKey.trim().isBlank()) {
+            resultMsg = t("✗ 请先填写 API 地址和 Key")
             return
         }
         val cfg = save(quiet = true)

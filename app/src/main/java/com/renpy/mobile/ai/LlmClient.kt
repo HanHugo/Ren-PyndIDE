@@ -2,6 +2,7 @@ package com.renpy.mobile.ai
 
 import com.renpy.mobile.ai.AiConfig.ApiFormat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlin.random.Random
@@ -255,112 +256,291 @@ object LlmClient {
     // 模型列表
     // ------------------------------------------------------------------
 
-    suspend fun listModels(config: AiConfig.Config): Result<List<ModelInfo>> =
-        withContext(Dispatchers.IO) {
+    /**
+     * 干净的 GET 连接：不启用 doOutput（HttpURLConnection 上 GET + doOutput=true 会抛 ProtocolException
+     * 或被改成 POST）、不写 Content-Type，超时收紧到 10s/15s（聊天用的 120s 读超时会把探测拖成几分钟）。
+     * 参考 dsh-go 余额查询：仅带 Authorization 与 Accept: application/json 的轻量请求。
+     */
+    private fun openGetConnection(url: String, config: AiConfig.Config): HttpURLConnection {
+        return (URL(url).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            useCaches = false
+            connectTimeout = 10_000
+            readTimeout = 15_000
+            requestMethod = "GET"
+            doInput = true
+            doOutput = false
+            setRequestProperty("Accept", "application/json")
+            val ua = config.userAgent.trim().ifBlank { "RenPyndIDE/1.0" }
+            setRequestProperty("User-Agent", ua)
+            val key = config.apiKey.trim()
+            when (config.format) {
+                ApiFormat.OPENAI -> if (key.isNotEmpty()) setRequestProperty("Authorization", "Bearer $key")
+                ApiFormat.ANTHROPIC -> {
+                    if (key.isNotEmpty()) setRequestProperty("x-api-key", key)
+                    setRequestProperty("anthropic-version", "2023-06-01")
+                }
+                ApiFormat.GOOGLE -> if (key.isNotEmpty()) setRequestProperty("x-goog-api-key", key)
+            }
+        }
+    }
+
+    /** 清理用户粘贴的地址：剥掉完整对话/消息端点后缀与末尾斜杠，保留 base 与协议前缀（如 /v1）。 */
+    private fun cleanBaseUrl(raw: String): String? {
+        var s = raw.trim().trimEnd('/')
+        if (s.isEmpty()) return null
+        val suffixes = listOf(
+            "/chat/completions", "/responses", "/messages", "/completions",
+            "/embeddings", "/models", ":streamGenerateContent", ":generateContent",
+        )
+        var changed = true
+        while (changed) {
+            changed = false
+            for (suf in suffixes) {
+                if (s.endsWith(suf, ignoreCase = true)) {
+                    s = s.dropLast(suf.length).trimEnd('/')
+                    changed = true
+                }
+            }
+        }
+        if (!s.startsWith("http://") && !s.startsWith("https://")) return null
+        return s
+    }
+
+    /** 模型列表候选地址（按优先级去重）。兼容带/不带 /v1、带 /anthropic 后缀与 Gemini 根域名。 */
+    internal fun modelsCandidates(baseUrl: String, format: ApiFormat): List<String> {
+        val clean = cleanBaseUrl(baseUrl) ?: return emptyList()
+        val origin = originOf(clean)
+        if (origin.isBlank()) return emptyList()
+        val out = LinkedHashSet<String>()
+        fun add(u: String) = out.add(u.trimEnd('/'))
+        when (format) {
+            ApiFormat.GOOGLE -> {
+                var b = clean
+                if (!b.contains("/v1beta") && !b.contains("/v1/") && !b.endsWith("/v1")) b = "$b/v1beta"
+                add(if (b.endsWith("/models")) b else "$b/models")
+            }
+            ApiFormat.ANTHROPIC -> {
+                add(if (clean.endsWith("/models")) clean else "$clean/models")
+                val root = if (clean.endsWith("/anthropic")) clean.removeSuffix("/anthropic") else clean
+                if (root != clean) {
+                    add("$root/v1/models")
+                    add("$root/models")
+                } else {
+                    add("$origin/v1/models")
+                    add("$origin/models")
+                }
+            }
+            ApiFormat.OPENAI -> {
+                add(if (clean.endsWith("/models")) clean else "$clean/models")
+                val root = if (clean.endsWith("/anthropic")) clean.removeSuffix("/anthropic") else clean
+                if (root != clean) {
+                    add("$root/v1/models")
+                    add("$root/models")
+                }
+                if (!clean.endsWith("/v1")) add("$origin/v1/models") else add("$origin/models")
+            }
+        }
+        return out.toList().take(4)
+    }
+
+    /** 解析常见模型列表 JSON：OpenAI {data:[...]}、{models:[...]}、裸数组、字符串项或含 name 的对象。 */
+    private fun parseModelItems(text: String): List<ModelInfo> {
+        val trimmed = text.trim()
+        val arr: JSONArray = when {
+            trimmed.startsWith("[") -> JSONArray(trimmed)
+            else -> {
+                val root = JSONObject(trimmed)
+                val direct = listOf("data", "models", "list", "result").firstNotNullOfOrNull { k ->
+                    root.optJSONArray(k)
+                }
+                val nested = root.optJSONObject("data")?.optJSONArray("models")
+                direct ?: nested ?: throw java.io.IOException("响应中没有模型数组字段")
+            }
+        }
+        val seen = LinkedHashSet<String>()
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i)
+            val rawId: String
+            when (item) {
+                is String -> rawId = item
+                is JSONObject -> rawId = item.optString("id").ifBlank { item.optString("name") }
+                else -> continue
+            }
+            val id = rawId.removePrefix("models/").trim()
+            if (id.isNotEmpty()) seen.add(id)
+        }
+        return seen.map { ModelInfo(it) }
+    }
+
+    suspend fun listModels(config: AiConfig.Config): Result<List<ModelInfo>> = withContext(Dispatchers.IO) {
+        val candidates = modelsCandidates(config.baseUrl, config.format)
+        if (candidates.isEmpty()) return@withContext Result.failure(java.io.IOException("API 地址无效，请填写以 http/https 开头的地址"))
+        var lastError = "未获取到模型"
+        for (url in candidates) {
             var conn: HttpURLConnection? = null
             try {
-                val base = normalizeBase(config.baseUrl, config.format)
-                val url = when (config.format) {
-                    ApiFormat.OPENAI, ApiFormat.ANTHROPIC -> base + "/models"
-                    ApiFormat.GOOGLE -> base + "/models"
-                }
-                conn = openConnection(url, config)
-                conn.requestMethod = "GET"
-                applyHeaders(conn, config, forChat = false)
+                conn = openGetConnection(url, config)
                 val code = conn.responseCode
-                if (code !in 200..299) {
-                    return@withContext Result.failure(Exception(describeHttpError(code, readError(conn))))
-                }
-                val text = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
-                val root = JSONObject(text)
-                val ids = LinkedHashSet<String>()
-                when (config.format) {
-                    ApiFormat.GOOGLE -> {
-                        val arr = root.optJSONArray("models") ?: JSONArray()
-                        for (i in 0 until arr.length()) {
-                            val name = str(arr.getJSONObject(i), "name") ?: continue
-                            ids += name.removePrefix("models/")
-                        }
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() } ?: ""
+                if (code in 200..299) {
+                    val models = runCatching { parseModelItems(text) }.getOrElse {
+                        lastError = "返回不是有效模型 JSON（$url）"
+                        continue
                     }
-                    else -> {
-                        val arr = root.optJSONArray("data") ?: JSONArray()
-                        for (i in 0 until arr.length()) {
-                            val o = arr.optJSONObject(i) ?: continue
-                            val id = str(o, "id") ?: continue
-                            ids += id
-                        }
-                    }
-                }
-                if (ids.isEmpty()) {
-                    Result.failure(Exception(t("接口未返回模型列表（可能无权限或格式不同）")))
+                    if (models.isNotEmpty()) return@withContext Result.success(models)
+                    lastError = "接口成功但模型列表为空（$url）"
                 } else {
-                    Result.success(ids.map { ModelInfo(it) })
+                    val detail = text.take(160).replace('\n', ' ')
+                    lastError = "HTTP $code${if (detail.isNotBlank()) "：$detail" else ""}（$url）"
                 }
             } catch (e: Exception) {
-                Result.failure(e)
+                lastError = "${e.javaClass.simpleName}: ${e.message ?: "网络连接失败"}"
             } finally {
                 conn?.disconnect()
             }
         }
+        Result.failure(java.io.IOException(lastError))
+    }
 
-    // ------------------------------------------------------------------
-    // 余额查询：多端点探测 + JSON 递归提取
-    // ------------------------------------------------------------------
-
-    suspend fun fetchBalance(config: AiConfig.Config): BalanceInfo =
-        withContext(Dispatchers.IO) {
-            val base = normalizeBase(config.baseUrl, config.format)
-            val origin = originOf(base)
-            // 不同服务商余额端点差异很大，逐一探测。DeepSeek 用 /user/balance；
-            // 新 API 中转站常用 /api/user/self；OpenAI 官方用 billing/subscription。
-            val candidates = linkedMapOf<String, String>().apply {
-                put("$origin/user/balance", "DeepSeek")
-                put("$origin/api/user/self", t("中转站"))
-                put("$base/dashboard/billing/subscription", "OpenAI")
-                put("$origin/v1/dashboard/billing/subscription", "OpenAI")
+    /**
+     * 余额候选端点（参考 dsh-go 与常见平台规则）：DeepSeek 走根域 /user/balance，
+     * Moonshot/Kimi 走 /v1/users/me/balance，OpenRouter 走 /api/v1/credits，硅基流动走 /v1/user/info，
+     * 其余 OpenAI 中转/NewAPI 常见路径兜底；不拼接在 /anthropic 协议子路径下。
+     */
+    internal fun balanceCandidates(baseUrl: String): List<String> {
+        val clean = cleanBaseUrl(baseUrl) ?: return emptyList()
+        val origin = originOf(clean)
+        if (origin.isBlank()) return emptyList()
+        val host = runCatching { java.net.URI(origin).host.orEmpty().lowercase() }.getOrDefault("")
+        val rootClean = if (clean.endsWith("/anthropic")) clean.removeSuffix("/anthropic") else clean
+        val out = LinkedHashSet<String>()
+        when {
+            host.contains("deepseek") -> out.add("$origin/user/balance")
+            host.contains("moonshot") || host.contains("kimi") -> {
+                out.add("$origin/v1/users/me/balance")
+                out.add("$origin/v1/balance")
             }
-            val tried = mutableListOf<String>()
-            for ((url, kind) in candidates) {
-                var conn: HttpURLConnection? = null
-                try {
-                    conn = openConnection(url, config)
-                    conn.requestMethod = "GET"
-                    applyHeaders(conn, config, forChat = false)
-                    if (conn.responseCode !in 200..299) {
-                        tried += "$kind(${conn.responseCode})"
-                        continue
-                    }
-                    val text = conn.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
-                    if (text.isBlank()) continue
-                    val root = runCatching { JSONObject(text) }.getOrNull() ?: continue
-                    // 有些接口把数据放在 data 字段里
-                    val data = root.optJSONObject("data") ?: root
-                    val found = findBalanceFields(data)
-                    if (found.isNotEmpty()) {
-                        val lines = found.entries.take(6).map { (k, v) -> "$k：$v" }
-                        return@withContext BalanceInfo(true, lines.joinToString("\n"), text.take(400))
-                    }
-                    // 兜底：直接展示关键数值字段
-                    val fallback = findNumbers(data)
-                    if (fallback.isNotEmpty()) {
-                        return@withContext BalanceInfo(
-                            true,
-                            fallback.entries.take(6).map { (k, v) -> "$k：$v" }.joinToString("\n"),
-                            text.take(400),
-                        )
-                    }
-                    tried += "$kind(无余额字段)"
-                } catch (_: Exception) {
-                    tried += "$kind(失败)"
-                } finally {
-                    conn?.disconnect()
-                }
+            host.contains("openrouter") -> {
+                out.add("$origin/api/v1/credits")
+                out.add("$origin/api/v1/auth/key")
             }
-            BalanceInfo(
-                false,
-                "未能查询到余额。\n该服务商可能不提供公开余额接口，或密钥无相关权限。\n已尝试：${tried.joinToString("、")}",
-            )
+            host.contains("siliconflow") -> out.add("$origin/v1/user/info")
         }
+        out.add("$origin/user/balance")
+        if (rootClean.endsWith("/v1")) out.add("$rootClean/users/me/balance")
+        out.add("$origin/v1/users/me/balance")
+        out.add("$origin/api/v1/credits")
+        out.add("$origin/api/user/self")
+        out.add("$origin/v1/dashboard/billing/subscription")
+        out.add("$origin/v1/dashboard/billing/credit_grants")
+        out.add("$origin/v1/user/info")
+        return out.toList().take(9)
+    }
+
+    private fun numText(o: JSONObject, key: String): String? {
+        if (!o.has(key) || o.isNull(key)) return null
+        return o.optString(key).takeIf { it.isNotBlank() && it != "null" }
+    }
+
+    /** 优先识别已知精确余额结构（DeepSeek balance_infos、OpenRouter credits、OpenAI credit_grants），再退回通用字段扫描。 */
+    private fun parseBalanceDisplay(root: JSONObject): String? {
+        val infos = root.optJSONArray("balance_infos")
+        if (infos != null && infos.length() > 0) {
+            var chosen = infos.optJSONObject(0)
+            for (i in 0 until infos.length()) {
+                val it = infos.optJSONObject(i)
+                if (it != null && it.optString("currency").equals("CNY", true)) { chosen = it; break }
+            }
+            if (chosen != null) {
+                val cur = when (chosen.optString("currency").uppercase()) {
+                    "CNY" -> "¥"; "USD" -> "$"; else -> chosen.optString("currency") + " "
+                }
+                val total = numText(chosen, "total_balance") ?: "0"
+                val granted = numText(chosen, "granted_balance")
+                val topped = numText(chosen, "topped_up_balance")
+                val extra = mutableListOf<String>()
+                if (topped != null) extra.add("充值 $cur$topped")
+                if (granted != null) extra.add("赠送 $cur$granted")
+                val unavailable = !chosen.optBoolean("is_available", true)
+                return "总余额 $cur$total" + (if (extra.isNotEmpty()) "（${extra.joinToString("，")}）" else "") +
+                    (if (unavailable) "（账户当前不可用）" else "")
+            }
+        }
+        val dataObj = root.optJSONObject("data")
+        for (o in listOfNotNull(root, dataObj)) {
+            val credits = numText(o, "total_credits")
+            if (credits != null) {
+                val total = credits.toDoubleOrNull() ?: 0.0
+                val used = o.optString("total_usage").toDoubleOrNull() ?: 0.0
+                return "剩余额度 $%.2f（总额 $%.2f，已用 $%.2f）".format(total - used, total, used)
+            }
+            val avail = numText(o, "total_available")
+            if (avail != null && (o.has("total_granted") || o.has("total_used"))) {
+                return "可用额度 $%.2f（已用 $%.2f）".format(avail.toDoubleOrNull() ?: 0.0, o.optString("total_used").toDoubleOrNull() ?: 0.0)
+            }
+            val limitRem = numText(o, "limit_remaining")
+            if (limitRem != null) return "剩余额度 $limitRem"
+        }
+        val fields = findBalanceFields(root)
+        if (fields.isEmpty()) return null
+        return fields.entries.take(5).joinToString("  ·  ") { (k, v) -> "$k：$v" }
+    }
+
+    private fun probeBalanceOnce(url: String, config: AiConfig.Config): Pair<BalanceInfo, Int> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = openGetConnection(url, config)
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code in 200..299) {
+                val parsed = runCatching { parseBalanceDisplay(JSONObject(text)) }.getOrNull()
+                if (parsed != null) Pair(BalanceInfo(true, parsed, text.take(600)), code)
+                else Pair(BalanceInfo(false, "端点可达但未识别余额字段：${text.take(160)}"), code)
+            } else {
+                Pair(BalanceInfo(false, "HTTP $code", text.take(300)), code)
+            }
+        } catch (e: Exception) {
+            Pair(BalanceInfo(false, "${e.javaClass.simpleName}: ${e.message ?: "请求失败"}"), -1)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    suspend fun fetchBalance(config: AiConfig.Config): BalanceInfo = withContext(Dispatchers.IO) {
+        val candidates = balanceCandidates(config.baseUrl)
+        if (candidates.isEmpty()) return@withContext BalanceInfo(false, "API 地址无效，请先填写接口地址")
+        var lastFail: BalanceInfo? = null
+        var sawSuccessEndpointWithoutFields = false
+        var sawNonAuthHttp = false
+        // 每批 3 个并发请求，任一批拿到有效余额立即返回，避免 9 个端点串行干等几分钟
+        val resultHolder: BalanceInfo? = kotlinx.coroutines.coroutineScope {
+            for (batch in candidates.chunked(3)) {
+                val deferred = batch.map { u -> async { Pair(u, probeBalanceOnce(u, config)) } }
+                val results = deferred.map { it.await() }
+                for ((_, pair) in results) {
+                    val (info, code) = pair
+                    if (info.ok) return@coroutineScope info
+                    lastFail = info
+                    if (code in 200..299) sawSuccessEndpointWithoutFields = true
+                    if (code != 401 && code != 403 && code != -1) sawNonAuthHttp = true
+                }
+                val allAuthFailed = results.all { (_, p) -> p.second == 401 || p.second == 403 }
+                if (allAuthFailed && !sawNonAuthHttp) break
+            }
+            null
+        }
+        if (resultHolder != null) return@withContext resultHolder
+        if (!sawNonAuthHttp && lastFail != null) {
+            return@withContext BalanceInfo(false, "接口拒绝访问或密钥无权限（401/403），请确认 Key 填写正确且账户支持查询余额")
+        }
+        if (sawSuccessEndpointWithoutFields) {
+            return@withContext BalanceInfo(false, "该服务未开放标准余额查询接口或返回格式无法识别，已尝试常见端点", lastFail?.raw ?: "")
+        }
+        BalanceInfo(false, "未找到可用余额接口（已并发探测 ${candidates.size} 个常见地址，最后错误：${lastFail?.display ?: "无响应"}）")
+    }
 
     // ------------------------------------------------------------------
     // 请求构造

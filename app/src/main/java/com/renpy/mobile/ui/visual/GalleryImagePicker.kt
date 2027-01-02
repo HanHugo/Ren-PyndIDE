@@ -58,7 +58,6 @@ fun rememberGalleryImageLauncher(
                 }
                 result.onSuccess { imported ->
                     editorState.registerImportedImage(imported.imageName, imported.relativeGamePath)
-                    latestToast("已导入 game/${imported.relativeGamePath}（图片名：${imported.imageName}）")
                     latestCallback(targetNodeId, imported)
                 }.onFailure { err ->
                     latestToast("从相册导入图片失败：${err.message ?: "未知错误"}")

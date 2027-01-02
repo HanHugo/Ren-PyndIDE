@@ -230,7 +230,7 @@ fun NodeInspectorSheet(
                         Spacer(Modifier.width(4.dp))
                         Text(t("添加选项"))
                     }
-                    Hint(t("每个选项底部有独立端口，拖出连到该分支的第一个节点；「汇合」端口连分支结束后的共同剧情。"))
+                    Hint(t("每个选项底部有独立端口，可拖底部圆点连出、也可从别的卡片顶部圆点拖到这里；双击连线可断开，或用下方「断开」按钮。"))
                 }
                 VisualNodeType.JUMP, VisualNodeType.CALL -> {
                     Field(

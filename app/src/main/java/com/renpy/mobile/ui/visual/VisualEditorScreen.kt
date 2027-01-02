@@ -158,6 +158,8 @@ fun VisualEditorScreen(
                 ).distinct().sorted()
             indexedLabels = index.labelNames()
             screenNames = index.screens.map { it.name }.distinct().sorted()
+            editorState.setKnownScreens(index.screens.map { it.name }.toSet())
+            index.screens.map { it.name }.sorted().firstOrNull()?.let { editorState.defaultScreenName = it }
             imageAssets = index.imageAssets
         }
     }
@@ -210,11 +212,7 @@ fun VisualEditorScreen(
             }
             saving = false
             when {
-                result.success -> onToast(
-                    if (result.backedUpCount > 0)
-                        t("已保存并导出 {0} 个脚本，{1} 个原脚本已备份移出", result.exportedFiles.size, result.backedUpCount)
-                    else t("已保存并导出 {0} 个脚本到 game/ve_generated", result.exportedFiles.size),
-                )
+                result.success -> { /* 保存成功不弹底部提示 */ }
                 result.savedJson -> onToast(t("已保存 project.json，但导出未完成：{0}", result.errors.firstOrNull() ?: ""))
                 else -> onToast(result.errors.firstOrNull() ?: t("保存失败"))
             }
@@ -415,23 +413,13 @@ fun VisualEditorScreen(
                         onMoveNodeStart = { editorState.pushUndo() },
                         onMoveNode = { id, x, y -> editorState.moveNode(id, x, y) },
                         onConnect = { from, port, to ->
-                            if (editorState.connect(from, port, to)) {
-                                onToast("已连接")
-                            } else {
-                                onToast("不能连到这张卡片（不能连自己或开始卡）")
-                            }
+                            editorState.connect(from, port, to)
                         },
                         onDeleteEdge = { edgeId ->
                             editorState.disconnect(edgeId)
-                            onToast("已断开连线（可点撤销恢复）")
                         },
                         onDisconnectPort = { fromId, port ->
-                            if (graph?.outgoing(fromId, port) != null) {
-                                editorState.disconnectPort(fromId, port)
-                                onToast("已断开该端口连线（可点撤销恢复）")
-                            } else {
-                                onToast("这个圆点还没连线：按住它拖到另一张卡片即可连线")
-                            }
+                            editorState.disconnectPort(fromId, port)
                         },
                         onOpenInspector = { id ->
                             editorState.pushUndo()

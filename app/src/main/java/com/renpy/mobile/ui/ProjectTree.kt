@@ -243,9 +243,8 @@ fun ProjectTree(
             } ?: viewportWidth.value
             val contentWidth = maxOf(viewportWidth.value, maxContentDp).dp
 
-            Column(modifier = Modifier.fillMaxSize().verticalScroll(treeVScroll)) {
-                Box(modifier = Modifier.fillMaxWidth().horizontalScroll(treeHScroll)) {
-                    Column(modifier = Modifier.width(contentWidth).padding(vertical = 4.dp)) {
+            Box(modifier = Modifier.fillMaxSize().horizontalScroll(treeHScroll)) {
+                Column(modifier = Modifier.width(contentWidth).verticalScroll(treeVScroll).padding(vertical = 4.dp)) {
                         visible.forEach { item ->
                             TreeRow(
                                 item = item,
@@ -262,7 +261,6 @@ fun ProjectTree(
                                 onDelete = { deleteTarget = item.node },
                             )
                         }
-                    }
                 }
             }
         }
@@ -395,8 +393,7 @@ private fun FileTreeActions(
                     MaterialTheme.motionScheme.fastEffectsSpec(),
                 ),
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight(),
+                    .align(Alignment.CenterEnd),
             ) {
                 val infinite = rememberInfiniteTransition(label = "scrollHint")
                 // Reduce Motion 时固定为静态位置，箭头仍可见提示可滑动，但不做循环位移
@@ -411,7 +408,7 @@ private fun FileTreeActions(
                 )
                 Box(
                     modifier = Modifier
-                        .fillMaxHeight()
+                        .height(84.dp)
                         .width(52.dp)
                         .background(
                             Brush.horizontalGradient(

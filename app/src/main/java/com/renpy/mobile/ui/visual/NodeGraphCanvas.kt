@@ -86,6 +86,7 @@ import kotlin.math.roundToInt
 internal const val NODE_W = 240f
 internal const val NODE_H = 76f
 internal const val PORT_HANDLE_H = 44f
+private const val TOP_PORT_ZONE_DP = 32f
 private const val MENU_CHOICE_H = 26f
 private const val MIN_SCALE = 0.3f
 private const val MAX_SCALE = 2.0f
@@ -149,6 +150,8 @@ fun NodeGraphCanvas(
     var linkingFrom by remember { mutableStateOf<String?>(null) }
     var linkingPort by remember { mutableStateOf(VisualEdge.PORT_NEXT) }
     var linkingWorld by remember { mutableStateOf(Offset.Zero) }
+    // 反向连线（从某卡片顶部输入点拉向另一卡片底部输出点）：目标卡片 id
+    var linkingTo by remember { mutableStateOf<String?>(null) }
     var selectedEdgeId by remember(graph.id) { mutableStateOf<String?>(null) }
 
     // 世界坐标单位 = dp，pan 与 Canvas/offset 坐标单位 = px，必须乘 density 换算
@@ -199,6 +202,13 @@ fun NodeGraphCanvas(
         return id?.let { graph.nodeById(it) }
     }
 
+    fun sourcePortHitFor(targetId: String, world: Offset): Pair<String, String>? =
+        ConnectionSnap.sourcePortAt(
+            graph, targetId, world.x.toDouble(), world.y.toDouble(),
+            heightOf = { nodeHeight(it).toDouble() },
+            portsOf = { n -> outputPorts(n).map { it.port to it.fraction.toDouble() } },
+        )
+
     fun bezierDy(start: Offset, end: Offset): Float =
         minOf(140f, maxOf(14f, kotlin.math.abs(end.y - start.y) * 0.4f))
 
@@ -246,6 +256,23 @@ fun NodeGraphCanvas(
         }
     })
 
+    val onDoubleTapBg = rememberUpdatedState<(Offset) -> Unit>({ pos ->
+        // 双击连线直接断开（不弹底部确认条，支持右上角撤销恢复）
+        val hit = graph.edges
+            .mapNotNull { e ->
+                val f = graph.nodeById(e.fromNodeId) ?: return@mapNotNull null
+                val t = graph.nodeById(e.toNodeId) ?: return@mapNotNull null
+                val st = worldToScreen(outputPortWorld(f, e.port))
+                val en = worldToScreen(inputPortWorld(t))
+                Pair(e.id, distanceToEdge(pos, st, en))
+            }
+            .minByOrNull { it.second }
+        if (hit != null && hit.second <= 34f * pxPerDp) {
+            selectedEdgeId = null
+            onDeleteEdge(hit.first)
+        }
+    })
+
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     val edgeColor = MaterialTheme.colorScheme.outline
     val edgeSelectedColor = MaterialTheme.colorScheme.primary
@@ -272,7 +299,10 @@ fun NodeGraphCanvas(
                     }
                 }
                 .pointerInput(graph.id) {
-                    detectTapGestures(onTap = { pos -> onTapBg.value(pos) })
+                    detectTapGestures(
+                        onTap = { pos -> onTapBg.value(pos) },
+                        onDoubleTap = { pos -> onDoubleTapBg.value(pos) },
+                    )
                 },
         )
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -337,21 +367,64 @@ fun NodeGraphCanvas(
                     )
                 }
             }
+            // 反向连线（从顶部输入点拖到源卡片底部输出点）：亮出所有候选源底部端口并吸附
+            val toId = linkingTo
+            if (toId != null) {
+                graph.nodes.filter { it.id != toId && it.type != VisualNodeType.START }.forEach { cand ->
+                    outputPorts(cand).forEach { port ->
+                        drawCircle(
+                            edgeSelectedColor.copy(alpha = 0.28f),
+                            radius = 22f * scale,
+                            center = worldToScreen(outputPortWorld(cand, port.port)),
+                        )
+                    }
+                }
+                graph.nodeById(toId)?.let { targetNode ->
+                    val hit = sourcePortHitFor(toId, linkingWorld)
+                    val startW = if (hit != null) {
+                        val srcNode = graph.nodeById(hit.first)
+                        if (srcNode != null) {
+                            outputPortWorld(srcNode, hit.second)
+                        } else {
+                            linkingWorld
+                        }
+                    } else {
+                        linkingWorld
+                    }
+                    drawBezier(
+                        worldToScreen(startW),
+                        worldToScreen(inputPortWorld(targetNode)),
+                        edgeSelectedColor, 4f,
+                    )
+                    drawCircle(
+                        edgeSelectedColor,
+                        radius = if (hit != null) 11f else 7f,
+                        center = worldToScreen(startW),
+                    )
+                }
+            }
         }
 
         // 节点卡片层：onMoveNodeStart 仅在手势开始时触发一次，避免选中态变化打断拖拽
         val activeDropTargetId = linkingFrom?.let { snapTargetFor(it, linkingWorld)?.id }
+        val activeDropSourceId = linkingTo?.let { tid -> sourcePortHitFor(tid, linkingWorld)?.first }
         for (node in graph.nodes) {
             val screenPos = worldToScreen(Offset(node.x.toFloat(), node.y.toFloat()))
             val nodeId = node.id
+            val topExtraDp = if (node.type != VisualNodeType.START) TOP_PORT_ZONE_DP else 0f
             NodeCard(
                 node = node,
                 characters = characters,
                 simpleSummary = simpleSummaries,
-                selected = node.id == selectedNodeId || node.id == activeDropTargetId,
+                selected = node.id == selectedNodeId || node.id == activeDropTargetId || node.id == activeDropSourceId,
                 connectedPorts = graph.edges.filter { it.fromNodeId == node.id }.map { it.port }.toSet(),
                 modifier = Modifier
-                    .offset { IntOffset(screenPos.x.roundToInt(), screenPos.y.roundToInt()) }
+                    .offset {
+                        IntOffset(
+                            screenPos.x.roundToInt(),
+                            (screenPos.y - topExtraDp * scale * pxPerDp).roundToInt(),
+                        )
+                    }
                     .graphicsLayer {
                         scaleX = scale; scaleY = scale
                         transformOrigin = TransformOrigin(0f, 0f)
@@ -386,11 +459,29 @@ fun NodeGraphCanvas(
                     selectedEdgeId = null
                     onDisconnectPort(nodeId, port)
                 },
+                onTopDragStart = {
+                    selectedEdgeId = null
+                    linkingFrom = null
+                    linkingTo = nodeId
+                    linkingWorld = inputPortWorld(node)
+                },
+                onTopDragBy = { dx, dy ->
+                    linkingWorld += Offset(dx / pxPerDp, dy / pxPerDp)
+                },
+                onTopDragEnd = {
+                    val tid = linkingTo
+                    if (tid != null) {
+                        val hit = sourcePortHitFor(tid, linkingWorld)
+                        if (hit != null) onConnect(hit.first, hit.second, tid)
+                    }
+                    linkingTo = null
+                },
+                onTopDragCancel = { linkingTo = null },
             )
         }
 
-        // 正在连线提示 + 一键取消
-        if (linkingFrom != null) {
+        // 正在连线提示 + 一键取消（正向或反向连线共用）
+        if (linkingFrom != null || linkingTo != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -402,36 +493,12 @@ fun NodeGraphCanvas(
                     .padding(start = 14.dp, end = 4.dp),
             ) {
                 Text(
-                    "拖到高亮卡片松手即连接",
+                    if (linkingFrom != null) "拖到高亮卡片松手连接，双击连线断开" else "拖到某卡片底部亮起的圆点松手连接",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                TextButton(onClick = { linkingFrom = null }) {
+                TextButton(onClick = { linkingFrom = null; linkingTo = null }) {
                     Text("取消连线", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
-                }
-            }
-        }
-
-        // 点选某条连线后弹出断开按钮（不弹窗打断）
-        val edgeSel = selectedEdgeId
-        if (edgeSel != null && linkingFrom == null) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 20.dp)
-                    .clip(roundedShape(22.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .border(1.5.dp, MaterialTheme.colorScheme.primary, roundedShape(22.dp))
-                    .padding(start = 14.dp, end = 4.dp),
-            ) {
-                Text("已选中连线", style = MaterialTheme.typography.labelMedium)
-                TextButton(onClick = {
-                    onDeleteEdge(edgeSel)
-                    selectedEdgeId = null
-                }) { Text("断开连线", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium) }
-                TextButton(onClick = { selectedEdgeId = null }) {
-                    Text("取消", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -486,6 +553,10 @@ private fun NodeCard(
     onPortDragEnd: () -> Unit,
     onPortDragCancel: () -> Unit,
     onPortLongPress: (port: String) -> Unit,
+    onTopDragStart: () -> Unit,
+    onTopDragBy: (dx: Float, dy: Float) -> Unit,
+    onTopDragEnd: () -> Unit,
+    onTopDragCancel: () -> Unit,
 ) {
     val (container, onContainer) = nodeColors(node.type)
     val borderColor = if (selected) MaterialTheme.colorScheme.primary
@@ -525,17 +596,43 @@ private fun NodeCard(
                 }
             }
     }
-    Box(modifier = modifier.width(NODE_W.dp).height((nodeHeight(node) + PORT_HANDLE_H).dp)) {
+    val topStartS = rememberUpdatedState(onTopDragStart)
+    val topByS = rememberUpdatedState(onTopDragBy)
+    val topEndS = rememberUpdatedState(onTopDragEnd)
+    val topCancelS = rememberUpdatedState(onTopDragCancel)
+    val topExtra = if (node.type != VisualNodeType.START) TOP_PORT_ZONE_DP else 0f
+    val topHandleModifier = if (node.type != VisualNodeType.START) {
+        Modifier.pointerInput(node.id) {
+            detectDragGestures(
+                onDragStart = { topStartS.value() },
+                onDragEnd = { topEndS.value() },
+                onDragCancel = { topCancelS.value() },
+            ) { change, dragAmount ->
+                change.consume()
+                topByS.value(dragAmount.x, dragAmount.y)
+            }
+        }
+    } else Modifier
+    Box(modifier = modifier.width(NODE_W.dp).height((nodeHeight(node) + PORT_HANDLE_H + topExtra).dp)) {
+        if (node.type != VisualNodeType.START) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .size(64.dp, TOP_PORT_ZONE_DP.dp)
+                    .then(topHandleModifier),
+            )
+        }
+        Box(modifier = Modifier.padding(top = topExtra.dp)) {
         // 输入端口（顶部中心，纯指示；放在卡片 Column 之前，避免遮挡卡片点按/拖动）
         if (node.type != VisualNodeType.START) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = (-7).dp)
-                    .size(14.dp)
-                    .clip(roundedShape(7.dp))
+                    .offset(y = (-8).dp)
+                    .size(16.dp)
+                    .clip(roundedShape(8.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .border(2.dp, MaterialTheme.colorScheme.outline, roundedShape(7.dp)),
+                    .border(2.dp, MaterialTheme.colorScheme.primary, roundedShape(8.dp)),
             )
         }
         // 输出端口：44dp 手柄整体位于卡片下方（top = nodeHeight），圆心画在卡片底边上，
@@ -655,6 +752,7 @@ private fun NodeCard(
             }
         }
     }
+        }
 }
 
 @Composable

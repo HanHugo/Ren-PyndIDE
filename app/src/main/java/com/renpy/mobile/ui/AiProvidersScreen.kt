@@ -637,12 +637,15 @@ fun AiProvidersScreen(onBack: () -> Unit) {
                     0 -> {
                         val list = modelList
                         if (loadingModels) Text(t("正在获取模型…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else if (list == null) Text(t("尚未获取，点详情页「模型列表」按钮"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else if (list == null) Text(resultMsg ?: t("尚未获取，点「模型列表」按钮"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else if (list.isEmpty()) Text(resultMsg ?: t("未获取到模型列表，请检查 API 地址和 Key"), color = MaterialTheme.colorScheme.error)
                         else Surface(shape = roundedShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.heightIn(max = 340.dp)
                                 .verticalScroll(rememberScrollState()).padding(10.dp)) {
+                                Text("共 ${list.size} 个模型，点击即可填入模型名", style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
                                 list.forEach { id ->
                                     Text(id, style = MaterialTheme.typography.bodySmall,
                                         color = if (id == editModel) MaterialTheme.colorScheme.primary
@@ -656,7 +659,7 @@ fun AiProvidersScreen(onBack: () -> Unit) {
                     1 -> {
                         val text = balanceText
                         if (loadingBalance) Text(t("正在查询…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        else if (text == null) Text(t("尚未查询，点详情页「查询余额」按钮"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else if (text == null) Text(resultMsg ?: t("尚未查询，点「查询余额」按钮"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         else Surface(shape = roundedShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier.fillMaxWidth()) {

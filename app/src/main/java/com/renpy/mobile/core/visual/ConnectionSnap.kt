@@ -37,4 +37,55 @@ object ConnectionSnap {
             .minByOrNull { (_, dist, _) -> dist }
             ?.first
     }
+
+
+    /**
+     * 反向拖线（从目标卡片顶部输入点拉向源卡片底部输出点）松手时的目标解析：
+     * 在源卡片底边附近或某输出端口 [radiusDp] 半径内，返回 Pair(源节点 id, 端口 key)。
+     * 排除目标自身、START 节点及无输出端口的节点（JUMP/RETURN）。
+     */
+    fun sourcePortAt(
+        graph: VisualGraph,
+        targetId: String,
+        worldX: Double,
+        worldY: Double,
+        heightOf: (VisualNode) -> Double = { if (it.type == VisualNodeType.MENU) 128.0 else 76.0 },
+        portsOf: (VisualNode) -> List<Pair<String, Double>> = { node ->
+            val ports = when (node.type) {
+                VisualNodeType.JUMP, VisualNodeType.RETURN, VisualNodeType.START -> emptyList()
+                VisualNodeType.MENU -> {
+                    val n = node.menuChoices.size
+                    (0 until n).map { VisualEdge.choicePort(it) to ((it + 1.0) / (n + 2.0)) } +
+                        (VisualEdge.PORT_NEXT to ((n + 1.0) / (n + 2.0)))
+                }
+                VisualNodeType.CONDITION -> listOf(VisualEdge.PORT_TRUE to 0.25, VisualEdge.PORT_FALSE to 0.55, VisualEdge.PORT_NEXT to 0.85)
+                else -> listOf(VisualEdge.PORT_NEXT to 0.5)
+            }
+            ports
+        },
+        radiusDp: Double = DEFAULT_RADIUS_DP,
+        padDp: Double = DEFAULT_PAD_DP,
+    ): Pair<String, String>? {
+        val w = 240.0
+        return graph.nodes
+            .asSequence()
+            .filter { it.id != targetId && it.type != VisualNodeType.START }
+            .mapNotNull { node ->
+                val ports = portsOf(node)
+                if (ports.isEmpty()) return@mapNotNull null
+                val h = heightOf(node)
+                val bottomY = node.y + h
+                val bestPort = ports.minByOrNull { (_, frac) ->
+                    hypot(worldX - (node.x + w * frac), worldY - bottomY)
+                } ?: return@mapNotNull null
+                val px = node.x + w * bestPort.second
+                val dist = hypot(worldX - px, worldY - bottomY)
+                val inBottomBand = worldX in (node.x - padDp)..(node.x + w + padDp) &&
+                    worldY in (bottomY - radiusDp * 0.9)..(bottomY + padDp)
+                if (!inBottomBand && dist > radiusDp) return@mapNotNull null
+                Triple(node.id, bestPort.first, dist)
+            }
+            .minByOrNull { (_, _, dist) -> dist }
+            ?.let { Pair(it.first, it.second) }
+    }
 }

@@ -33,6 +33,7 @@ class VisualEditorState(initial: VisualProject) {
         val selectedNodeId: String? = null,
         val dirty: Boolean = false,
         val importWarnings: List<String> = emptyList(),
+        val knownScreens: Set<String>? = null,
         val canUndo: Boolean = false,
         val canRedo: Boolean = false,
     ) {
@@ -41,7 +42,7 @@ class VisualEditorState(initial: VisualProject) {
                 ?: project.graphs.firstOrNull()
         val selectedNode: VisualNode?
             get() = activeGraph?.nodes?.firstOrNull { it.id == selectedNodeId }
-        val issues: List<VisualIssue> get() = VisualValidator.validate(project)
+        val issues: List<VisualIssue> get() = VisualValidator.validate(project, knownScreens = knownScreens)
     }
 
     private val _state = MutableStateFlow(
@@ -58,6 +59,11 @@ class VisualEditorState(initial: VisualProject) {
 
     /** 由界面层按工程真实图片资源填充，避免默认生成工程里不存在的 bg room / eileen。 */
     var defaultSceneImage: String = ""
+    var defaultScreenName: String = "main_menu"
+
+    fun setKnownScreens(names: Set<String>) {
+        _state.update { it.copy(knownScreens = names) }
+    }
     var defaultShowImage: String = ""
     var defaultTargetLabel: String = "start"
 
@@ -817,7 +823,7 @@ class VisualEditorState(initial: VisualProject) {
             VisualNodeType.PAUSE -> base.copy(expression = "1.0")
             VisualNodeType.COMMENT -> base.copy(text = "注释")
             VisualNodeType.PYTHON -> base.copy(text = "\$ pass")
-            VisualNodeType.SCREEN -> base.copy(screenName = "my_screen", screenMode = "call")
+            VisualNodeType.SCREEN -> base.copy(screenName = defaultScreenName, screenMode = "call")
             else -> base
         }
     }
