@@ -71,13 +71,14 @@ object AiNativeTools {
     const val MAKE_DIR = "ide_make_dir"
     const val SEARCH_FILES = "ide_search_files"
     const val FILE_INFO = "ide_file_info"
+    const val IGNORE_COMPILE_ERROR = "ide_ignore_compile_error"
 
     val ALL = setOf(
         WRITE_FILE, READ_FILE, DELETE_FILE, LIST_FILES, COMPILE, BUILD_APK, BUILD_LOG, TERMINAL,
         LIST_ATTACHMENTS, IMPORT_ATTACHMENT, SET_BUILD_CONFIG, GAME_CARD, DRAW_IMAGE, GENERATE_AUDIO,
         BROWSE, WEB_SEARCH, GAME_DEBUG_WRITE, GAME_DEBUG_INFO,
         VISUAL_INFO, VISUAL_GEN, VISUAL_PARSE, PREVIEW_GAME,
-        MOVE_FILE, COPY_FILE, MAKE_DIR, SEARCH_FILES, FILE_INFO,
+        MOVE_FILE, COPY_FILE, MAKE_DIR, SEARCH_FILES, FILE_INFO, IGNORE_COMPILE_ERROR,
     )
 
     fun handles(name: String) = name in ALL
@@ -136,6 +137,12 @@ object AiNativeTools {
         fn(BUILD_LOG, t("读取最近一次编译/打包的日志输出，用于排查错误。"),
             obj("lines" to num(t("返回最后 N 行，默认 120")), "source" to str(t("compile 或 apk，默认 compile"))),
             emptyList()),
+        fn(IGNORE_COMPILE_ERROR, t("管理当前项目需要忽略的编译/引擎报错规则（按不区分大小写子串匹配整个报错块，命中后回溯与重复摘要一起隐藏，并同步从编译日志与读日志结果中过滤）。当确认某类报错是误报或引擎非致命噪音时使用：action=add 添加 pattern，remove 移除，clear 清空，list 查看；也可传 preset=renpy_common 一键添加 Ren'Py 编译期 music/load_module/list_files 属性报错预设。注意：只用于已确认无害的报错，不要拿它掩盖真实代码错误。"),
+            obj(
+                "pattern" to str(t("要忽略的报错关键字或异常行片段（action=add/remove 时填），例如 module 'renpy' has no attribute 'music' 或 has no attribute 'music'")),
+                "action" to str(t("操作：add（默认）/ remove / clear / list")),
+                "preset" to str(t("可选预设名：renpy_common（一键加入 Ren'Py 编译期常见属性报错预设）")),
+            ), emptyList()),
         fn(TERMINAL, t("在内置 Termux 环境执行一条 shell 命令并返回输出。仅在设备装有 Termux 环境时可用；可用来查看文件、运行脚本等。"),
             obj("script" to str(t("要执行的 shell 脚本/命令")), "timeout_ms" to num(t("超时毫秒，默认 60000"))),
             listOf("script")),
@@ -292,11 +299,12 @@ object AiNativeTools {
             FILE_INFO -> ProjectFsOps.fileInfo(File(projectPath), args.optString("path")).toOutcome()
             COMPILE -> compile(context, projectPath)
             BUILD_APK -> buildApkGuarded(gateway, context, projectPath, args)
-            BUILD_LOG -> buildLog(context, args)
+            BUILD_LOG -> buildLog(context, projectPath, args)
             TERMINAL -> terminalGuarded(gateway, context, projectPath, args)
             LIST_ATTACHMENTS -> listAttachments(attachments)
             IMPORT_ATTACHMENT -> importAttachment(context, projectPath, args, attachments)
             SET_BUILD_CONFIG -> setBuildConfigGuarded(gateway, context, projectPath, args, attachments)
+            IGNORE_COMPILE_ERROR -> ignoreCompileError(projectPath, args)
             GAME_CARD -> gameCardInfo(context, projectPath)
             DRAW_IMAGE -> AiMediaTools.drawImage(context, projectPath, args)
             GENERATE_AUDIO -> AiMediaTools.generateAudio(context, projectPath, args)
@@ -492,7 +500,7 @@ object AiNativeTools {
             detail)
     }
 
-    private fun buildLog(context: Context, args: JSONObject): ToolOutcome {
+    private fun buildLog(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
         val source = args.optString("source").ifBlank { "compile" }
         val lines = args.optInt("lines", 120)
         val dir = if (source == "apk") com.renpy.mobile.engine.ApkBuilder.workDir(context)
@@ -500,8 +508,30 @@ object AiNativeTools {
         val fileName = if (source == "apk") "build.log" else CompileService.F_LOG
         val file = File(dir, fileName)
         if (!file.exists()) return ToolOutcome(false, "没有找到日志", "no log file: ${file.absolutePath}")
-        val text = file.readText(Charsets.UTF_8).lineSequence().toList().takeLast(lines).joinToString("\n")
+        val raw = file.readText(Charsets.UTF_8).lineSequence().toList()
+        val filtered = if (source == "apk") raw
+            else com.renpy.mobile.core.diagnostic.CompileErrorFilter.filter(
+                raw, com.renpy.mobile.core.diagnostic.CompileErrorIgnoreStore.load(File(projectRoot)),
+            ).lines
+        val text = filtered.takeLast(lines).joinToString("\n")
         return ToolOutcome(true, "已读取 $fileName", text.ifBlank { "(日志为空)" })
+    }
+
+    private fun ignoreCompileError(projectRoot: String, args: JSONObject): ToolOutcome {
+        val dir = File(projectRoot)
+        val (ok, msg) = com.renpy.mobile.core.diagnostic.CompileErrorIgnoreStore.applyAction(
+            dir,
+            args.optString("action", "add"),
+            args.optString("pattern", ""),
+            args.optString("preset", ""),
+        )
+        val rules = com.renpy.mobile.core.diagnostic.CompileErrorIgnoreStore.load(dir)
+        val detail = buildString {
+            appendLine(msg)
+            appendLine("rules_count=${rules.size}")
+            rules.forEachIndexed { i, r -> appendLine("${i + 1}. $r") }
+        }
+        return ToolOutcome(ok, msg.lineSequence().first().take(100), detail)
     }
 
     private suspend fun terminalGuarded(gateway: ToolGateway?, context: Context, projectRoot: String, args: JSONObject): ToolOutcome {

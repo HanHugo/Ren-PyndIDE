@@ -46,6 +46,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -872,7 +873,7 @@ fun AiAssistantPanel(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
-                    items(entries, key = { it.key }) { entry ->
+                    itemsIndexed(entries, key = { _, it -> it.key }) { index, entry ->
                       if (entry is ChatListEntry.Tools) {
                         ToolGroupCard(entry.items)
                       } else {
@@ -884,9 +885,13 @@ fun AiAssistantPanel(
                         val isStreaming = working &&
                             (msg.kind == ChatKind.ASSISTANT || msg.kind == ChatKind.REASONING) &&
                             msg.id == lastBodyId
+                        val prevEntry = entries.getOrNull(index - 1)
+                        val showAvatar = !(msg.kind == ChatKind.ASSISTANT &&
+                            prevEntry is ChatListEntry.Single && prevEntry.msg.kind == ChatKind.ASSISTANT)
                         ChatBubble(
                             msg = msg,
                             isStreaming = isStreaming,
+                            showAvatar = showAvatar,
                             fontSizeScale = fontSizeScale,
                             thinkCardAlpha = thinkCardAlpha,
                             onQuote = { pendingQuote = quoteOf(it) },
@@ -1753,6 +1758,7 @@ private fun AttachmentPreviewChip(
 private fun ChatBubble(
     msg: ChatMessage,
     isStreaming: Boolean = false,
+    showAvatar: Boolean = true,
     fontSizeScale: Float = 1f,
     thinkCardAlpha: Float = 0.5f,
     onQuote: (ChatMessage) -> Unit = {},
@@ -1912,14 +1918,18 @@ private fun ChatBubble(
                 verticalAlignment = Alignment.Top,
             ) {
                 if (!isUser) {
-                    Surface(
-                        shape = CircleShape,
-                        color = scheme.primaryContainer,
-                        modifier = Modifier.size(26.dp),
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(13.dp), tint = scheme.onPrimaryContainer)
+                    if (showAvatar) {
+                        Surface(
+                            shape = CircleShape,
+                            color = scheme.primaryContainer,
+                            modifier = Modifier.size(26.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.AutoAwesome, null, Modifier.size(13.dp), tint = scheme.onPrimaryContainer)
+                            }
                         }
+                    } else {
+                        Spacer(Modifier.width(26.dp))
                     }
                     Spacer(Modifier.width(7.dp))
                 }

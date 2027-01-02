@@ -321,6 +321,7 @@ except BaseException:
             // start() 已清空 crash.log，因此本轮它一旦出现内容 = 子进程本次崩溃。
             // 大项目（上千个 rpy）编译可能需要十几分钟，给足 15 分钟；
             // 期间进度条由 Compiling 行数实时驱动，用户能看到编译确实在推进。
+            val ignoreRules = com.renpy.mobile.core.diagnostic.CompileErrorIgnoreStore.load(File(project.path))
             val deadline = System.currentTimeMillis() + 15 * 60 * 1000L
             var status: String
             var tick = 0
@@ -384,17 +385,14 @@ except BaseException:
                         val isNativeNoise = lower.contains("[stage]") || lower.contains("[bridge]") ||
                             lower.contains("dlsym") || lower.contains("dlopen") || lower.contains("py_setpath") ||
                             lower.contains("py_initialize") || lower.contains("appendinittab")
-                        val isRealError = lower.contains("traceback") ||
-                            lower.contains("attributeerror") || lower.contains("syntaxerror") ||
-                            lower.contains("nameerror") || lower.contains("typeerror") ||
-                            lower.contains("valueerror") || lower.contains("importerror") ||
-                            lower.contains("modulenotfounderror") || lower.contains("oserror") ||
-                            lower.contains("compile_error") || lower.contains("compile_exit") ||
-                            lower.contains("error:") || lower.contains("while running game code")
-                        val interesting = !isNativeNoise && (
-                            isRealError || lower.contains("compiling ") || lower.contains("rpyc") ||
-                                lower.contains("current thread") || lower.contains("file \"") ||
-                                lower.contains("most recent call first")
+                        // 编译期回溯/属性异常不在这里实时刷红（编译失败统一在结束后按过滤后日志完整输出，避免重复刷屏）
+                        val isRealError = lower.startsWith("script error") ||
+                            lower.startsWith("i'm sorry, but an uncaught exception") ||
+                            lower.contains("error compiling")
+                        val ignoredByRule = ignoreRules.any { rule -> line.contains(rule, ignoreCase = true) }
+                        val interesting = !isNativeNoise && !ignoredByRule && (
+                            isRealError || lower.contains("compiling ") ||
+                                (lower.contains("error:") && !lower.startsWith("attributeerror"))
                             )
                         if (interesting) {
                             onLog(
@@ -502,27 +500,28 @@ except BaseException:
             // 解析输出：只认 Ren'Py 真正的编译错误信号。
             // 绝不能宽泛匹配 error/exception/traceback —— 诊断输出、faulthandler 栈、
             // renpy 自身恢复日志都含这些词，之前虚报 42 个错误把成功编译判成失败。
+            val rawLines = runCatching { log.readLines() }.getOrDefault(emptyList())
+            val filteredLog = com.renpy.mobile.core.diagnostic.CompileErrorFilter.filter(rawLines, ignoreRules)
+            val lines = filteredLog.lines
+            val statusOk = status.startsWith("COMPILE_DONE")
             var errors = 0
             var warnings = 0
-            val lines = runCatching { log.readLines() }.getOrDefault(emptyList())
             val errorLines = mutableListOf<String>()
             lines.forEach { raw ->
                 val line = raw.trim().removeSuffix("\r")
                 if (line.isBlank()) return@forEach
                 val lower = line.lowercase()
-                // 诊断/引擎/faulthandler 噪音，一律不算错误
                 val isNoise = lower.startsWith("[bridge]") || lower.startsWith("[stage]") ||
                     lower.contains("faulthandler") || lower.contains("most recent call first") ||
                     lower.startsWith("thread 0x") || lower.startsWith("file \"") ||
                     lower.startsWith("timeout (") || lower.contains("baseexception") ||
                     lower.contains("except exception") || lower.contains("diag script")
                 if (isNoise) return@forEach
-                // Ren'Py 真正编译错误的确定性标志
                 val isRealError = lower.startsWith("script error") ||
                     lower.contains("script error at") ||
                     lower.startsWith("i'm sorry, but an uncaught exception") ||
-                    lower.contains("while running game code") ||
-                    lower.startsWith("traceback (most recent call last)")
+                    lower.contains("error compiling") ||
+                    lower.startsWith("syntaxerror")
                 when {
                     isRealError -> {
                         errors++
@@ -531,17 +530,17 @@ except BaseException:
                     lower.contains("warning") -> warnings++
                 }
             }
-            // 编译中已增量回传过大部分行，这里只补显错误行（去重后最多 30），避免刷屏
-            errorLines.distinct().take(30).forEach { text -> onLog(LogLevel.ERROR, text) }
+            // 只有编译真正失败（退出状态非 COMPILE_DONE 或真实 Script Error）才展示错误行；
+            // 编译成功时 Ren'Py common 脚本加载期回溯属非致命自检噪音，不再刷红、也不再重复输出。
+            if (!statusOk || errors > 0) {
+                errorLines.distinct().take(30).forEach { text -> onLog(LogLevel.ERROR, text) }
+            }
             if (lines.isEmpty()) {
                 onLog(LogLevel.WARNING, t("编译输出为空——子进程可能在写出任何内容前就退出了，请看【引擎状态】与崩溃栈"))
             }
 
             val after = countRpyc(project)
-            // 用「本次编译开始后新写出/重写的 rpyc 数」而非总量差：重编译时旧 rpyc 被
-            // 覆盖、总量不变，用差值会误判失败。mtime 法覆盖首次与重编译两种场景。
             val produced = countFreshRpyc(project, compileStartMs)
-            val statusOk = status.startsWith("COMPILE_DONE")
             // 成功判定 = 已核验的 COMPILE_DONE 退出状态 + 每个 .rpy 都有对应 .rpyc。
             // statusOk 现在只可能来自 Python 包装层捕获的真实退出码 0（或 native 正常返回写入），
             // 不再由「部分产出 rpyc」猜测生成；errors 仍只作展示，可容忍告警不推翻成功。
