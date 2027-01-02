@@ -136,7 +136,7 @@ object ApkBuilder {
         val work = workDir(context).apply { mkdirs() }
         val logFile = File(work, "build.log")
         val buildT0 = System.currentTimeMillis()
-        val runHeader = "[build] runTag=$runTag builder=0.6.0.8"
+        val runHeader = "[build] runTag=$runTag builder=6.1"
         logFile.writeText(runHeader + "\n")
         onLog(runHeader)
         onLog("[apk] 任务启动：${config.appName} v${config.version}（${config.packageName}），屏幕方向=${config.orientation}，签名方式=${if (config.signingMode == "custom") "自定义密钥" else "自动默认密钥"}")
