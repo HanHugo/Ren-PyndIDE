@@ -177,8 +177,7 @@ fun CodeEditor(
     val lineCount = remember(fieldValue.text) { fieldValue.text.count { it == '\n' } + 1 }
     val vertScroll = rememberScrollState()
     val horizScroll = rememberScrollState()
-    // 捏合过程只做 GPU 图层缩放（零文字重排），松手时一次性提交字号
-    var pinchScale by remember { mutableFloatStateOf(1f) }
+    // 捏合过程直接改真实字号（0.5sp 步进），不做整个滚动容器的图像拉伸
 
     // 分块加载：滚动接近底部时请求下一块。用 rememberUpdatedState 避免捕获旧回调。
     val liveHasMore by rememberUpdatedState(totalLines > loadedLines && loadedLines > 0)
@@ -519,9 +518,10 @@ fun CodeEditor(
                 // ── 统一手势：单指拖动 → 手动驱动滚动；双指 → 捏合缩放 ──
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
-                        var prevDist: Float? = null
                         var pinchStartDist = 0f
                         var pinchBaseFont = liveFont
+                        var pinchMoved = false
+                        var lastAppliedFont = liveFont
                         var dragId: Long? = null
                         var downPos = Offset.Zero
                         var lastPos = Offset.Zero
@@ -538,20 +538,22 @@ fun CodeEditor(
                                 val a = active[0].position
                                 val b = active[1].position
                                 val dist = hypot(a.x - b.x, a.y - b.y)
-                                if (prevDist == null) {
+                                if (pinchStartDist <= 0f) {
                                     pinchStartDist = dist
                                     pinchBaseFont = liveFont
+                                    lastAppliedFont = liveFont
                                 }
-                                if (pinchStartDist > 0f) {
-                                    val minS = EDITOR_MIN_FONT_SP / pinchBaseFont
-                                    val maxS = EDITOR_MAX_FONT_SP / pinchBaseFont
-                                    val nextScale = (dist / pinchStartDist).coerceIn(minS, maxS)
-                                    if (abs(nextScale - pinchScale) > 0.001f) pinchScale = nextScale
+                                if (kotlin.math.abs(dist - pinchStartDist) > 10f) pinchMoved = true
+                                if (pinchMoved && pinchStartDist > 0f) {
+                                    val rawFont = pinchBaseFont * (dist / pinchStartDist)
+                                    val stepped = quantizePinchFontSp(rawFont, EDITOR_MIN_FONT_SP, EDITOR_MAX_FONT_SP)
+                                    if (kotlin.math.abs(stepped - lastAppliedFont) >= 0.25f) {
+                                        lastAppliedFont = stepped
+                                        liveOnChange(stepped)
+                                    }
+                                    active.forEach { it.consume() }
                                 }
-                                prevDist = dist
-                                active.forEach { it.consume() }
                             } else if (active.size == 1) {
-                                prevDist = null
                                 val p = active[0]
                                 // 选区激活时放行给 BasicTextField（拖选区手柄 / 光标）
                                 if (liveSelecting) {
@@ -578,21 +580,12 @@ fun CodeEditor(
                                     lastPos = p.position
                                 }
                             } else {
-                                prevDist = null
                                 dragId = null
                                 dragging = false
                             }
-                            // 手指松开（从捏合退出）：一次性提交对齐到 0.5sp 的字号，避免逐事件重排卡顿
-                            if (active.size < 2 && pinchScale != 1f) {
-                                val committed = (pinchBaseFont * pinchScale).coerceIn(
-                                    EDITOR_MIN_FONT_SP, EDITOR_MAX_FONT_SP,
-                                )
-                                val snapped = (kotlin.math.round(committed * 2f) / 2f).coerceIn(
-                                    EDITOR_MIN_FONT_SP, EDITOR_MAX_FONT_SP,
-                                )
-                                pinchScale = 1f
+                            if (active.size < 2) {
                                 pinchStartDist = 0f
-                                if (abs(snapped - liveFont) >= 0.1f) liveOnChange(snapped)
+                                pinchMoved = false
                             }
                         }
                     }
@@ -602,10 +595,6 @@ fun CodeEditor(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = pinchScale
-                        scaleY = pinchScale
-                    }
                     .verticalScroll(vertScroll),
             ) {
                 Box(modifier = Modifier.fillMaxWidth()) {

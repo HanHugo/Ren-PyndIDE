@@ -136,3 +136,9 @@ object EditorTreePolicy {
         "return" to "return\n",
     )
 }
+
+/** 捏合缩放实时字号量化：按 0.5sp 步进并夹在字号上下限内，避免逐像素抖动触发无意义文本重排。 */
+fun quantizePinchFontSp(rawSp: Float, minSp: Float = 6f, maxSp: Float = 72f): Float {
+    if (!rawSp.isFinite()) return minSp
+    return (kotlin.math.round(rawSp * 2f) / 2f).coerceIn(minSp, maxSp)
+}
