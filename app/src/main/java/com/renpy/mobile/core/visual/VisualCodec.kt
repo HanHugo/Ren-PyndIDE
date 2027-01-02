@@ -121,6 +121,7 @@ object VisualCodec {
         if (node.menuPrompt.isNotEmpty()) m["menuPrompt"] = node.menuPrompt
         if (node.screenName.isNotEmpty()) m["screenName"] = node.screenName
         if (node.screenMode != "call") m["screenMode"] = node.screenMode
+        if (node.note.isNotEmpty()) m["note"] = node.note
         if (node.menuChoices.isNotEmpty()) {
             m["menuChoices"] = node.menuChoices.map { c ->
                 val cm = LinkedHashMap<String, Any?>(c.extra)
@@ -136,7 +137,7 @@ object VisualCodec {
         val known = setOf(
             "id", "type", "title", "x", "y", "text", "dialogueCharacterId", "dialogueSpeaker",
             "targetLabel", "expression", "valueExpression", "imageName", "imageAt", "imageLayer",
-            "transition", "menuPrompt", "menuChoices", "screenName", "screenMode",
+            "transition", "menuPrompt", "menuChoices", "screenName", "screenMode", "note",
         )
         return VisualNode(
             id = str(map, "id"),
@@ -157,6 +158,7 @@ object VisualCodec {
             menuPrompt = str(map, "menuPrompt"),
             screenName = str(map, "screenName"),
             screenMode = str(map, "screenMode").ifEmpty { "call" },
+            note = str(map, "note"),
             menuChoices = listOfMaps(map["menuChoices"]).map { c ->
                 VisualMenuChoice(
                     text = str(c, "text"),

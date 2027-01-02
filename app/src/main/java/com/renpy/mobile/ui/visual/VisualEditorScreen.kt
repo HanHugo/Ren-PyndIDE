@@ -173,6 +173,8 @@ fun VisualEditorScreen(
     var graphFilter by remember { mutableStateOf("") }
     var canvasScale by remember { mutableStateOf(0.85f) }
     var scaleBadgeVisible by remember { mutableStateOf(false) }
+    var noteDialogOpen by remember { mutableStateOf(false) }
+    var noteDraft by remember { mutableStateOf("") }
     LaunchedEffect(canvasScale) {
         scaleBadgeVisible = true
         kotlinx.coroutines.delay(850)
@@ -593,6 +595,10 @@ fun VisualEditorScreen(
                             },
                             modifier = Modifier.heightIn(min = 40.dp),
                         ) { Text("编辑") }
+                        TextButton(
+                            onClick = { noteDraft = selected.note; noteDialogOpen = true },
+                            modifier = Modifier.heightIn(min = 40.dp),
+                        ) { Text("备注") }
                         if (selected.type in setOf(
                                 VisualNodeType.SCENE, VisualNodeType.SHOW, VisualNodeType.HIDE,
                                 VisualNodeType.DIALOGUE, VisualNodeType.NARRATION,
@@ -770,6 +776,43 @@ fun VisualEditorScreen(
             onConfirm = { label ->
                 renameLabel = null
                 graph?.let { editorState.renameGraphLabel(it.id, label) }
+            },
+        )
+    }
+
+    val noteTarget = ui.selectedNode
+    if (noteDialogOpen && noteTarget != null) {
+        AlertDialog(
+            onDismissRequest = { noteDialogOpen = false },
+            title = { Text("卡片备注") },
+            text = {
+                OutlinedTextField(
+                    value = noteDraft,
+                    onValueChange = { noteDraft = it.take(200) },
+                    placeholder = { Text("给这张卡片写点备注（只显示在画布上）") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    editorState.pushUndo()
+                    editorState.updateNode(noteTarget.id) { it.copy(note = noteDraft.trim()) }
+                    noteDialogOpen = false
+                }) { Text("保存") }
+            },
+            dismissButton = {
+                Row {
+                    if (noteTarget.note.isNotBlank()) {
+                        TextButton(onClick = {
+                            editorState.pushUndo()
+                            editorState.updateNode(noteTarget.id) { it.copy(note = "") }
+                            noteDialogOpen = false
+                        }) { Text("清除") }
+                    }
+                    TextButton(onClick = { noteDialogOpen = false }) { Text("取消") }
+                }
             },
         )
     }

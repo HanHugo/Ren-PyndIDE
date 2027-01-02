@@ -870,7 +870,7 @@ fun AiAssistantPanel(
                             }
                         },
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     items(entries, key = { it.key }) { entry ->
                       if (entry is ChatListEntry.Tools) {
@@ -1931,7 +1931,7 @@ private fun ChatBubble(
                                 detectTapGestures(onLongPress = { showActions = !showActions })
                             },
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
                                 // 引用来源
                                 msg.quote?.let { q ->
                                     Row(modifier = Modifier.padding(bottom = 6.dp)) {
@@ -1991,23 +1991,23 @@ private fun ChatBubble(
                         }
                         // 引用 / 回复常驻显示：不再依赖长按手势（气泡内的 SelectionContainer /
                         // MarkdownText 会吞掉长按，导致「无法引用/回复」）。复制/删除仍可长按展开。
-                        Row(modifier = Modifier.padding(top = 4.dp),
+                        Row(modifier = Modifier.padding(top = 0.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             IconButton(onClick = { onQuote(msg); showActions = false },
-                                modifier = Modifier.size(32.dp)) {
+                                modifier = Modifier.size(26.dp)) {
                                 Icon(Icons.Filled.FormatQuote, t("引用"), Modifier.size(16.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             IconButton(onClick = { onReply(msg); showActions = false },
-                                modifier = Modifier.size(32.dp)) {
+                                modifier = Modifier.size(26.dp)) {
                                 Icon(Icons.Filled.Reply, t("回复"), Modifier.size(16.dp),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             // 长文本：常驻「全文」入口，点开全屏阅读。
                             if (msg.text.length > LONG_TEXT_LIMIT) {
                                 IconButton(onClick = { onOpenFullText(msg) },
-                                    modifier = Modifier.size(32.dp)) {
+                                    modifier = Modifier.size(26.dp)) {
                                     Icon(Icons.Filled.UnfoldMore, t("查看完整"), Modifier.size(16.dp),
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
@@ -2015,11 +2015,11 @@ private fun ChatBubble(
                             AnimatedVisibility(visible = showActions) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     IconButton(onClick = { onCopy(msg.text); showActions = false },
-                                        modifier = Modifier.size(32.dp)) {
+                                        modifier = Modifier.size(26.dp)) {
                                         Icon(Icons.Filled.ContentCopy, t("复制"), Modifier.size(16.dp))
                                     }
                                     IconButton(onClick = { onDelete(msg); showActions = false },
-                                        modifier = Modifier.size(32.dp)) {
+                                        modifier = Modifier.size(26.dp)) {
                                         Icon(Icons.Filled.Delete, t("删除"), Modifier.size(16.dp),
                                             tint = MaterialTheme.colorScheme.error)
                                     }

@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -96,10 +98,13 @@ private const val PORT_STRIP_H = 20f
 private const val MIN_SCALE = 0.3f
 private const val MAX_SCALE = 2.0f
 
-internal fun nodeHeight(node: VisualNode): Float = when (node.type) {
-    VisualNodeType.MENU -> 64f + node.menuChoices.size.coerceAtMost(6) * MENU_CHOICE_H + PORT_STRIP_H
-    VisualNodeType.CONDITION -> 88f
-    else -> NODE_H
+internal fun nodeHeight(node: VisualNode): Float {
+    val noteExtra = if (node.note.isNotBlank()) 48f else 0f
+    return when (node.type) {
+        VisualNodeType.MENU -> 64f + node.menuChoices.size.coerceAtMost(6) * MENU_CHOICE_H + PORT_STRIP_H + noteExtra
+        VisualNodeType.CONDITION -> 88f + noteExtra
+        else -> NODE_H + noteExtra
+    }
 }
 
 private fun portDotColor(port: String, schemeTertiary: Color, schemeError: Color, schemePrimary: Color, schemeOutline: Color): Color = when {
@@ -315,7 +320,8 @@ fun NodeGraphCanvas(
     })
 
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-    val edgeColor = MaterialTheme.colorScheme.outline
+    val dotGridColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.26f)
+    val edgeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
     val edgeSelectedColor = MaterialTheme.colorScheme.primary
     val choiceColor = MaterialTheme.colorScheme.tertiary
     val falseColor = MaterialTheme.colorScheme.error
@@ -324,18 +330,49 @@ fun NodeGraphCanvas(
         modifier = modifier
             .clipToBounds() // 防止平移/缩放时卡片画到画布外、盖住标题栏与状态栏
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            .onSizeChanged { canvasSize = it; reportCenter() },
+            .onSizeChanged { canvasSize = it; reportCenter() }
+            // 双指缩放与双指平移在 Initial 阶段统一拦截：卡片手势不会抢走其中一根手指造成跳变；
+            // 锚定公式 pan_new = cNew - (cOld - pan_old) * scaleRatio 保证双指中心下的画布内容不漂移。
+            .pointerInput(graph.id) {
+                awaitPointerEventScope {
+                    var prevA: Offset? = null
+                    var prevB: Offset? = null
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.size >= 2) {
+                            val p1 = pressed[0].position
+                            val p2 = pressed[1].position
+                            val a0 = prevA; val b0 = prevB
+                            if (a0 != null && b0 != null) {
+                                val d0 = (b0 - a0).getDistance()
+                                val d1 = (p2 - p1).getDistance()
+                                val cOld = (a0 + b0) * 0.5f
+                                val cNew = (p1 + p2) * 0.5f
+                                val zoom = if (d0 > 1f) (d1 / d0).coerceIn(0.7f, 1.4f) else 1f
+                                val newScale = (scale * zoom).coerceIn(MIN_SCALE, MAX_SCALE)
+                                val ratio = if (scale > 0f) newScale / scale else 1f
+                                pan = cNew - (cOld - pan) * ratio
+                                scale = newScale
+                                reportCenter()
+                            }
+                            prevA = p1; prevB = p2
+                            event.changes.forEach { if (it.pressed) it.consume() }
+                        } else {
+                            prevA = null; prevB = null
+                        }
+                    }
+                }
+            },
     ) {
-        // 背景交互层（独立兄弟节点，不拦截卡片触摸）：单指拖空白平移、双指捏合缩放、点空白取消选中
+        // 背景交互层：仅处理单指拖空白平移与点击空白；双指手势已由根容器 Initial 阶段接管
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(graph.id) {
-                    detectTransformGestures { centroid, panChange, zoom, _ ->
-                        val newScale = (scale * zoom).coerceIn(MIN_SCALE, MAX_SCALE)
-                        val effectiveZoom = newScale / scale
-                        pan = centroid - (centroid - pan) * effectiveZoom + panChange
-                        scale = newScale
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        pan += dragAmount
                         reportCenter()
                     }
                 }
@@ -348,16 +385,19 @@ fun NodeGraphCanvas(
         )
         Canvas(modifier = Modifier.fillMaxSize()) {
             // 低对比圆点网格（比十字网格干净，长连线时视觉干扰更小）
-            val step = 40f * scale
-            if (step > 18f) {
-                var gx = ((pan.x % step) + step) % step
+            // 自适应倍乘点距：缩得再小点距也不会低于屏幕 26dp，点点永不消失
+            var stepPx = 40f * scale * pxPerDp
+            val minStepPx = 26f * pxPerDp
+            while (stepPx in 0.001f..minStepPx) stepPx *= 2f
+            if (stepPx.isFinite() && stepPx > minStepPx) {
+                var gx = ((pan.x % stepPx) + stepPx) % stepPx
                 while (gx < size.width) {
-                    var gy = ((pan.y % step) + step) % step
+                    var gy = ((pan.y % stepPx) + stepPx) % stepPx
                     while (gy < size.height) {
-                        drawCircle(gridColor, radius = 1.5f * pxPerDp, center = Offset(gx, gy))
-                        gy += step
+                        drawCircle(dotGridColor, radius = 1.3f * pxPerDp, center = Offset(gx, gy))
+                        gy += stepPx
                     }
-                    gx += step
+                    gx += stepPx
                 }
             }
             // 边（视口裁剪：完全在屏幕外的连线不绘制，选中边始终绘制）
@@ -386,7 +426,6 @@ fun NodeGraphCanvas(
                 }
                 drawBezier(start, end, color, strokeW)
                 drawCircle(color, radius = 3f * pxPerDp, center = start)
-                drawEdgeArrow(start, end, color, scale, pxPerDp)
             }
             // 连线拖拽中：给所有可连接目标画输入端口光圈，磁吸到最近目标并高亮终点
             val fromId = linkingFrom
@@ -407,7 +446,6 @@ fun NodeGraphCanvas(
                         endScreen,
                         edgeSelectedColor, 2.8f * pxPerDp,
                     )
-                    drawEdgeArrow(worldToScreen(outputPortWorld(from, linkingPort)), endScreen, edgeSelectedColor, scale, pxPerDp)
                     drawCircle(
                         edgeSelectedColor,
                         radius = if (snap != null) 11f else 7f,
@@ -462,36 +500,46 @@ fun NodeGraphCanvas(
             m
         }
         // 视口剔除懒加载：屏外（含 220dp 预取缓冲外）节点卡完全不组合，拖入视口再创建，百节点图也流畅
-        val marginW = 220f
-        val tlW = if (canvasSize == IntSize.Zero) Offset.Zero else screenToWorld(Offset.Zero)
-        val brW = if (canvasSize == IntSize.Zero) Offset(10000f, 10000f)
-            else screenToWorld(Offset(canvasSize.width.toFloat(), canvasSize.height.toFloat()))
-        val vl = tlW.x - marginW; val vt = tlW.y - marginW
-        val vr = brW.x + marginW; val vb = brW.y + marginW
+        val visibleNodeIds: Set<String> by remember(graph.nodes, pxPerDp) {
+            derivedStateOf {
+                val marginW = 260f
+                val tlW = if (canvasSize == IntSize.Zero) Offset(-5000f, -5000f) else screenToWorld(Offset.Zero)
+                val brW = if (canvasSize == IntSize.Zero) Offset(100000f, 100000f)
+                    else screenToWorld(Offset(canvasSize.width.toFloat(), canvasSize.height.toFloat()))
+                val vl = tlW.x - marginW; val vt = tlW.y - marginW
+                val vr = brW.x + marginW; val vb = brW.y + marginW
+                val ids = HashSet<String>()
+                for (n in graph.nodes) {
+                    val topZ = if (n.type != VisualNodeType.START) TOP_PORT_ZONE_DP else 0f
+                    val nh = nodeHeight(n) + PORT_HANDLE_H + topZ
+                    if (n.x + NODE_W >= vl && n.x <= vr && (n.y + nh) >= vt && n.y <= vb) ids.add(n.id)
+                }
+                ids
+            }
+        }
         for (node in graph.nodes) {
-            val topZone = if (node.type != VisualNodeType.START) TOP_PORT_ZONE_DP else 0f
-            val nh = nodeHeight(node) + PORT_HANDLE_H + topZone
-            if (node.x + NODE_W < vl || node.x > vr || (node.y + nh) < vt || node.y > vb) continue
-            val screenPos = worldToScreen(Offset(node.x.toFloat(), node.y.toFloat()))
+            if (node.id !in visibleNodeIds) continue
             val nodeId = node.id
             val topExtraDp = if (node.type != VisualNodeType.START) TOP_PORT_ZONE_DP else 0f
+            val placementModifier = remember(node.id, topExtraDp, pxPerDp) {
+                Modifier
+                    .offset {
+                        val sx = node.x.toFloat() * scale * pxPerDp + pan.x
+                        val sy = node.y.toFloat() * scale * pxPerDp + pan.y - topExtraDp * scale * pxPerDp
+                        IntOffset(sx.roundToInt(), sy.roundToInt())
+                    }
+                    .graphicsLayer {
+                        scaleX = scale; scaleY = scale
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    }
+            }
             NodeCard(
                 node = node,
                 characters = characters,
                 simpleSummary = simpleSummaries,
                 selected = node.id == selectedNodeId || node.id == activeDropTargetId || node.id == activeDropSourceId,
                 connectedPorts = portsBySource[node.id].orEmpty(),
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            screenPos.x.roundToInt(),
-                            (screenPos.y - topExtraDp * scale * pxPerDp).roundToInt(),
-                        )
-                    }
-                    .graphicsLayer {
-                        scaleX = scale; scaleY = scale
-                        transformOrigin = TransformOrigin(0f, 0f)
-                    },
+                modifier = placementModifier,
                 onTap = { selectedEdgeId = null; onSelectNode(nodeId) },
                 onDoubleTap = { selectedEdgeId = null; onSelectNode(nodeId); onOpenInspector(nodeId) },
                 onDragStart = {
@@ -612,31 +660,6 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBezier(
     drawPath(bezierPath(start, end), color, style = Stroke(width = strokeWidth, cap = StrokeCap.Round))
 }
 
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEdgeArrow(
-    start: Offset,
-    end: Offset,
-    color: Color,
-    scale: Float,
-    pxPerDp: Float,
-) {
-    val (_, c2) = edgeControlPoints(start, end)
-    val angle = kotlin.math.atan2((end.y - c2.y).toDouble(), (end.x - c2.x).toDouble()).toFloat()
-    val size = (10f * pxPerDp * scale.coerceIn(0.75f, 1.35f)).coerceAtLeast(8f * pxPerDp)
-    val wing = size * 0.52f
-    val bx = end.x - kotlin.math.cos(angle) * size
-    val by = end.y - kotlin.math.sin(angle) * size
-    val leftX = bx + kotlin.math.sin(angle) * wing
-    val leftY = by - kotlin.math.cos(angle) * wing
-    val rightX = bx - kotlin.math.sin(angle) * wing
-    val rightY = by + kotlin.math.cos(angle) * wing
-    val tri = Path().apply {
-        moveTo(end.x, end.y)
-        lineTo(leftX, leftY)
-        lineTo(rightX, rightY)
-        close()
-    }
-    drawPath(tri, color)
-}
 
 @Composable
 private fun NodeCard(
@@ -818,18 +841,10 @@ private fun NodeCard(
                 .border(if (selected) 2.dp else 1.dp, borderColor, roundedShape(14.dp))
                 .then(cardGestures),
         ) {
-            // 左侧 4dp 类型色条
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .width(8.dp)
-                    .height(nodeHeight(node).dp)
-                    .background(accent),
-            )
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 15.dp, end = 10.dp, top = 7.dp, bottom = 0.dp),
+                    .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 0.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -909,6 +924,25 @@ private fun NodeCard(
                     if (node.menuChoices.size > 6) {
                         Text("+${node.menuChoices.size - 6}", style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                if (node.note.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .clip(roundedShape(7.dp))
+                            .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.42f))
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                    ) {
+                        Text(
+                            text = "备注：" + node.note,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }

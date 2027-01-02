@@ -240,7 +240,7 @@ fun CodeEditor(
     }
     val digits = lineCount.toString().length.coerceAtLeast(2)
     // 等宽字体单字符约 0.6em，乘 0.72 留余量；左右各 12dp padding
-    val gutterWidth = (digits * 0.72f * fontSizeSp + 24f).dp
+    val gutterWidth = (digits * 0.60f * fontSizeSp + 10f).dp.coerceAtLeast(26.dp)
 
     fun updateText(newValue: TextFieldValue) {
         fieldValue = newValue
@@ -619,7 +619,7 @@ fun CodeEditor(
                             .horizontalScroll(horizScroll)
                             .onGloballyPositioned { fieldWindowOrigin = it.positionInRoot() }
                             .onSizeChanged { codeBodyHeightPx = it.height }
-                            .padding(start = gutterWidth + 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                            .padding(start = gutterWidth + 8.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                         onTextLayout = { layoutResult = it },
                         textStyle = textStyle,
                         visualTransformation = syntaxTransformation,
@@ -654,7 +654,7 @@ fun CodeEditor(
                             .align(Alignment.TopStart)
                             .zIndex(2f)
                             .width(gutterWidth)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(start = 3.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                     )
                 }
 

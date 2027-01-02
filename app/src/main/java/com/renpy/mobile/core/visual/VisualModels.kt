@@ -73,6 +73,8 @@ data class VisualNode(
     val screenName: String = "",
     /** screen 节点的调用方式：call（默认，打开并等玩家操作完返回）/ show（只显示不阻塞）/ hide（关闭）。 */
     val screenMode: String = "call",
+    /** 卡片单独备注：仅保存在可视化工程元数据里，不导出到 .rpy 脚本正文。 */
+    val note: String = "",
     val extra: Map<String, Any?> = emptyMap(),
 )
 

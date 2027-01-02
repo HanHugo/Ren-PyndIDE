@@ -3,6 +3,8 @@ package com.renpy.mobile.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -91,10 +94,10 @@ fun LogPanel(
 
     val spatial: FiniteAnimationSpec<IntSize> = MaterialTheme.motionScheme.defaultSpatialSpec()
     val effects: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultEffectsSpec()
-    val corner by animateDpAsState(
-        targetValue = if (expanded) 24.dp else 28.dp,
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-        label = "logCorner",
+    val arrowRot by animateFloatAsState(
+        targetValue = if (expanded) 0f else 180f,
+        animationSpec = tween(220),
+        label = "logArrowRot",
     )
 
     val errors = logs.count { it.level == LogLevel.ERROR }
@@ -112,31 +115,32 @@ fun LogPanel(
     val pillBg = Color(0xFFFFFFFF)
     val pillText = Color(0xFF181A1F)
     val pillSub = Color(0xFF5B6270)
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 14.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
+        // 宽度与圆角半径共用同一个弹性空间曲线连续插值：胶囊(100dp圆角/窄宽) ↔ 面板(24dp圆角/满宽) 平滑变形，
+        // 不再出现 CircleShape 与 RoundedCornerShape 切换、wrapContent 与 fillMaxWidth 跳变的硬切帧。
+        val barWidth by animateDpAsState(
+            targetValue = if (expanded) maxWidth else 232.dp.coerceAtMost(maxWidth),
+            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+            label = "logBarWidthMorph",
+        )
+        val corner by animateDpAsState(
+            targetValue = if (expanded) 24.dp else 100.dp,
+            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+            label = "logCornerMorph",
+        )
         Surface(
-            modifier = if (expanded) Modifier.fillMaxWidth() else Modifier.widthIn(max = 360.dp).wrapContentWidth(),
-            shape = if (expanded) RoundedCornerShape(corner) else CircleShape,
+            modifier = Modifier.width(barWidth),
+            shape = RoundedCornerShape(corner),
             color = pillBg,
-            shadowElevation = 16.dp,
+            shadowElevation = 14.dp,
             tonalElevation = 0.dp,
         ) {
             Column {
-                // ── 拖拽把手（仅展开态）──
-                if (expanded) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .padding(top = 8.dp, bottom = 2.dp)
-                            .size(width = 36.dp, height = 4.dp)
-                            .clip(CircleShape)
-                            .background(pillSub.copy(alpha = 0.45f)),
-                    )
-                }
 
                 // ── 胶囊状态行：点击切换 + 上滑拉出 / 下滑收起 ──
                 Row(
@@ -177,7 +181,7 @@ fun LogPanel(
                             progress = { if (compileTotal > 0) (compileDone.toFloat() / compileTotal).coerceIn(0f, 1f) else 0.3f },
                             modifier = Modifier.width(44.dp).height(3.dp).clip(RoundedCornerShape(50)),
                             color = Color(0xFF2563EB),
-                            trackColor = Color(0xFF343C49),
+                            trackColor = Color(0xFFE6E8EC),
                         )
                     }
                     Text(
@@ -193,7 +197,7 @@ fun LogPanel(
                         tint = pillSub,
                         modifier = Modifier
                             .size(18.dp)
-                            .graphicsLayer { rotationZ = if (expanded) 0f else 180f },
+                            .graphicsLayer { rotationZ = arrowRot },
                     )
                 }
 
@@ -201,7 +205,13 @@ fun LogPanel(
                 // 刻意不用 AnimatedVisibility/高度动画：编译期间每 600ms 更新一次，
                 // 反复触发布局重测与帧提交曾在 Mali GPU 上触发 RenderThread fence abort。
                 // 进度区用静态 if + 确定性进度条，无任何 spring/高度动画。
-                if (compiling && expanded) {
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = expandVertically(animationSpec = spatial) + fadeIn(animationSpec = effects),
+                    exit = shrinkVertically(animationSpec = spatial) + fadeOut(animationSpec = effects),
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                if (compiling) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -266,11 +276,6 @@ fun LogPanel(
                 }
 
                 // ── 展开的汇总操作行 ──
-                AnimatedVisibility(
-                    visible = expanded,
-                    enter = expandVertically(animationSpec = spatial) + fadeIn(animationSpec = effects),
-                    exit = shrinkVertically(animationSpec = spatial) + fadeOut(animationSpec = effects),
-                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -309,12 +314,6 @@ fun LogPanel(
                     }
                 }
 
-                // ── 分级日志列表 ──
-                AnimatedVisibility(
-                    visible = expanded,
-                    enter = expandVertically(animationSpec = spatial) + fadeIn(animationSpec = effects),
-                    exit = shrinkVertically(animationSpec = spatial) + fadeOut(animationSpec = effects),
-                ) {
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -327,11 +326,11 @@ fun LogPanel(
                         }
                         item { Spacer(Modifier.height(6.dp)) }
                     }
+                    }
                 }
             }
         }
     }
-}
 
 /** 单条日志：ERROR 用等宽块 + 浅红底 + 图标，可点击跳转；其他级别用紧凑行。 */
 @Composable

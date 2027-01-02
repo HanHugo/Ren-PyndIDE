@@ -79,7 +79,7 @@ fun MarkdownText(
                 is MdBlock.Quote -> MdQuote(block, base, color, onLinkClick)
                 is MdBlock.ListBlock -> MdList(block, base, color, onLinkClick)
                 is MdBlock.Divider -> HorizontalDivider(
-                    modifier = Modifier.padding(vertical = base.value.dp * 0.5f),
+                    modifier = Modifier.padding(vertical = base.value.dp * 0.3f),
                     thickness = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
@@ -294,8 +294,8 @@ private fun MdParagraph(p: MdBlock.Paragraph, base: TextUnit, color: Color, onLi
     val annotated = buildInline(p.text, base, color)
     ClickableText(
         text = annotated,
-        modifier = Modifier.fillMaxWidth().padding(vertical = base.value.dp * 0.16f),
-        style = TextStyle(color = color, fontSize = base, lineHeight = base * 1.5f),
+        modifier = Modifier.fillMaxWidth().padding(vertical = base.value.dp * 0.07f),
+        style = TextStyle(color = color, fontSize = base, lineHeight = base * 1.32f),
         onClick = { offset -> annotated.linkAt(offset, onLinkClick) },
     )
 }
@@ -437,7 +437,7 @@ private fun TableCell(
 @Composable
 private fun MdQuote(q: MdBlock.Quote, base: TextUnit, color: Color, onLinkClick: (String) -> Unit) {
     val annotated = buildInline(q.text, base, color)
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = base.value.dp * 0.25f)) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = base.value.dp * 0.12f)) {
         Box(
             modifier = Modifier.padding(end = 8.dp).width(3.dp)
                 .height(base.value.dp * 1.6f).clip(roundedShape(2.dp))
@@ -449,7 +449,7 @@ private fun MdQuote(q: MdBlock.Quote, base: TextUnit, color: Color, onLinkClick:
             style = TextStyle(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = base,
-                lineHeight = base * 1.45f,
+                lineHeight = base * 1.32f,
                 fontStyle = FontStyle.Italic,
             ),
             onClick = { offset -> annotated.linkAt(offset, onLinkClick) },
@@ -459,10 +459,10 @@ private fun MdQuote(q: MdBlock.Quote, base: TextUnit, color: Color, onLinkClick:
 
 @Composable
 private fun MdList(l: MdBlock.ListBlock, base: TextUnit, color: Color, onLinkClick: (String) -> Unit) {
-    Column(modifier = Modifier.fillMaxWidth().padding(vertical = base.value.dp * 0.16f)) {
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = base.value.dp * 0.08f)) {
         l.items.forEach { item ->
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = (item.indent * 14).dp, top = 2.dp, bottom = 2.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = (item.indent * 14).dp, top = 1.dp, bottom = 1.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 val marker = when {
@@ -475,7 +475,7 @@ private fun MdList(l: MdBlock.ListBlock, base: TextUnit, color: Color, onLinkCli
                     style = TextStyle(
                         color = MaterialTheme.colorScheme.primary,
                         fontSize = base,
-                        lineHeight = base * 1.45f,
+                        lineHeight = base * 1.32f,
                         fontWeight = FontWeight.SemiBold,
                     ),
                 )
@@ -483,7 +483,7 @@ private fun MdList(l: MdBlock.ListBlock, base: TextUnit, color: Color, onLinkCli
                 ClickableText(
                     text = annotated,
                     modifier = Modifier.weight(1f),
-                    style = TextStyle(color = color, fontSize = base, lineHeight = base * 1.45f),
+                    style = TextStyle(color = color, fontSize = base, lineHeight = base * 1.32f),
                     onClick = { offset -> annotated.linkAt(offset, onLinkClick) },
                 )
             }
