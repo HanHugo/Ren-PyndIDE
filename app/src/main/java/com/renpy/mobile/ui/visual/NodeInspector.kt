@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -61,6 +62,8 @@ fun NodeInspectorSheet(
     onDisconnectPort: (port: String) -> Unit,
     onDeleteNode: () -> Unit,
     onDismiss: () -> Unit,
+    onPickFromGallery: (() -> Unit)? = null,
+    screenNames: List<String> = emptyList(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -253,6 +256,12 @@ fun NodeInspectorSheet(
                         selected = node.imageName,
                         onPick = { v -> onUpdate { it.copy(imageName = v) } },
                     )
+                    if (onPickFromGallery != null) {
+                        OutlinedButton(
+                            onClick = onPickFromGallery,
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                        ) { Text("从相册选择图片并导入工程") }
+                    }
                     if (node.type != VisualNodeType.HIDE) {
                         Field(
                             label = t("位置 at（left / center / right 或 transform 名）"),
@@ -318,6 +327,31 @@ fun NodeInspectorSheet(
                     onChange = { v -> onUpdate { it.copy(text = v) } },
                     minLines = 3,
                 )
+                VisualNodeType.SCREEN -> {
+                    Text(t("调用方式"), style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FilterChip(selected = node.screenMode == "call", onClick = { onUpdate { it.copy(screenMode = "call") } }, label = { Text("call 等操作完") })
+                        FilterChip(selected = node.screenMode == "show", onClick = { onUpdate { it.copy(screenMode = "show") } }, label = { Text("show 显示") })
+                        FilterChip(selected = node.screenMode == "hide", onClick = { onUpdate { it.copy(screenMode = "hide") } }, label = { Text("hide 关闭") })
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Field(
+                        label = "screen 界面名称（英文标识符，如 main_menu）",
+                        value = node.screenName,
+                        onChange = { v -> onUpdate { it.copy(screenName = v.trim()) } },
+                    )
+                    ChipRow(items = screenNames, selected = node.screenName, onPick = { v -> onUpdate { it.copy(screenName = v) } })
+                    val args = node.extra["screenArgs"] as? String ?: ""
+                    Field(
+                        label = "参数（可选，如 flag=True）",
+                        value = args,
+                        onChange = { v -> onUpdate { it.copy(extra = it.extra + ("screenArgs" to v.trim())) } },
+                    )
+                    Hint("call screen 会打开界面并等玩家触发 Return 等动作后返回，继续执行后面的节点；show screen 只显示界面不阻塞剧情。界面本身的布局需在项目 .rpy 的 screen 名称: 块中定义（导入原脚本时会原样保留到 05_ve_raw_top_level.rpy）。")
+                }
             }
 
             // 出边管理：断开连线（端口拖拽只能替换，这里给显式断开）

@@ -31,8 +31,11 @@ import androidx.compose.material.icons.filled.ShortText
 import androidx.compose.material.icons.filled.SubdirectoryArrowRight
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Web
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -61,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.renpy.mobile.core.visual.ConnectionSnap
 import com.renpy.mobile.core.visual.VisualCharacter
 import com.renpy.mobile.core.visual.VisualEdge
 import com.renpy.mobile.core.visual.VisualGraph
@@ -129,6 +133,8 @@ fun NodeGraphCanvas(
     onMoveNodeStart: (nodeId: String) -> Unit = {},
     onMoveNode: (nodeId: String, worldX: Double, worldY: Double) -> Unit,
     onConnect: (fromNodeId: String, port: String, toNodeId: String) -> Unit,
+    onDeleteEdge: (edgeId: String) -> Unit = {},
+    onDisconnectPort: (fromNodeId: String, port: String) -> Unit = { _, _ -> },
     onOpenInspector: (String) -> Unit,
     onViewportCenterChanged: (worldX: Double, worldY: Double) -> Unit,
     simpleSummaries: Boolean = false,
@@ -143,6 +149,7 @@ fun NodeGraphCanvas(
     var linkingFrom by remember { mutableStateOf<String?>(null) }
     var linkingPort by remember { mutableStateOf(VisualEdge.PORT_NEXT) }
     var linkingWorld by remember { mutableStateOf(Offset.Zero) }
+    var selectedEdgeId by remember(graph.id) { mutableStateOf<String?>(null) }
 
     // 世界坐标单位 = dp，pan 与 Canvas/offset 坐标单位 = px，必须乘 density 换算
     val pxPerDp = density.density
@@ -184,6 +191,61 @@ fun NodeGraphCanvas(
         reportCenter()
     }
 
+    fun snapTargetFor(fromId: String, world: Offset): VisualNode? {
+        val id = ConnectionSnap.targetAt(
+            graph, fromId, world.x.toDouble(), world.y.toDouble(),
+            heightOf = { nodeHeight(it).toDouble() },
+        )
+        return id?.let { graph.nodeById(it) }
+    }
+
+    fun bezierDy(start: Offset, end: Offset): Float =
+        minOf(140f, maxOf(14f, kotlin.math.abs(end.y - start.y) * 0.4f))
+
+    fun distanceToEdge(tap: Offset, start: Offset, end: Offset): Float {
+        val dy = bezierDy(start, end)
+        val c1 = Offset(start.x, start.y + dy)
+        val c2 = Offset(end.x, end.y - dy)
+        var prev = start
+        var best = Float.MAX_VALUE
+        for (i in 1..24) {
+            val t = i / 24f
+            val u = 1f - t
+            val x = u * u * u * start.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * end.x
+            val y = u * u * u * start.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * end.y
+            val cur = Offset(x, y)
+            // 点到线段最短距离
+            val vx = cur.x - prev.x; val vy = cur.y - prev.y
+            val len2 = vx * vx + vy * vy
+            val proj = if (len2 <= 0f) 0f else (((tap.x - prev.x) * vx + (tap.y - prev.y) * vy) / len2).coerceIn(0f, 1f)
+            val hx = prev.x + proj * vx; val hy = prev.y + proj * vy
+            best = minOf(best, kotlin.math.hypot(tap.x - hx, tap.y - hy))
+            prev = cur
+        }
+        return best
+    }
+
+    val onTapBg = rememberUpdatedState<(Offset) -> Unit>({ pos ->
+        val hit = graph.edges
+            .mapNotNull { e ->
+                val f = graph.nodeById(e.fromNodeId) ?: return@mapNotNull null
+                val t = graph.nodeById(e.toNodeId) ?: return@mapNotNull null
+                val st = worldToScreen(outputPortWorld(f, e.port))
+                val en = worldToScreen(inputPortWorld(t))
+                Triple(e.id, distanceToEdge(pos, st, en), st)
+            }
+            .minByOrNull { it.second }
+        val thresholdPx = 28f * pxPerDp
+        if (hit != null && hit.second <= thresholdPx) {
+            selectedEdgeId = hit.first
+            onSelectNode(null)
+        } else if (selectedEdgeId != null) {
+            selectedEdgeId = null
+        } else {
+            onSelectNode(null)
+        }
+    })
+
     val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     val edgeColor = MaterialTheme.colorScheme.outline
     val edgeSelectedColor = MaterialTheme.colorScheme.primary
@@ -210,7 +272,7 @@ fun NodeGraphCanvas(
                     }
                 }
                 .pointerInput(graph.id) {
-                    detectTapGestures(onTap = { onSelectNode(null) })
+                    detectTapGestures(onTap = { pos -> onTapBg.value(pos) })
                 },
         )
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -228,37 +290,57 @@ fun NodeGraphCanvas(
                     gy += step
                 }
             }
-            // 边：竖向贝塞尔，控制点沿 y 方向，分支/汇合走向一目了然
+            // 边：竖向贝塞尔，控制点沿 y 方向
             for (edge in graph.edges) {
                 val from = graph.nodeById(edge.fromNodeId) ?: continue
                 val to = graph.nodeById(edge.toNodeId) ?: continue
                 val start = worldToScreen(outputPortWorld(from, edge.port))
                 val end = worldToScreen(inputPortWorld(to))
-                val highlighted = edge.fromNodeId == selectedNodeId || edge.toNodeId == selectedNodeId
+                val isEdgeSelected = edge.id == selectedEdgeId
+                val highlighted = isEdgeSelected || edge.fromNodeId == selectedNodeId || edge.toNodeId == selectedNodeId
                 val color = when {
+                    isEdgeSelected -> edgeSelectedColor
                     highlighted -> edgeSelectedColor
                     edge.port.startsWith("choice:") || edge.port == VisualEdge.PORT_TRUE -> choiceColor
                     edge.port == VisualEdge.PORT_FALSE -> falseColor
                     else -> edgeColor
                 }
-                drawBezier(start, end, color, if (highlighted) 3.5f else 2f)
-                drawCircle(color, radius = 4f, center = end)
+                if (isEdgeSelected) {
+                    drawBezier(start, end, edgeSelectedColor.copy(alpha = 0.25f), 14f)
+                }
+                drawBezier(start, end, color, if (isEdgeSelected) 6f else if (highlighted) 3.5f else 2f)
+                drawCircle(color, radius = if (isEdgeSelected) 7f else 4f, center = end)
             }
-            // 连线拖拽中的临时线
+            // 连线拖拽中：给所有可连接目标画输入端口光圈，磁吸到最近目标并高亮终点
             val fromId = linkingFrom
             if (fromId != null) {
+                graph.nodes.filter { it.id != fromId && it.type != VisualNodeType.START }.forEach { cand ->
+                    drawCircle(
+                        edgeSelectedColor.copy(alpha = 0.22f),
+                        radius = 26f * scale,
+                        center = worldToScreen(inputPortWorld(cand)),
+                    )
+                }
                 graph.nodeById(fromId)?.let { from ->
+                    val snap = snapTargetFor(fromId, linkingWorld)
+                    val endScreen = if (snap != null) worldToScreen(inputPortWorld(snap))
+                        else worldToScreen(linkingWorld)
                     drawBezier(
                         worldToScreen(outputPortWorld(from, linkingPort)),
-                        worldToScreen(linkingWorld),
-                        edgeSelectedColor, 3f,
+                        endScreen,
+                        edgeSelectedColor, 4f,
                     )
-                    drawCircle(edgeSelectedColor, radius = 6f, center = worldToScreen(linkingWorld))
+                    drawCircle(
+                        edgeSelectedColor,
+                        radius = if (snap != null) 11f else 7f,
+                        center = endScreen,
+                    )
                 }
             }
         }
 
         // 节点卡片层：onMoveNodeStart 仅在手势开始时触发一次，避免选中态变化打断拖拽
+        val activeDropTargetId = linkingFrom?.let { snapTargetFor(it, linkingWorld)?.id }
         for (node in graph.nodes) {
             val screenPos = worldToScreen(Offset(node.x.toFloat(), node.y.toFloat()))
             val nodeId = node.id
@@ -266,7 +348,7 @@ fun NodeGraphCanvas(
                 node = node,
                 characters = characters,
                 simpleSummary = simpleSummaries,
-                selected = node.id == selectedNodeId,
+                selected = node.id == selectedNodeId || node.id == activeDropTargetId,
                 connectedPorts = graph.edges.filter { it.fromNodeId == node.id }.map { it.port }.toSet(),
                 modifier = Modifier
                     .offset { IntOffset(screenPos.x.roundToInt(), screenPos.y.roundToInt()) }
@@ -274,9 +356,10 @@ fun NodeGraphCanvas(
                         scaleX = scale; scaleY = scale
                         transformOrigin = TransformOrigin(0f, 0f)
                     },
-                onTap = { onSelectNode(nodeId) },
-                onDoubleTap = { onSelectNode(nodeId); onOpenInspector(nodeId) },
+                onTap = { selectedEdgeId = null; onSelectNode(nodeId) },
+                onDoubleTap = { selectedEdgeId = null; onSelectNode(nodeId); onOpenInspector(nodeId) },
                 onDragStart = {
+                    selectedEdgeId = null
                     onSelectNode(nodeId)
                     onMoveNodeStart(nodeId)
                 },
@@ -284,6 +367,7 @@ fun NodeGraphCanvas(
                     onMoveNode(nodeId, worldX, worldY)
                 },
                 onPortDragStart = { port ->
+                    selectedEdgeId = null
                     linkingFrom = nodeId
                     linkingPort = port
                     linkingWorld = outputPortWorld(node, port)
@@ -293,17 +377,63 @@ fun NodeGraphCanvas(
                     linkingWorld += Offset(dx / pxPerDp, dy / pxPerDp)
                 },
                 onPortDragEnd = {
-                    val target = graph.nodes.lastOrNull { candidate ->
-                        candidate.id != nodeId &&
-                            candidate.type != VisualNodeType.START &&
-                            linkingWorld.x in candidate.x.toFloat()..(candidate.x.toFloat() + NODE_W) &&
-                            linkingWorld.y in candidate.y.toFloat()..(candidate.y.toFloat() + nodeHeight(candidate))
-                    }
-                    if (target != null) onConnect(nodeId, linkingPort, target.id)
+                    val snap = snapTargetFor(nodeId, linkingWorld)
+                    if (snap != null) onConnect(nodeId, linkingPort, snap.id)
                     linkingFrom = null
                 },
                 onPortDragCancel = { linkingFrom = null },
+                onPortLongPress = { port ->
+                    selectedEdgeId = null
+                    onDisconnectPort(nodeId, port)
+                },
             )
+        }
+
+        // 正在连线提示 + 一键取消
+        if (linkingFrom != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 8.dp)
+                    .clip(roundedShape(20.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .border(1.dp, MaterialTheme.colorScheme.primary, roundedShape(20.dp))
+                    .padding(start = 14.dp, end = 4.dp),
+            ) {
+                Text(
+                    "拖到高亮卡片松手即连接",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                TextButton(onClick = { linkingFrom = null }) {
+                    Text("取消连线", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        // 点选某条连线后弹出断开按钮（不弹窗打断）
+        val edgeSel = selectedEdgeId
+        if (edgeSel != null && linkingFrom == null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 20.dp)
+                    .clip(roundedShape(22.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                    .border(1.5.dp, MaterialTheme.colorScheme.primary, roundedShape(22.dp))
+                    .padding(start = 14.dp, end = 4.dp),
+            ) {
+                Text("已选中连线", style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = {
+                    onDeleteEdge(edgeSel)
+                    selectedEdgeId = null
+                }) { Text("断开连线", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium) }
+                TextButton(onClick = { selectedEdgeId = null }) {
+                    Text("取消", style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
 
         // 缩放比例指示（tabular 数字防抖动）
@@ -355,6 +485,7 @@ private fun NodeCard(
     onPortDragBy: (dx: Float, dy: Float) -> Unit,
     onPortDragEnd: () -> Unit,
     onPortDragCancel: () -> Unit,
+    onPortLongPress: (port: String) -> Unit,
 ) {
     val (container, onContainer) = nodeColors(node.type)
     val borderColor = if (selected) MaterialTheme.colorScheme.primary
@@ -417,25 +548,30 @@ private fun NodeCard(
             val portByS = rememberUpdatedState(onPortDragBy)
             val portEndS = rememberUpdatedState(onPortDragEnd)
             val portCancelS = rememberUpdatedState(onPortDragCancel)
+            val portLongS = rememberUpdatedState(onPortLongPress)
             val portGesture = remember(portNodeId, portKey) {
-                Modifier.pointerInput(portNodeId, portKey) {
-                    detectDragGestures(
-                        onDragStart = { portStartS.value(portKey) },
-                        onDragEnd = { portEndS.value() },
-                        onDragCancel = { portCancelS.value() },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        portByS.value(dragAmount.x, dragAmount.y)
+                Modifier
+                    .pointerInput(portNodeId, portKey) {
+                        detectDragGestures(
+                            onDragStart = { portStartS.value(portKey) },
+                            onDragEnd = { portEndS.value() },
+                            onDragCancel = { portCancelS.value() },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            portByS.value(dragAmount.x, dragAmount.y)
+                        }
                     }
-                }
+                    .pointerInput(portNodeId, portKey) {
+                        detectTapGestures(onLongPress = { portLongS.value(portKey) })
+                    }
             }
             Box(
                 modifier = Modifier
                     .offset(
-                        x = (NODE_W * port.fraction - 22f).dp,
+                        x = (NODE_W * port.fraction - 24f).dp,
                         y = nodeHeight(node).dp,
                     )
-                    .size(44.dp)
+                    .size(48.dp, PORT_HANDLE_H.dp)
                     .then(portGesture),
             ) {
                 Box(
@@ -522,7 +658,7 @@ private fun NodeCard(
 }
 
 @Composable
-private fun nodeColors(type: VisualNodeType): Pair<Color, Color> {
+internal fun nodeColors(type: VisualNodeType): Pair<Color, Color> {
     val scheme = MaterialTheme.colorScheme
     return when (type) {
         VisualNodeType.START -> scheme.primaryContainer to scheme.onPrimaryContainer
@@ -535,6 +671,7 @@ private fun nodeColors(type: VisualNodeType): Pair<Color, Color> {
             scheme.errorContainer.copy(alpha = 0.6f) to scheme.onErrorContainer
         VisualNodeType.PYTHON, VisualNodeType.COMMENT ->
             scheme.surfaceContainerHigh to scheme.onSurfaceVariant
+        VisualNodeType.SCREEN -> scheme.primaryContainer to scheme.onPrimaryContainer
         else -> scheme.surfaceContainerHighest to scheme.onSurface
     }
 }
@@ -555,6 +692,7 @@ internal fun nodeIcon(type: VisualNodeType): ImageVector = when (type) {
     VisualNodeType.PAUSE -> Icons.Filled.Pause
     VisualNodeType.COMMENT -> Icons.Filled.Comment
     VisualNodeType.PYTHON -> Icons.Filled.Code
+    VisualNodeType.SCREEN -> Icons.Filled.Web
 }
 
 internal fun nodeTypeLabel(type: VisualNodeType): String = when (type) {
@@ -573,6 +711,7 @@ internal fun nodeTypeLabel(type: VisualNodeType): String = when (type) {
     VisualNodeType.PAUSE -> t("等待")
     VisualNodeType.COMMENT -> t("注释")
     VisualNodeType.PYTHON -> t("代码")
+    VisualNodeType.SCREEN -> t("界面 Screen")
 }
 
 internal fun nodeSummary(node: VisualNode, characters: List<VisualCharacter>): String = when (node.type) {
@@ -598,6 +737,7 @@ internal fun nodeSummary(node: VisualNode, characters: List<VisualCharacter>): S
     VisualNodeType.CONDITION -> "if ${node.expression}"
     VisualNodeType.PAUSE -> "pause ${node.expression}"
     VisualNodeType.PYTHON -> node.text.lineSequence().firstOrNull { it.isNotBlank() } ?: ""
+    VisualNodeType.SCREEN -> "${node.screenMode} screen ${node.screenName}"
 }
 
 
@@ -625,5 +765,10 @@ internal fun friendlyNodeSummary(node: VisualNode, characters: List<VisualCharac
     }
     VisualNodeType.HIDE -> "隐藏立绘：" + node.imageName
     VisualNodeType.PAUSE -> "等待 ${node.expression} 秒"
+    VisualNodeType.SCREEN -> when (node.screenMode) {
+        "show" -> "显示界面：${node.screenName}"
+        "hide" -> "关闭界面：${node.screenName}"
+        else -> "打开界面：${node.screenName}"
+    }
     else -> nodeSummary(node, characters)
 }

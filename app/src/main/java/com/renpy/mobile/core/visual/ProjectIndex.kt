@@ -41,6 +41,11 @@ object ProjectIndex {
         val imageAssets = mutableListOf<String>()
         val audioAssets = mutableListOf<String>()
         gameDir.walkTopDown().filter { it.isFile }.forEach { f ->
+            val relInGame = f.relativeTo(gameDir).invariantSeparatorsPath
+            // 排除可视化编辑器导出镜像 ve_generated/、缓存 cache/ 与隐藏目录，防止已删除/已备份的源脚本 label 继续残留
+            if (relInGame.startsWith("ve_generated/") || relInGame.startsWith("cache/") ||
+                relInGame.split('/').any { it.startsWith('.') }
+            ) return@forEach
             val rel = f.relativeTo(projectRoot).invariantSeparatorsPath
             val ext = f.extension.lowercase()
             when {

@@ -106,6 +106,7 @@ fun VisualEditorScreen(
     var showSimpleNewGraph by remember { mutableStateOf(false) }
     var showSimpleRenameGraph by remember { mutableStateOf(false) }
     val modePrefs = remember(context) { context.getSharedPreferences("visual_editor_ui", Context.MODE_PRIVATE) }
+    var showOnboarding by remember { mutableStateOf(!modePrefs.getBoolean("ve_onboard_done_v1", false)) }
     var simpleMode by remember { mutableStateOf(modePrefs.getString("mode", "simple") != "advanced") }
 
     val scope = rememberCoroutineScope()
@@ -142,7 +143,8 @@ fun VisualEditorScreen(
     var imageNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var imageAssets by remember { mutableStateOf<List<String>>(emptyList()) }
     var indexedLabels by remember { mutableStateOf<List<String>>(emptyList()) }
-    LaunchedEffect(project.path) {
+    var screenNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(project.path, ui.dirty) {
         val index = withContext(Dispatchers.IO) {
             runCatching { ProjectIndex.build(File(project.path)) }.getOrNull()
         }
@@ -155,6 +157,7 @@ fun VisualEditorScreen(
                     ui.project.images.map { it.name }
                 ).distinct().sorted()
             indexedLabels = index.labelNames()
+            screenNames = index.screens.map { it.name }.distinct().sorted()
             imageAssets = index.imageAssets
         }
     }
@@ -181,6 +184,19 @@ fun VisualEditorScreen(
         editorState.defaultTargetLabel = ui.project.graphs.firstOrNull { it.label != graph?.label }?.label
             ?: ui.project.graphs.firstOrNull()?.label ?: "start"
     }
+
+    val launchGalleryImport = rememberGalleryImageLauncher(
+        projectRoot = File(project.path),
+        editorState = editorState,
+        onImportedForNode = { nodeId, imported ->
+            if (nodeId != null) {
+                editorState.updateNode(nodeId) { it.copy(imageName = imported.imageName) }
+            }
+            imageNames = (imageNames + imported.imageName).distinct().sorted()
+            imageAssets = (imageAssets + imported.relativeGamePath).distinct()
+        },
+        onToast = onToast,
+    )
 
     fun save(after: (() -> Unit)? = null) {
         if (saving) return
@@ -210,11 +226,12 @@ fun VisualEditorScreen(
     fun requestClose() {
         if (ui.dirty) showExitConfirm = true else onClose()
     }
-    BackHandler(enabled = stageNodeId == null) { requestClose() }
+    BackHandler(enabled = stageNodeId == null && !showOnboarding) { requestClose() }
 
     val errors = ui.issues.filter { it.severity == "error" }
     val warnings = ui.issues.filter { it.severity != "error" }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             TopAppBar(
@@ -319,6 +336,18 @@ fun VisualEditorScreen(
                         modifier = Modifier.heightIn(min = 38.dp),
                     ) { Text(if (simpleMode) "改段落名" else t("改名"), style = MaterialTheme.typography.labelMedium) }
                 }
+                TextButton(
+                    onClick = {
+                        inspectorNodeId = null
+                        addMenuOpen = false
+                        showOnboarding = true
+                    },
+                    modifier = Modifier.heightIn(min = 38.dp),
+                ) {
+                    Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("引导", style = MaterialTheme.typography.labelMedium)
+                }
             }
 
             // 校验/导入提示条（就地提示，点击看详情）
@@ -386,8 +415,22 @@ fun VisualEditorScreen(
                         onMoveNodeStart = { editorState.pushUndo() },
                         onMoveNode = { id, x, y -> editorState.moveNode(id, x, y) },
                         onConnect = { from, port, to ->
-                            if (!editorState.connect(from, port, to)) {
-                                onToast(t("不能连到这里"))
+                            if (editorState.connect(from, port, to)) {
+                                onToast("已连接")
+                            } else {
+                                onToast("不能连到这张卡片（不能连自己或开始卡）")
+                            }
+                        },
+                        onDeleteEdge = { edgeId ->
+                            editorState.disconnect(edgeId)
+                            onToast("已断开连线（可点撤销恢复）")
+                        },
+                        onDisconnectPort = { fromId, port ->
+                            if (graph?.outgoing(fromId, port) != null) {
+                                editorState.disconnectPort(fromId, port)
+                                onToast("已断开该端口连线（可点撤销恢复）")
+                            } else {
+                                onToast("这个圆点还没连线：按住它拖到另一张卡片即可连线")
                             }
                         },
                         onOpenInspector = { id ->
@@ -460,38 +503,25 @@ fun VisualEditorScreen(
                     }
                 }
 
-                // 添加卡片入口：简单模式弹图标卡片抽屉，高级模式沿用下拉菜单
-                Box(modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
-                    FloatingActionButton(onClick = {
-                        if (simpleMode) showSimpleAddSheet = true else addMenuOpen = true
-                    }) {
-                        Icon(Icons.Filled.Add, contentDescription = t("添加节点"))
-                    }
-                    if (!simpleMode) {
-                        DropdownMenu(expanded = addMenuOpen, onDismissRequest = { addMenuOpen = false }) {
-                            ADDABLE_TYPES.forEach { type ->
-                                DropdownMenuItem(
-                                    text = { Text(nodeTypeLabel(type)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            nodeIcon(type),
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                        )
-                                    },
-                                    onClick = {
-                                        addMenuOpen = false
-                                        val offset = (graph?.nodes?.size ?: 0) % 5 * 28.0
-                                        editorState.addNode(type, centerWorldX + offset, centerWorldY + offset)
-                                    },
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                )
-                            }
-                        }
-                    }
+                // 添加卡片入口：简单与高级共用瀑布流面板（仅条目文案与类型范围不同）
+                FloatingActionButton(
+                    onClick = { showSimpleAddSheet = true },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = t("添加节点"))
                 }
             }
         }
+    }
+
+    if (showOnboarding) {
+        VisualEditorOnboardingOverlay(
+            onFinish = {
+                modePrefs.edit().putBoolean("ve_onboard_done_v1", true).apply()
+                showOnboarding = false
+            },
+        )
+    }
     }
 
     // 节点检查器抽屉：简单模式与高级模式用同一个 ModalBottomSheet，只是字段文案简化
@@ -514,6 +544,10 @@ fun VisualEditorScreen(
                     inspectorNodeId = null
                 },
                 onDismiss = { inspectorNodeId = null },
+                onPickFromGallery = { typeHint ->
+                    launchGalleryImport(inspectorNode.id, typeHint)
+                },
+                screenNames = screenNames,
             )
         } else NodeInspectorSheet(
             node = inspectorNode,
@@ -534,6 +568,10 @@ fun VisualEditorScreen(
                 inspectorNodeId = null
             },
             onDismiss = { inspectorNodeId = null },
+            onPickFromGallery = if (inspectorNode.type in setOf(VisualNodeType.SCENE, VisualNodeType.SHOW, VisualNodeType.HIDE)) {
+                { launchGalleryImport(inspectorNode.id, inspectorNode.type) }
+            } else null,
+            screenNames = screenNames,
         )
     }
 
@@ -616,7 +654,8 @@ fun VisualEditorScreen(
     }
 
     if (showSimpleAddSheet) {
-        SimpleAddNodeSheet(
+        AddNodeWaterfallSheet(
+            simpleMode = simpleMode,
             onPick = { type, music ->
                 val offset = (graph?.nodes?.size ?: 0) % 4 * 32.0
                 val id = editorState.addNode(type, centerWorldX + offset, centerWorldY + offset)
@@ -730,6 +769,7 @@ private val ADDABLE_TYPES = listOf(
     VisualNodeType.PAUSE,
     VisualNodeType.COMMENT,
     VisualNodeType.PYTHON,
+    VisualNodeType.SCREEN,
 )
 
 

@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -30,9 +31,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
@@ -51,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -149,6 +150,18 @@ fun ProjectTree(
         }
     }
 
+    // 「纯净文件树」开关：默认开启，只显示游戏本身的源码与资源，隐藏 Ren'PyndIDE 配置/备份
+    val prefs = remember(project.path) {
+        context.getSharedPreferences("file_tree_ui", android.content.Context.MODE_PRIVATE)
+    }
+    var pureMode by remember(project.path) {
+        mutableStateOf(prefs.getBoolean("pure_mode", true))
+    }
+
+    val displayNodes = remember(nodes, pureMode, project.path) {
+        if (pureMode) EditorTreePolicy.filterPureTree(nodes, project.path) else nodes
+    }
+
     // 根据展开状态，把树拍平成可见行
     val visible = mutableListOf<VisibleNode>()
     fun flatten(list: List<FileNode>, depth: Int, prefix: String) {
@@ -158,66 +171,100 @@ fun ProjectTree(
             if (n.isDirectory && path in expanded) flatten(n.children, depth + 1, path)
         }
     }
-    flatten(nodes, 0, "")
+    flatten(displayNodes, 0, "")
 
     val currentDirName = if (currentDir == project.path) t("项目根目录") else File(currentDir).name
+    val treeVScroll = rememberScrollState()
+    val treeHScroll = rememberScrollState()
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(vertical = 8.dp),
-    ) {
-        // ── 顶部操作栏 ──
-        item(key = "tree_actions") {
-            FileTreeActions(
-                currentDirName = currentDirName,
-                onNewFolder = {
-                    nameDialog = NameRequest(t("新建文件夹"), t("文件夹名称"), "new_folder") { name ->
-                        runFs(
-                            context,
-                            { ProjectManager.createFolder(project, currentDir, name); true },
-                            t("文件夹已创建"),
-                            onTreeChanged,
-                            { msg, tone -> messenger.show(msg, tone) },
-                        )
+    Column(modifier = Modifier.fillMaxSize()) {
+        // 纯净模式切换条（默认开：隐藏 visual_editor 备份、android-build.json、local.properties、saves/cache 等）
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+        ) {
+            FilterChip(
+                selected = pureMode,
+                onClick = {
+                    pureMode = !pureMode
+                    prefs.edit().putBoolean("pure_mode", pureMode).apply()
+                    if (pureMode && currentDir != project.path) {
+                        // 若当前操作目录是刚被纯净模式隐藏的内部目录，回到根目录
+                        val rel = currentDir.removePrefix(project.path).trimStart('/')
+                        if (rel.startsWith("visual_editor") || rel.contains("/visual_editor")) currentDir = project.path
                     }
                 },
-                onNewFile = {
-                    nameDialog = NameRequest(t("新建文件"), t("文件名称"), "new_file.rpy") { name ->
-                        runFs(
-                            context,
-                            { ProjectManager.createFile(project, currentDir, name); true },
-                            t("文件已创建"),
-                            onTreeChanged,
-                            { msg, tone -> messenger.show(msg, tone) },
-                        )
-                    }
-                },
-                onImportImage = { imageLauncher.launch("image/*") },
-                onImportAudio = { audioLauncher.launch("audio/*") },
+                label = { Text(if (pureMode) t("纯净文件树 · 已开启") else t("纯净文件树 · 已关闭"), style = MaterialTheme.typography.labelMedium) },
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                if (pureMode) t("隐藏 IDE 配置与备份") else t("显示全部目录（含配置）"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
-        items(items = visible, key = { it.path }) { item ->
-            TreeRow(
-                modifier = Modifier.animateItem(
-                    fadeInSpec = null,
-                    fadeOutSpec = null,
-                    placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                ),
-                item = item,
-                expanded = item.path in expanded,
-                selected = !item.node.isDirectory && item.node.path.isNotEmpty() && item.node.path == selectedPath,
-                onToggle = {
-                    if (item.node.isDirectory) {
-                        // 点击文件夹：设为当前操作目录，并展开/折叠
-                        currentDir = item.node.path
-                        if (item.path in expanded) expanded.remove(item.path) else expanded.add(item.path)
-                    } else {
-                        onFileClick(item.node)
+        // ── 顶部操作栏（固定不随文件行横滚，自身可横滑） ──
+        FileTreeActions(
+            currentDirName = currentDirName,
+            onNewFolder = {
+                nameDialog = NameRequest(t("新建文件夹"), t("文件夹名称"), "new_folder") { name ->
+                    runFs(
+                        context,
+                        { ProjectManager.createFolder(project, currentDir, name); true },
+                        t("文件夹已创建"),
+                        onTreeChanged,
+                        { msg, tone -> messenger.show(msg, tone) },
+                    )
+                }
+            },
+            onNewFile = {
+                nameDialog = NameRequest(t("新建文件"), t("文件名称"), "new_file.rpy") { name ->
+                    runFs(
+                        context,
+                        { ProjectManager.createFile(project, currentDir, name); true },
+                        t("文件已创建"),
+                        onTreeChanged,
+                        { msg, tone -> messenger.show(msg, tone) },
+                    )
+                }
+            },
+            onImportImage = { imageLauncher.launch("image/*") },
+            onImportAudio = { audioLauncher.launch("audio/*") },
+        )
+
+        // 文件行区：外层竖向滚动 + 内层横向滚动共享同一滚动位置（解决深层目录/长文件名看不全、不能横滑）
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth().weight(1f)) {
+            val viewportWidth = maxWidth
+            // 按每行文字宽度（中文按全角估算）+ 缩进 + 图标/按钮区估算内容总宽，保证所有行统一宽且文字不被省略号截断
+            val maxContentDp = visible.maxOfOrNull { item ->
+                val textDp = item.node.name.sumOf { ch -> if (ch.code > 255) 16 else 9 }
+                (4 + item.depth * 16 + 78 + textDp + 72).toFloat()
+            } ?: viewportWidth.value
+            val contentWidth = maxOf(viewportWidth.value, maxContentDp).dp
+
+            Column(modifier = Modifier.fillMaxSize().verticalScroll(treeVScroll)) {
+                Box(modifier = Modifier.fillMaxWidth().horizontalScroll(treeHScroll)) {
+                    Column(modifier = Modifier.width(contentWidth).padding(vertical = 4.dp)) {
+                        visible.forEach { item ->
+                            TreeRow(
+                                item = item,
+                                expanded = item.path in expanded,
+                                selected = !item.node.isDirectory && item.node.path.isNotEmpty() && item.node.path == selectedPath,
+                                onToggle = {
+                                    if (item.node.isDirectory) {
+                                        currentDir = item.node.path
+                                        if (item.path in expanded) expanded.remove(item.path) else expanded.add(item.path)
+                                    } else {
+                                        onFileClick(item.node)
+                                    }
+                                },
+                                onDelete = { deleteTarget = item.node },
+                            )
+                        }
                     }
-                },
-                onDelete = { deleteTarget = item.node },
-            )
+                }
+            }
         }
     }
 

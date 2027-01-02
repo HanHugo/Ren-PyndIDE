@@ -26,7 +26,8 @@ enum class VisualNodeType(val wire: String) {
     CONDITION("condition"),
     PAUSE("pause"),
     COMMENT("comment"),
-    PYTHON("python");
+    PYTHON("python"),
+    SCREEN("screen");
 
     companion object {
         fun fromWire(wire: String): VisualNodeType =
@@ -68,6 +69,10 @@ data class VisualNode(
     val transition: String = "",
     val menuPrompt: String = "",
     val menuChoices: List<VisualMenuChoice> = emptyList(),
+    /** screen 节点的界面名称（screen 名，不含参数括号）。 */
+    val screenName: String = "",
+    /** screen 节点的调用方式：call（默认，打开并等玩家操作完返回）/ show（只显示不阻塞）/ hide（关闭）。 */
+    val screenMode: String = "call",
     val extra: Map<String, Any?> = emptyMap(),
 )
 
@@ -189,9 +194,22 @@ object VisualValidator {
                     issues += VisualIssue("error", "节点 id 重复：${node.id}", graph.id, node.id)
                 }
                 when (node.type) {
-                    VisualNodeType.JUMP, VisualNodeType.CALL ->
+                    VisualNodeType.JUMP, VisualNodeType.CALL -> {
                         if (!isValidLabel(node.targetLabel)) {
                             issues += VisualIssue("error", "跳转目标 label 不合法：${node.targetLabel}", graph.id, node.id)
+                        } else if (!node.targetLabel.startsWith(".") &&
+                            project.graphs.none { it.label == node.targetLabel || node.targetLabel.startsWith("${it.label}.") }
+                        ) {
+                            issues += VisualIssue(
+                                "warning",
+                                "跳转目标 label「${node.targetLabel}」不在可视化段落中（若由外部未接管的 .rpy 定义可忽略）",
+                                graph.id, node.id,
+                            )
+                        }
+                    }
+                    VisualNodeType.SCREEN ->
+                        if (node.screenName.isBlank()) {
+                            issues += VisualIssue("warning", "screen 界面节点还没填界面名称", graph.id, node.id)
                         }
                     VisualNodeType.ASSIGN ->
                         if (!isValidIdentifier(node.expression)) {

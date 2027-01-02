@@ -260,6 +260,28 @@ object RpyExporter {
                 VisualNodeType.PYTHON -> emitRawBlock(node.text, indent)
                 VisualNodeType.MENU -> emitMenu(node, indent)
                 VisualNodeType.CONDITION -> emitCondition(node, indent)
+                VisualNodeType.SCREEN -> {
+                    val name = node.screenName.trim()
+                    if (name.isEmpty()) {
+                        line(indent, "# ve: screen 节点未填写界面名称（请在编辑器中补全）")
+                        line(indent, "pass")
+                    } else {
+                        val rawArgs = (node.extra["screenArgs"] as? String)?.trim().orEmpty()
+                        val args = when {
+                            rawArgs.isEmpty() -> ""
+                            rawArgs.startsWith("(") -> rawArgs
+                            else -> "($rawArgs)"
+                        }
+                        val callPrefix = when (node.screenMode) {
+                            "show" -> "show screen "
+                            "hide" -> "hide screen "
+                            else -> "call screen "
+                        }
+                        var stmt = "$callPrefix$name$args"
+                        if (node.screenMode != "hide" && node.transition.isNotEmpty()) stmt += " with ${node.transition}"
+                        line(indent, stmt)
+                    }
+                }
             }
         }
 

@@ -30,6 +30,42 @@ object EditorTreePolicy {
         }
     }
 
+    private val PURE_HIDDEN_DIR_NAMES = setOf("visual_editor", "saves", "cache", "__pycache__")
+    private val PURE_HIDDEN_ROOT_FILES = setOf(
+        "android-build.json", "local.properties", "build.gradle", "settings.gradle",
+        "gradle.properties", "gradlew", "gradlew.bat",
+    )
+    private val PURE_HIDDEN_EXTS = listOf(".rpyc", ".pyo")
+
+    /**
+     * 纯净文件树过滤：只保留游戏工程本身的源码与资源，隐藏 Ren'PyndIDE 的编辑器状态/备份
+     * （visual_editor/ 及 imported_backup 里的旧脚本）、打包配置（android-build.json 等）和运行缓存。
+     */
+    fun filterPureTree(nodes: List<FileNode>, rootPath: String): List<FileNode> {
+        fun relOf(n: FileNode): String {
+            val p = n.path.replace('\\', '/')
+            val r = rootPath.replace('\\', '/').trimEnd('/')
+            return if (p.isNotBlank() && p.startsWith("$r/")) p.removePrefix("$r/") else n.name
+        }
+        fun walk(list: List<FileNode>): List<FileNode> = list.mapNotNull { n ->
+            val rel = relOf(n)
+            if (n.isDirectory) {
+                val isTop = !rel.contains('/')
+                if (n.name in PURE_HIDDEN_DIR_NAMES || (isTop && n.name in setOf(".git", ".gradle", ".idea"))) null
+                else n.copy(children = walk(n.children))
+            } else {
+                val lower = n.name.lowercase()
+                val isTop = !rel.contains('/')
+                when {
+                    PURE_HIDDEN_EXTS.any { lower.endsWith(it) } -> null
+                    isTop && n.name in PURE_HIDDEN_ROOT_FILES -> null
+                    else -> n
+                }
+            }
+        }
+        return walk(nodes)
+    }
+
     /** 解析 Ren'Py 脚本大纲：label / screen / menu / transform / style / define / default / image / python。 */
     fun outline(text: String): List<RpyOutlineEntry> {
         val out = mutableListOf<RpyOutlineEntry>()

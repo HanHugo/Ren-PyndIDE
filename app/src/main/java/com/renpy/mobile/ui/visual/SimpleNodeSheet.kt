@@ -1,6 +1,7 @@
 package com.renpy.mobile.ui.visual
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +68,8 @@ fun SimpleNodeSheet(
     onOpenStage: () -> Unit,
     onDeleteNode: () -> Unit,
     onDismiss: () -> Unit,
+    onPickFromGallery: ((VisualNodeType) -> Unit)? = null,
+    screenNames: List<String> = emptyList(),
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -120,6 +123,8 @@ fun SimpleNodeSheet(
             SimpleFields(
                 node = node, graph = graph, ui = ui, editorState = editorState,
                 imageNames = imageNames, audioPaths = audioPaths,
+                onPickFromGallery = onPickFromGallery,
+                screenNames = screenNames,
             )
         }
     }
@@ -212,6 +217,8 @@ private fun SimpleFields(
     editorState: VisualEditorState,
     imageNames: List<String>,
     audioPaths: List<String>,
+    onPickFromGallery: ((VisualNodeType) -> Unit)? = null,
+    screenNames: List<String> = emptyList(),
 ) {
     val chars = ui.project.characters
     val graphOptions = ui.project.graphs.map { it.label to editorState.displayNameOf(it) }
@@ -304,6 +311,12 @@ private fun SimpleFields(
                 options = (imageNames + listOf(node.imageName).filter { it.isNotBlank() }).distinct().map { it to it },
                 onSelect = { v -> fieldUpdate { it.copy(imageName = v) } },
             )
+            if (onPickFromGallery != null) {
+                OutlinedButton(
+                    onClick = { onPickFromGallery(VisualNodeType.SCENE) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                ) { Text("从相册选一张并导入工程") }
+            }
             OutlinedTextField(
                 value = node.imageName,
                 onValueChange = { v -> fieldUpdate { it.copy(imageName = v) } },
@@ -328,6 +341,12 @@ private fun SimpleFields(
                 options = (imageNames + listOf(node.imageName).filter { it.isNotBlank() }).distinct().map { it to it },
                 onSelect = { v -> fieldUpdate { it.copy(imageName = v) } },
             )
+            if (onPickFromGallery != null) {
+                OutlinedButton(
+                    onClick = { onPickFromGallery(VisualNodeType.SHOW) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                ) { Text("从相册选一张并导入工程") }
+            }
             OutlinedTextField(
                 value = node.imageName,
                 onValueChange = { v -> fieldUpdate { it.copy(imageName = v) } },
@@ -448,6 +467,47 @@ private fun SimpleFields(
             )
         }
 
+        node.type == VisualNodeType.SCREEN -> {
+            Text("打开一个界面（Screen）", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilterChip(selected = node.screenMode == "call", onClick = { fieldUpdate { it.copy(screenMode = "call") } }, label = { Text("打开并等玩家操作完") })
+                FilterChip(selected = node.screenMode == "show", onClick = { fieldUpdate { it.copy(screenMode = "show") } }, label = { Text("只显示不暂停") })
+                FilterChip(selected = node.screenMode == "hide", onClick = { fieldUpdate { it.copy(screenMode = "hide") } }, label = { Text("关闭这个界面") })
+            }
+            if (screenNames.isNotEmpty()) {
+                SheetDropdown(
+                    label = "从工程已有界面中选",
+                    current = node.screenName.ifBlank { "点击选择界面" },
+                    options = screenNames.map { it to it },
+                    onSelect = { v -> fieldUpdate { it.copy(screenName = v) } },
+                )
+            }
+            OutlinedTextField(
+                value = node.screenName,
+                onValueChange = { v -> fieldUpdate { it.copy(screenName = v.trim()) } },
+                label = { Text("界面英文名称（screen 名，如 main_menu）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val sArgs = node.extra["screenArgs"] as? String ?: ""
+            OutlinedTextField(
+                value = sArgs,
+                onValueChange = { v -> fieldUpdate { it.copy(extra = it.extra + ("screenArgs" to v.trim())) } },
+                label = { Text("传给界面的参数（可留空）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                "提示：界面里有哪些按钮和画面，是由项目 .rpy 里对应的 screen ${node.screenName.ifBlank { "名字" }}: 代码块决定的。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+
         node.type == VisualNodeType.RETURN -> {
             Text("这张卡片表示「本段剧情到此结束返回」，不需要填东西。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -538,5 +598,6 @@ private fun simpleNodeTitle(node: VisualNode): String = when {
     node.type == VisualNodeType.PAUSE -> "等待几秒"
     node.type == VisualNodeType.COMMENT -> "文字备注"
     node.type == VisualNodeType.RETURN -> "本段结束"
+    node.type == VisualNodeType.SCREEN -> "打开界面"
     else -> nodeTypeLabel(node.type)
 }

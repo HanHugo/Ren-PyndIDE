@@ -148,6 +148,22 @@ class VisualEditorState(initial: VisualProject) {
         return graphId
     }
 
+    /** 登记从相册导入的图片（写入 project.images，导出显式 image 定义供 Ren'Py 与舞台识别）。 */
+    fun registerImportedImage(imageName: String, relativeGamePath: String) {
+        pushUndo()
+        _state.update { s ->
+            val imgs = s.project.images
+            val next = if (imgs.any { it.name == imageName }) {
+                imgs.map { if (it.name == imageName) it.copy(path = relativeGamePath) else it }
+            } else {
+                imgs + com.renpy.mobile.core.visual.VisualImageDef(
+                    id = uniqueId("img"), name = imageName, path = relativeGamePath,
+                )
+            }
+            s.copy(project = s.project.copy(images = next), dirty = true)
+        }
+    }
+
     fun renameGraphLabel(graphId: String, label: String) {
         pushUndo()
         mutateGraph(graphId) { it.copy(label = label) }
@@ -801,6 +817,7 @@ class VisualEditorState(initial: VisualProject) {
             VisualNodeType.PAUSE -> base.copy(expression = "1.0")
             VisualNodeType.COMMENT -> base.copy(text = "注释")
             VisualNodeType.PYTHON -> base.copy(text = "\$ pass")
+            VisualNodeType.SCREEN -> base.copy(screenName = "my_screen", screenMode = "call")
             else -> base
         }
     }
@@ -839,6 +856,7 @@ class VisualEditorState(initial: VisualProject) {
                 gameDir.walkTopDown()
                     .filter { it.isFile && it.extension.equals("rpy", ignoreCase = true) }
                     .filterNot { it.path.replace('\\', '/').contains("/ve_generated/") }
+                    .filterNot { it.path.replace('\\', '/').contains("/cache/") }
                     .sortedBy { it.path }
                     .associate { f ->
                         val rel = f.relativeTo(gameDir).path.replace('\\', '/')
