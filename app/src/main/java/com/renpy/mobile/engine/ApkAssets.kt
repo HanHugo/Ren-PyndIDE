@@ -79,7 +79,7 @@ object ApkAssets {
                 keyAlias = str("keyAlias").ifEmpty { "android" },
                 storePassword = passwords.storePassword.ifEmpty { "android" },
                 keyPassword = passwords.keyPassword.ifEmpty { "android" },
-                buildMode = if (str("buildMode") == "debug") "debug" else "release",
+                buildMode = "release",
                 live2dEnabled = (obj["live2dEnabled"] as? Boolean) ?: false,
             )
         } catch (e: Exception) {

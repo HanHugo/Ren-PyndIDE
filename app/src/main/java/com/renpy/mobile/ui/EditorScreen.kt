@@ -93,6 +93,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import com.renpy.mobile.i18n.t
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.renpy.mobile.core.project.TreeRefreshPolicy
 
 /**
  * 编辑器主界面骨架（Expressive）+ 真实文件系统。
@@ -142,7 +146,43 @@ fun EditorScreen(
 
     // ── 真实文件系统状态 ──
     var treeVersion by remember { mutableIntStateOf(0) }
-    val tree = remember(project.path, treeVersion) { ProjectManager.projectTree(project) }
+    var tree by remember(project.path) { mutableStateOf<List<FileNode>>(emptyList()) }
+    // 触发式刷新（AI/树内操作/保存/回前台/切回文件树 pane 时 treeVersion 自增）：IO 线程重建树
+    LaunchedEffect(project.path, treeVersion) {
+        val fresh = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching { ProjectManager.projectTree(project) }.getOrDefault(emptyList())
+        }
+        tree = fresh
+    }
+    // 后台轻量指纹轮询（2 秒一次，IO 线程扫元数据，仅在有变化时才更新 Compose 状态）：
+    // 覆盖 AI 写文件、终端改盘、外部编辑器保存等不会触发 treeVersion 的场景。
+    LaunchedEffect(project.path) {
+        var lastSig = Long.MIN_VALUE
+        while (true) {
+            val pair = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching {
+                    val nodes = ProjectManager.projectTree(project)
+                    Pair(TreeRefreshPolicy.signature(nodes), nodes)
+                }.getOrNull()
+            }
+            if (pair != null && (lastSig == Long.MIN_VALUE || pair.first != lastSig)) {
+                lastSig = pair.first
+                tree = pair.second
+            }
+            kotlinx.coroutines.delay(2000)
+        }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, project.path) {
+        val obs = LifecycleEventObserver { _, ev ->
+            if (ev == Lifecycle.Event.ON_RESUME) treeVersion++
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    LaunchedEffect(sidePane) {
+        if (sidePane == 0) treeVersion++
+    }
     // 订阅微内核事件总线：扩展安装/启停/卸载后文件树自动刷新，无需重进编辑器
     DisposableEffect(project.path) {
         val sub = com.renpy.mobile.kernel.RenPyKernel.get().events.subscribe(
@@ -338,6 +378,7 @@ fun EditorScreen(
         // 以下回写 Compose 状态与日志在主线程执行
         return when (val w = outcome) {
             is WriteOutcome.Written -> {
+                        treeVersion++
                 val i = tabs.indexOfFirst { it.path == tab.path }
                 if (i >= 0) {
                     val cur = tabs[i]
@@ -562,6 +603,7 @@ fun EditorScreen(
                     )
                     HorizontalDivider()
                     Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                        EnterBox(modifier = Modifier.fillMaxSize()) {
                         ProjectTree(
                             project = project,
                             nodes = tree,
@@ -569,6 +611,7 @@ fun EditorScreen(
                             onFileClick = { openFile(it) },
                             onTreeChanged = { treeVersion++ },
                         )
+                        }
                     }
                 }
                 // ── AI 助手 pane（progress=1 可见）——常驻，状态不丢失 ──

@@ -140,7 +140,7 @@ class AgentLoop(
         private val READ_ONLY_NATIVE = setOf(
             AiNativeTools.READ_FILE, AiNativeTools.LIST_FILES, AiNativeTools.BUILD_LOG,
             AiNativeTools.LIST_ATTACHMENTS, AiNativeTools.BROWSE, AiNativeTools.WEB_SEARCH,
-            AiNativeTools.GAME_DEBUG_INFO, AiNativeTools.VISUAL_INFO, AiNativeTools.VISUAL_PARSE,
+            AiNativeTools.VISUAL_INFO, AiNativeTools.VISUAL_PARSE,
             AiNativeTools.FILE_INFO, AiNativeTools.SEARCH_FILES,
         )
 
@@ -166,7 +166,7 @@ class AgentLoop(
 -【原生 IDE 工具，直接用】你默认就拥有这些能力，无需先调用 load_tool_group：
   · ide_write_file：一次性创建或完整覆盖写任意 .rpy/.py/.txt 文件——写完整脚本优先用它，不要逐条 add_say/add_label 微改；
   · ide_read_file / ide_list_files / ide_delete_file：读文件、列目录、删除文件；
-  · ide_compile：编译项目验证改动；ide_build_log：查看编译/打包日志排错；
+  · ide_compile：编译项目验证改动；ide_build_log：查看编译/打包日志排错；若确认某报错是引擎编译期无害噪音，可用 ide_ignore_compile_error 添加忽略规则；
   · ide_build_apk：直接打包已签名 APK（打包较耗时，调用前先对用户说「请耐心等待大约 30 秒」）；ide_terminal：在内置 Termux 执行 shell 命令。【重要】打包的包名/名称/版本一律读项目已保存配置，ide_build_apk 不接受也不允许传这些参数；绝不要自作主张改包名——包名是游戏的唯一身份，随意改动会导致无法覆盖安装。只有当用户明确说「把包名改成 xxx」时才调用 ide_set_build_config 修改。
   · ide_list_attachments：列出本轮用户发的图片/音频/文件（拿 index）；ide_import_attachment：按 index 或 name 把附件重命名后复制进项目（如 game/images/bg.png、game/audio/bgm.mp3）。用户发来素材要你放进游戏时用这两个，不要说你拿不到用户发的文件。
   · ide_set_build_config：改游戏名称/版本/包名/图标/加载图（只传要改的字段；图标可用 icon_attachment=附件序号 直接把用户发的图设为图标）。【包名铁律】只有在用户明确要求换包名时才传 package_name，其余任何情况（包括打包、调试、修复、示例）都绝不要碰这个字段——不要给它"顺手"填默认值或猜一个。改完再 ide_build_apk 生效。
@@ -174,7 +174,6 @@ class AgentLoop(
   · ide_draw_image：用代码画图生成 PNG——html 模式（默认、最推荐）写完整 HTML+CSS 用 WebView 渲染，可画渐变/阴影/圆角/排版/表格/SVG，表现力最强；pix 模式用渐变背景+几何图形+文字指令（无需依赖最稳）；code 模式写 Python+Pillow 经 Termux 执行。用户要背景图/标题图/海报/立绘底图时，用 html 模式写 HTML 生成，再用 ide_set_build_config 设为图标或写进 rpy 引用。
   · ide_generate_audio：生成音频——synth 模式用音符序列合成 BGM/音效（无需依赖），tts 模式用开源 espeak-ng/Piper 把文字转语音做角色配音（需设备装 TTS）。用户要音乐/音效/配音时用，生成后在 rpy 里引用。
   · ide_web_search / ide_browse：联网能力（纯后台静默抓取，不打开任何浏览器窗口）——ide_web_search 搜关键词拿标题/链接/摘要，ide_browse 直接读取网页正文文本。用户问最新资料/官方文档/不确定的事实时，先联网搜索查证再回答；需要用户亲自浏览网页时把链接写在回复里（用户点击会用系统浏览器打开），不要试图打开应用内浏览器。
-  · ide_game_debug_info / ide_game_debug_write：【免重打包热修调试专用】debug 模式打包的游戏内置 DebugGameProvider，暴露其私有 game 目录。用户要你「不重新打包就修 bug / 直接改已安装游戏的脚本 / 热更新」时：先 ide_game_debug_info 确认 debugMode=true，再用 ide_game_debug_write(path, content) 把 .rpy 直接写进游戏私有 game 目录，游戏下次启动即生效。若 debugMode=false，先提示用户：需 ide_set_build_config(build_mode="debug") 后 ide_build_apk 重新打包安装一次（普通 release 游戏没有这个能力）。
   · ide_visual_info / ide_visual_gen / ide_visual_parse：【节点式可视化脚本能力，基于 NeMoWister 开源内核 MIT】ide_visual_gen 用「场景→节点」结构生成 .rpy（自带角色定义/场景/对白/菜单/跳转/背景/立绘/音乐），比手写更不易错，用户说「用节点/可视化方式写剧情、快速搭剧情骨架」时优先用它；节点 type 可用值先 ide_visual_info 查（也支持中文别名：对白/旁白/背景/立绘/音乐/音效/标签/跳转/菜单/暂停/返回/注释）。ide_visual_parse 把现有 .rpy 解析成节点 JSON（含识别率、未识别行、缺失资源），用于理解脚本结构/统计节点。生成后 ide_compile 验证。
   · ide_preview_game：【真实游戏画面预览】用户说「预览游戏/跑起来看看/给我看画面/看效果」时用——它会先自动编译，再在独立进程里用真正的 Ren'Py 引擎把游戏跑起来，弹出可交互的游戏窗口（能点击/选择/看动画转场，100% 真实画面，不是示意图）。写完或改完脚本想验证效果时主动调用它，不要只说「你可以点运行按钮」。仅 arm64 且已装 SDK 时可用；窗口关闭即结束预览。
   用户要你「写一个角色/一整段剧情/某个 screen」时，直接用 ide_write_file 写完整文件，再 ide_compile 验证；编译报错就 ide_build_log 查日志自行修复（常规编码自修无需每步停下问用户，但安全审批被拒绝时不得绕过）。

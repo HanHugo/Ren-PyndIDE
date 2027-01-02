@@ -74,6 +74,8 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import com.renpy.mobile.i18n.t
 import com.renpy.mobile.ui.theme.roundedShape
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 
 /**
  * 打包面板：把 Ren'Py 游戏打成 Android APK。
@@ -391,6 +393,7 @@ fun LogBox(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize(animationSpec = tween(200))
             .background(MaterialTheme.colorScheme.surfaceContainerLow, roundedShape(8.dp)),
     ) {
         Row(

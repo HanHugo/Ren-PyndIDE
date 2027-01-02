@@ -135,9 +135,11 @@ object ApkBuilder {
         val runTag = System.currentTimeMillis().toString(36).uppercase()
         val work = workDir(context).apply { mkdirs() }
         val logFile = File(work, "build.log")
+        val buildT0 = System.currentTimeMillis()
         val runHeader = "[build] runTag=$runTag builder=0.6.0.8"
         logFile.writeText(runHeader + "\n")
         onLog(runHeader)
+        onLog("[apk] 任务启动：${config.appName} v${config.version}（${config.packageName}），屏幕方向=${config.orientation}，签名方式=${if (config.signingMode == "custom") "自定义密钥" else "自动默认密钥"}")
 
         fun earlyFail(msg: String): BuildResult {
             onLog(msg)
@@ -172,6 +174,7 @@ object ApkBuilder {
             val cached = ApkCache.hit(project, fp)
             if (cached != null) {
                 onProgress(Stage.PREPARE, 50)
+                onLog("[apk] 缓存指纹 ${fp.toString().take(12)} 完全一致，命中打包缓存，跳过 Gradle 构建")
                 onLog(t("打包配置与游戏内容均未变化，使用缓存 APK，跳过 Gradle 构建"))
                 onProgress(Stage.FINISH, 100)
                 onLog(t("打包完成（缓存）：{0}（{1} MB）", cached.name, cached.length() / 1024 / 1024))
@@ -209,15 +212,20 @@ object ApkBuilder {
 
             onProgress(Stage.PREPARE, 5)
             onLog(t("打包目录：{0}", work.absolutePath))
+            onLog("[apk] 环境路径：JAVA_HOME=${BuildToolchainInstaller.javaHome()}，ANDROID_SDK=${BuildToolchainInstaller.androidSdkDir().absolutePath}，RAPT=${raptBase.absolutePath}")
 
             // ── 1) 组装 distribution ──
             onProgress(Stage.DISTRIBUTION, 15)
+            val distT0 = System.currentTimeMillis()
+            onLog("[apk] 开始复制游戏脚本、Ren'Py 运行时与 Python 标准库到构建分发目录…")
             assembleDistribution(sdkBase, project, dist, onLog)
+            val distBytes = runCatching { dist.walkTopDown().filter { it.isFile }.sumOf { it.length() } }.getOrDefault(0L)
+            onLog("[apk] 分发目录组装完成：%.1f MB，耗时 %.1f 秒".format(distBytes / 1048576.0, (System.currentTimeMillis() - distT0) / 1000.0))
 
             // ── 1b) 写入图标/启动图资源：无论是否自选图标都生成齐 15 个密度 PNG，
             // 否则 RAPT 原型 mipmap-anydpi-v26/icon.xml 引用的 icon_background/icon_foreground 会缺失导致 AAPT2 链接失败。 ──
             onLog(t("正在生成各密度应用图标" + (if (config.iconPath.isNotEmpty()) "与启动图…" else "（默认图标）…")))
-            onLog("图标管线标识：direct-res-v7（15 张预生成 PNG 直写工程 mipmap 目录并双重自检）")
+            onLog("[apk] 写入 15 个密度的 mipmap 图标资源（避免 AAPT2 链接缺资源）")
             ApkAssets.applyToDistribution(
                 ApkAssets.Config(iconPath = config.iconPath, splashPath = config.splashPath),
                 dist,
@@ -314,7 +322,8 @@ object ApkBuilder {
             )
             val scriptFile = File(work, "run_build.py")
             scriptFile.writeText(script)
-            onLog(t("已生成打包驱动脚本"))
+            onLog(t("已生成打包驱动脚本") + "（${scriptFile.length()} 字节）")
+            onLog("[apk] android.jar=${androidJarAsset.absolutePath}（${androidJarAsset.length() / 1024} KB），build-tools骨架=${buildToolsSkeleton.absolutePath}（${buildToolsSkeleton.length() / 1024} KB）")
 
             // 清理上次异常退出或进程重启留下的打包进程记录树（按 starttime 校验，不误杀无关进程）
             ProcessPidRegistry.killRecordedTree(File(workDir(context), BUILD_PID_FILE))
@@ -356,6 +365,17 @@ object ApkBuilder {
                 // 打包成功：写入缓存，下次配置/内容不变即可秒级复用
                 val cacheApk = ApkCache.save(project, fp, apk)
                 if (cacheApk != null) onLog(t("已写入打包缓存，下次无变化可直接复用"))
+                val apkSha = runCatching {
+                    val md = java.security.MessageDigest.getInstance("SHA-256")
+                    apk.inputStream().use { ins ->
+                        val buf = ByteArray(65536)
+                        while (true) { val n = ins.read(buf); if (n <= 0) break; md.update(buf, 0, n) }
+                    }
+                    md.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+                }.getOrDefault("")
+                onLog("[apk] APK 校验信息：大小 %.2f MB（${apk.length()} 字节），SHA-256=${apkSha.take(16)}…".format(apk.length() / 1048576.0))
+                onLog("[apk] 产物绝对路径：${apk.absolutePath}")
+                onLog("[apk] 本次完整打包总耗时 %.1f 秒".format((System.currentTimeMillis() - buildT0) / 1000.0))
                 onLog(t("打包成功：{0}（{1} MB）", apk.name, apk.length() / 1024 / 1024))
                 BuildResult(true, t("打包成功：{0}", apk.name), apk.absolutePath)
             } else {
@@ -731,8 +751,8 @@ public class DebugGameProvider extends DocumentsProvider {
 
         // debug 模式：把生成的 DebugGameProvider.java 以 base64 注入驱动脚本，
         // 由 _patch_gradle 在工程生成后写入 src/main/java 并改 AndroidManifest。
-        val debugMode = config.buildMode == "debug"
-        val debugProviderB64 = if (debugMode)
+        val debugMode = false // debug 热更新已移除：不再注入 DebugGameProvider
+        val debugProviderB64 = if (debugMode) // 恒空字符串，禁用注入
             Base64.encodeToString(debugProviderJava(config.packageName).toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         else ""
 
@@ -742,7 +762,7 @@ public class DebugGameProvider extends DocumentsProvider {
 import os, sys, subprocess, time, shutil, glob
 
 def log(msg):
-    print("[apk] " + str(msg), flush=True)
+    print("[apk] " + time.strftime("%H:%M:%S") + "  " + str(msg), flush=True)
 
 RAPT        = __RAPT__
 DIST        = __DIST__
@@ -1035,8 +1055,10 @@ class BuilderInterface(riface.Interface):
             except OSError:
                 pass
             args = [TERMUX_SH, gpath] + args[1:]
-        log("RUN " + " ".join(args)[:200])
+        _tr = time.time()
+        log("执行构建子命令：" + " ".join(args)[:240])
         subprocess.check_call(args, cwd=plat.RAPT_PATH)
+        log("子命令完成，耗时 %.1f 秒" % (time.time() - _tr))
     def _patch_gradle(self):
         proj = plat.path("project")
         # ===== debug 模式：注入 DebugGameProvider =====
@@ -1284,13 +1306,23 @@ else:
         if os.path.isfile(stale):
             os.remove(stale)
 
+_t_script_end = time.time()
+log("构建配置汇总：包名=" + GAME_PKG + "  版本=" + VERSION + "  签名=" + ("自定义密钥" if CUSTOM_SIGN else "默认自动密钥") + "  Live2D=" + str(LIVE2D_ENABLED))
+for _lbl, _p in (("android.jar", ANDROID_JAR), ("build-tools包", BUILDTOOLS), ("platform元数据", PLATFORM_META)):
+    log("组件体积：%s = %.2f MB (%s)" % (_lbl, os.path.getsize(_p)/1048576.0, _p))
+log("工具链路径：JAVA_HOME=" + JAVA_HOME + "  ANDROID_SDK=" + ANDROID_SDK)
 log("STAGE=BUILD")
+log("开始调用 RAPT 打包引擎 rbuild.build（Gradle assembleRelease，含资源编译/dex合并/签名）…")
+_t_rapt = time.time()
 rbuild.build(iface, DIST, BASE, install=False, bundle=False, launch=False, version=VERSION)
+log("RAPT/Gradle 打包引擎执行完成，耗时 %.1f 秒" % (time.time() - _t_rapt))
 
 apk_dir = plat.path("project/app/build/outputs/apk/release")
 for a in glob.glob(os.path.join(apk_dir, "*.apk")):
-    shutil.copy(a, os.path.join(APKOUT, os.path.basename(a)))
-    log("APK " + os.path.join(APKOUT, os.path.basename(a)))
+    _outp = os.path.join(APKOUT, os.path.basename(a))
+    shutil.copy(a, _outp)
+    log("APK 已输出：" + _outp + "（%.2f MB）" % (os.path.getsize(_outp)/1048576.0))
+log("驱动脚本全部阶段结束")
 log("DONE")
 """.trimIndent()
             .replace("__RAPT__", pyq(raptBase.absolutePath))
@@ -1370,7 +1402,8 @@ log("DONE")
                     fresh.lineSequence().forEach { line: String ->
                         val l = line.trim()
                         if (l.isBlank()) return@forEach
-                        if (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]") || BuildErrorParser.isBuildErrorLine(l)) onLog(l.take(400))
+                        if (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]") || l.startsWith("> Task ") ||
+                            l.startsWith("BUILD SUCCESSFUL") || l.startsWith("BUILD FAILED") || BuildErrorParser.isBuildErrorLine(l)) onLog(l.take(400))
                         when {
                             l.contains("STAGE=CONFIGURE", true) -> { pct = 55; onProgress(Stage.GENERATE_PROJECT, 55) }
                             l.contains("STAGE=BUILD", true) -> { pct = 70; onProgress(Stage.BUILD_APK, 70) }
@@ -1385,7 +1418,8 @@ log("DONE")
             if (finalText.length > lastLen) {
                 finalText.substring(lastLen).lineSequence().forEach { line: String ->
                     val l = line.trim()
-                    if (l.isNotBlank() && (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]") || BuildErrorParser.isBuildErrorLine(l))) onLog(l.take(400))
+                    if (l.isNotBlank() && (COMPILE_LINE.containsMatchIn(l) || l.startsWith("[apk]") || l.startsWith("> Task ") ||
+                        l.startsWith("BUILD SUCCESSFUL") || l.startsWith("BUILD FAILED") || BuildErrorParser.isBuildErrorLine(l))) onLog(l.take(400))
                 }
             }
             res

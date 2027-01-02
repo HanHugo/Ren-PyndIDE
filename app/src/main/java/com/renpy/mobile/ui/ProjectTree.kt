@@ -75,6 +75,10 @@ import com.renpy.mobile.ui.theme.reduceMotion
 import java.io.File
 import com.renpy.mobile.i18n.t
 import com.renpy.mobile.ui.theme.roundedShape
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.animation.animateContentSize
+import androidx.compose.material3.IconButton
 
 /** 拍平后的可见节点：携带缩进层级。 */
 private data class VisibleNode(val node: FileNode, val depth: Int, val path: String)
@@ -111,19 +115,23 @@ fun ProjectTree(
     var nameDialog by remember { mutableStateOf<NameRequest?>(null) }
     var deleteTarget by remember { mutableStateOf<FileNode?>(null) }
 
-    // 默认展开第一层目录
-    remember(nodes) {
-        expanded.clear()
-        fun seed(list: List<FileNode>, depth: Int, prefix: String) {
-            list.forEach { n ->
-                val path = "$prefix/${n.name}"
-                if (n.isDirectory && depth < 1) {
-                    expanded.add(path)
-                    seed(n.children, depth + 1, path)
+    // 仅切换项目后首次拿到数据时默认展开第一层目录；后续刷新保留用户手动展开的子目录，不再全部折叠回去
+    var seededProject by remember(project.path) { mutableStateOf("") }
+    LaunchedEffect(project.path, nodes) {
+        if (seededProject != project.path && nodes.isNotEmpty()) {
+            expanded.clear()
+            fun seed(list: List<FileNode>, depth: Int, prefix: String) {
+                list.forEach { n ->
+                    val path = "$prefix/${n.name}"
+                    if (n.isDirectory && depth < 1) {
+                        expanded.add(path)
+                        seed(n.children, depth + 1, path)
+                    }
                 }
             }
+            seed(nodes, 0, "")
+            seededProject = project.path
         }
-        seed(nodes, 0, "")
     }
 
     // 系统文件选择器：图片 / 音频
@@ -192,8 +200,15 @@ fun ProjectTree(
                         if (rel.startsWith("visual_editor") || rel.contains("/visual_editor")) currentDir = project.path
                     }
                 },
-                label = { Text(if (pureMode) t("纯净文件树 · 已开启") else t("纯净文件树 · 已关闭"), style = MaterialTheme.typography.labelMedium) },
+                label = { Text(if (pureMode) t("纯净模式") else t("全部文件"), style = MaterialTheme.typography.labelMedium) },
             )
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { onTreeChanged() }, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    Icons.Filled.Refresh, contentDescription = t("刷新文件树"),
+                    modifier = Modifier.size(19.dp), tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
 
         // ── 顶部操作栏（固定不随文件行横滚，自身可横滑） ──
@@ -236,7 +251,8 @@ fun ProjectTree(
             val contentWidth = maxOf(viewportWidth.value, maxContentDp).dp
 
             Box(modifier = Modifier.fillMaxSize().horizontalScroll(treeHScroll)) {
-                Column(modifier = Modifier.width(contentWidth).verticalScroll(treeVScroll).padding(vertical = 4.dp)) {
+                Column(modifier = Modifier.width(contentWidth).verticalScroll(treeVScroll)
+                    .animateContentSize(animationSpec = tween(220)).padding(vertical = 4.dp)) {
                         visible.forEach { item ->
                             TreeRow(
                                 item = item,

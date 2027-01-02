@@ -95,6 +95,8 @@ import kotlinx.coroutines.withContext
 import com.renpy.mobile.i18n.t
 import java.io.File
 import com.renpy.mobile.ui.theme.roundedShape
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 
 /**
  * 独立打包界面（全屏，经导航栈跳转进入）。
@@ -136,8 +138,6 @@ fun BuildScreen(
     var keyAlias by remember(project.path) { mutableStateOf(saved.keyAlias.ifEmpty { "android" }) }
     var storePassword by remember(project.path) { mutableStateOf(saved.storePassword.ifEmpty { "android" }) }
     var keyPassword by remember(project.path) { mutableStateOf(saved.keyPassword.ifEmpty { "android" }) }
-    // 构建模式：debug 会给游戏注入 DocumentsProvider，AI 可免重打包直接改私有 game 目录脚本。
-    var buildMode by remember(project.path) { mutableStateOf(if (saved.buildMode == "debug") "debug" else "release") }
     var showGenKeyDialog by remember { mutableStateOf(false) }
     var showPickPublicKeyDialog by remember { mutableStateOf(false) }
 
@@ -264,7 +264,7 @@ fun BuildScreen(
         keyAlias = keyAlias,
         storePassword = storePassword,
         keyPassword = keyPassword,
-        buildMode = buildMode,
+        buildMode = "release",
         live2dEnabled = live2d,
     )
 
@@ -285,7 +285,7 @@ fun BuildScreen(
         ApkAssets.save(project.path, ApkAssets.Config(
             appName.trim(), packageName.trim(), version.trim().ifEmpty { "1.0" },
             orientation, iconPath, splashPath,
-            signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
+            signingMode, keystorePath, keyAlias, storePassword, keyPassword, "release",
             live2dEnabled = live2d,
         ))
         stage = t("准备中…")
@@ -315,7 +315,7 @@ fun BuildScreen(
             // 立即持久化，避免选了图还没保存就退出
             ApkAssets.save(project.path, ApkAssets.Config(
                 appName, packageName, version, orientation, iconPath, splashPath,
-                signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
+                signingMode, keystorePath, keyAlias, storePassword, keyPassword, "release",
                 live2dEnabled = live2dEnabled && live2dInstalled,
             ))
             withContext(Dispatchers.Main) {
@@ -337,7 +337,7 @@ fun BuildScreen(
                 // 尝试从文件名猜别名提示，默认 android
                 ApkAssets.save(project.path, ApkAssets.Config(
                     appName, packageName, version, orientation, iconPath, splashPath,
-                    signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
+                    signingMode, keystorePath, keyAlias, storePassword, keyPassword, "release",
                     live2dEnabled = live2dEnabled && live2dInstalled,
                 ))
                 withContext(Dispatchers.Main) {
@@ -437,7 +437,7 @@ fun BuildScreen(
                     value = packageName, onValueChange = { packageName = it },
                     label = { Text(t("包名")) }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                     isError = !validPackage(packageName),
-                    supportingText = if (!validPackage(packageName)) ({ Text(t("需含点，且每段以字母开头，仅字母/数字/下划线")) }) else null,
+                    supportingText = if (!validPackage(packageName)) ({ Text(t("格式示例：com.example.game")) }) else null,
                 )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
@@ -459,34 +459,6 @@ fun BuildScreen(
                 }
             }
 
-            // ── 构建模式：debug 注入 DocumentsProvider 供 AI 免重打包热修 ──
-            SectionLabel(t("构建模式"), Modifier.padding(start = 20.dp, top = 8.dp))
-            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilterChip(
-                        selected = buildMode == "release",
-                        onClick = { buildMode = "release" },
-                        label = { Text(t("Release（正式发布）")) },
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    FilterChip(
-                        selected = buildMode == "debug",
-                        onClick = { buildMode = "debug" },
-                        label = { Text(t("Debug（AI 热修）")) },
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    if (buildMode == "debug")
-                        t("Debug 模式会给游戏内置调试目录：AI 可直接把脚本写进游戏的私有 game 文件夹，改 bug 无需重新打包，游戏下次启动即生效。适合开发调试。")
-                    else
-                        t("Release 为标准正式包，不含调试能力。发布给玩家请用此模式。"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (buildMode == "debug") MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
             // ── Live2D Core 注入：默认关闭，只有已导入 Core 库才允许开启 ──
             SectionLabel(t("Live2D"), Modifier.padding(start = 20.dp, top = 8.dp))
             Row(
@@ -494,13 +466,13 @@ fun BuildScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(t("注入 Live2D Cubism Core 支持"), style = MaterialTheme.typography.bodyLarge)
+                    Text(t("Live2D Core"), style = MaterialTheme.typography.titleSmall)
                     Spacer(Modifier.height(2.dp))
                     Text(
                         if (live2dInstalled)
-                            t("已导入 Core 库（{0}），开启后随游戏 APK 打包", Live2dManager.installedAbis(context).joinToString("、"))
+                            t("已导入（{0}）", Live2dManager.installedAbis(context).joinToString("、"))
                         else
-                            t("未导入 Live2D Core 库。可在设置中导入 Cubism SDK 后开启，默认不注入。"),
+                            t("未导入 Core 库"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -516,12 +488,6 @@ fun BuildScreen(
             // ── 签名：默认密钥在公共目录；可自制 / 导入 / 选择已有密钥 ──
             SectionLabel(t("签名"), Modifier.padding(start = 20.dp, top = 8.dp))
             Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) {
-                Text(
-                    t("密钥保存在应用私有目录（本机加密保护），可在「设置 → GitHub 与密钥保险箱」加密备份到私有仓库。"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
                 // 模式切换
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(
@@ -617,7 +583,7 @@ fun BuildScreen(
                             }
                         }
                     } else {
-                        Text(t("尚未选择密钥，打包时会失败"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        Text(t("未选择密钥文件"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                     Spacer(Modifier.height(14.dp))
 
@@ -644,6 +610,19 @@ fun BuildScreen(
 
             Spacer(Modifier.height(8.dp))
 
+            val buildUiStateKey = when {
+                building -> "building"
+                lastFailureMsg.isNotBlank() -> "failure"
+                apkPath != null -> "success"
+                !bootstrapInstalled || !toolReady -> "install"
+                else -> "ready"
+            }
+            Crossfade(
+                targetState = buildUiStateKey,
+                animationSpec = tween(220),
+                modifier = Modifier.fillMaxWidth(),
+                label = "buildPanelState",
+            ) { _ ->
             when {
                 building -> {
                     Column(modifier = Modifier.padding(horizontal = 20.dp)) {
@@ -661,7 +640,7 @@ fun BuildScreen(
                             },
                             modifier = Modifier.fillMaxWidth().height(48.dp),
                         ) {
-                            Text(t("取消打包（终止全部子进程）"))
+                            Text(t("取消打包"))
                         }
                         Spacer(Modifier.height(24.dp))
                     }
@@ -829,6 +808,7 @@ fun BuildScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -861,7 +841,7 @@ fun BuildScreen(
                         keyPassword = spec.keyPassword
                         ApkAssets.save(project.path, ApkAssets.Config(
                             appName, packageName, version, orientation, iconPath, splashPath,
-                            signingMode, keystorePath, keyAlias, storePassword, keyPassword, buildMode,
+                            signingMode, keystorePath, keyAlias, storePassword, keyPassword, "release",
                             live2dEnabled = live2dEnabled && live2dInstalled,
                         ))
                         showGenKeyDialog = false

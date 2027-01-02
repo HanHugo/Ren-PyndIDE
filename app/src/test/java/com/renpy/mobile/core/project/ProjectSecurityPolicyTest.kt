@@ -84,7 +84,8 @@ class ProjectSecurityPolicyTest {
             assertEquals(storePass, loaded.storePassword)
             assertEquals(keyPass, loaded.keyPassword)
             assertEquals(cfg.keystorePath, loaded.keystorePath)
-            assertEquals("debug", loaded.buildMode)
+            // debug 热更新已下线：旧配置里的 debug 读取时统一归一化为 release
+            assertEquals("release", loaded.buildMode)
         } finally {
             dir.deleteRecursively()
         }

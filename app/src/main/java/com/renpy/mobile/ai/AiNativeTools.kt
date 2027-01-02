@@ -76,7 +76,7 @@ object AiNativeTools {
     val ALL = setOf(
         WRITE_FILE, READ_FILE, DELETE_FILE, LIST_FILES, COMPILE, BUILD_APK, BUILD_LOG, TERMINAL,
         LIST_ATTACHMENTS, IMPORT_ATTACHMENT, SET_BUILD_CONFIG, GAME_CARD, DRAW_IMAGE, GENERATE_AUDIO,
-        BROWSE, WEB_SEARCH, GAME_DEBUG_WRITE, GAME_DEBUG_INFO,
+        BROWSE, WEB_SEARCH,
         VISUAL_INFO, VISUAL_GEN, VISUAL_PARSE, PREVIEW_GAME,
         MOVE_FILE, COPY_FILE, MAKE_DIR, SEARCH_FILES, FILE_INFO, IGNORE_COMPILE_ERROR,
     )
@@ -154,7 +154,7 @@ object AiNativeTools {
                 "name" to str(t("按文件名匹配附件（与 index 二选一）")),
                 "target_path" to str(t("项目内目标相对路径，如 game/images/bg.png；目录自动创建")),
             ), listOf("target_path")),
-        fn(SET_BUILD_CONFIG, t("修改游戏的构建配置：应用名称、版本号、包名、图标、加载图、构建模式(debug/release)。只传要改的字段，未传的字段保持不变。图标/加载图可传项目内已有的图片路径（如 game/images/icon.png），也可用「本轮用户发的附件」：传 icon_attachment=序号 自动复制为图标。修改后打包即生效。切换构建模式会请求用户弹窗审批，除非用户明确要求，不要擅自改包名或构建模式。"),
+        fn(SET_BUILD_CONFIG, t("修改游戏的构建配置：应用名称、版本号、包名、图标、加载图。只传要改的字段，未传的字段保持不变。图标/加载图可传项目内已有的图片路径（如 game/images/icon.png），也可用「本轮用户发的附件」：传 icon_attachment=序号 自动复制为图标。修改后打包即生效。除非用户明确要求，不要擅自改包名。"),
             obj(
                 "app_name" to str(t("游戏显示名称，如「星夜物语」")),
                 "version" to str(t("版本号，如 1.2.0")),
@@ -163,7 +163,6 @@ object AiNativeTools {
                 "splash_path" to str(t("加载图（启动画面）的项目内相对路径")),
                 "icon_attachment" to num(t("用本轮用户发送的第 N 个图片附件作为图标（来自 ide_list_attachments 的 index），自动复制到 .apk-assets/icon.png")),
                 "splash_attachment" to num(t("用本轮用户发送的第 N 个图片附件作为加载图")),
-                "build_mode" to str(t("构建模式：debug 或 release。debug 会给游戏注入调试目录能力，让 AI 免重打包热修脚本；普通发布用 release。仅当用户明确要求 debug 时才传")),
             ), emptyList()),
         fn(GAME_CARD, t("向用户展示一张游戏卡片（显示图标、游戏名称、版本号、包名，带安装/分享按钮）。当用户问「游戏信息/当前配置/打包了吗」，或你想主动展示游戏成果时用。会读取当前构建配置与已打包的 APK；若尚未打包，卡片仍显示名称/版本/包名但无安装按钮。"),
             obj(), emptyList()),
@@ -199,13 +198,6 @@ object AiNativeTools {
                 "query" to str(t("搜索关键词")),
                 "limit" to num(t("返回条数，默认 6")),
             ), listOf("query")),
-        fn(GAME_DEBUG_INFO, t("查询当前游戏的调试模式状态：是否为 debug 构建、包名、debug provider 的 authority、游戏私有调试目录路径。修改游戏私有脚本前先调用它确认 debug 已开启。"),
-            obj(), emptyList()),
-        fn(GAME_DEBUG_WRITE, t("【debug 模式专用】直接把一个脚本写进「已安装游戏」的私有调试目录（filesDir/game），无需重新打包 APK——游戏下次启动即加载新脚本。用于不重打包热修 bug：先 ide_game_debug_info 确认 debug 已开启，再用本工具写 .rpy。注意：要用 debug 模式重新打一次包并安装，游戏里才会带这个能力；用户普通打包（release）的游戏不支持。"),
-            obj(
-                "path" to str(t("相对 game 目录的路径，如 script.rpy 或 patches/fix.rpy；目录自动创建")),
-                "content" to str(t("写入的完整脚本文本")),
-            ), listOf("path", "content")),
         fn(VISUAL_INFO, t("查询节点式可视化内核（NeMoWister core）是否可用，并列出全部可用节点类型。用它确认 ide_visual_gen 能生成哪些节点。"),
             obj(), emptyList()),
         fn(VISUAL_GEN, t("【节点式生成 .rpy】用「场景→节点」的结构化方式生成 Ren'Py 脚本，比手写更不易出错，自带角色定义、场景、对白、菜单、跳转、背景/立绘/音乐等。基于 NeMoWister 开源内核（MIT）。用户说「用节点/可视化方式写一段剧情/场景」或要快速搭剧情骨架时用。生成后可用 ide_compile 验证。节点 type 可用值见 ide_visual_info（也支持中文别名：对白/旁白/背景/立绘/音乐/音效/标签/跳转/菜单/暂停/返回/注释）。"),
@@ -310,8 +302,6 @@ object AiNativeTools {
             GENERATE_AUDIO -> AiMediaTools.generateAudio(context, projectPath, args)
             BROWSE -> AiBrowserTools.browse(args)
             WEB_SEARCH -> AiBrowserTools.webSearch(args)
-            GAME_DEBUG_INFO -> gameDebugInfo(context, projectPath)
-            GAME_DEBUG_WRITE -> gameDebugWriteGuarded(gateway, context, projectPath, args)
             VISUAL_INFO -> visualInfo(context)
             VISUAL_GEN -> visualGen(context, projectPath, args)
             VISUAL_PARSE -> visualParse(context, projectPath, args)
@@ -483,7 +473,7 @@ object AiNativeTools {
             keyAlias = saved.keyAlias.ifBlank { "android" },
             storePassword = saved.storePassword.ifBlank { "android" },
             keyPassword = saved.keyPassword.ifBlank { "android" },
-            buildMode = saved.buildMode.ifBlank { "release" },
+            buildMode = "release",
         )
         val logs = StringBuilder()
         val result = ApkBuilder.build(context, project, cfg,
@@ -650,16 +640,9 @@ object AiNativeTools {
         args: JSONObject,
         attachments: List<AiAttachment>,
     ): ToolOutcome {
-        val current = withContext(Dispatchers.IO) { ApkAssets.load(projectRoot).buildMode }
-        val requestedMode = args.optString("build_mode").trim().takeIf { it == "debug" || it == "release" }
-        val modeChanging = requestedMode != null && requestedMode != current
-        val actionType = if (modeChanging) ActionType.CHANGE_BUILD_MODE else ActionType.WRITE_FILE
-        val summary = if (modeChanging)
-            "AI 请求切换构建模式：$current → $requestedMode（debug 模式会向游戏注入私有目录调试服务）"
-        else "AI 请求修改游戏构建配置（名称/版本/包名/图标/加载图等）"
         return runThroughGateway(
-            gateway, projectRoot, actionType, File(projectRoot, "android-build.json").absolutePath,
-            summary, 60_000L,
+            gateway, projectRoot, ActionType.WRITE_FILE, File(projectRoot, "android-build.json").absolutePath,
+            "AI 请求修改游戏构建配置（名称/版本/包名/图标/加载图）", 60_000L,
         ) {
             setBuildConfig(context, projectRoot, args, attachments)
         }
@@ -678,7 +661,7 @@ object AiNativeTools {
             var packageName = cfg.packageName
             var iconPath = cfg.iconPath
             var splashPath = cfg.splashPath
-            var buildMode = cfg.buildMode
+            val buildMode = "release"
             val changes = mutableListOf<String>()
 
             if (args.has("app_name") && args.optString("app_name").isNotBlank()) {
@@ -692,12 +675,6 @@ object AiNativeTools {
                 if (!Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(pkg))
                     return ToolOutcome(false, "包名格式不合法", "invalid package name: $pkg（需小写字母/数字/点，至少两段，每段以小写字母开头）")
                 packageName = pkg; changes += "包名=$pkg"
-            }
-            if (args.has("build_mode") && args.optString("build_mode").isNotBlank()) {
-                val mode = args.optString("build_mode").trim()
-                if (mode != "debug" && mode != "release")
-                    return ToolOutcome(false, "构建模式不合法", "invalid build_mode: $mode（只能 debug 或 release）")
-                buildMode = mode; changes += "构建模式=$mode"
             }
 
             // 图标/加载图：优先附件，其次项目内路径
@@ -773,91 +750,11 @@ object AiNativeTools {
         return ToolOutcome(true, "游戏卡片信息已生成", detail)
     }
 
-    /** 查询 debug 模式状态，供 AI 在写私有脚本前确认游戏是否具备该能力。 */
-    private fun gameDebugInfo(context: Context, projectRoot: String): ToolOutcome {
-        val cfg = ApkAssets.load(projectRoot)
-        val debug = cfg.buildMode == "debug"
-        val pkg = cfg.packageName.ifBlank { "com.renpy.game" }
-        val authority = "$pkg.debuggame"
-        val detail = buildString {
-            appendLine("debugMode=$debug")
-            appendLine("packageName=$pkg")
-            appendLine("authority=$authority")
-            appendLine("privateDir=/data/data/$pkg/files/game")
-            if (debug) {
-                appendLine("已开启 debug 构建：可用 ide_game_debug_write 直接写脚本到游戏私有 game 目录，游戏下次启动即生效，无需重打包。")
-                appendLine("前提：设备上已安装用 debug 模式打包的同包名游戏；若未安装，先 ide_build_apk 打包并安装。")
-            } else {
-                appendLine("当前为 release 构建，游戏不含 DebugGameProvider。要启用免重打包热修：先 ide_set_build_config(build_mode=\"debug\")，再 ide_build_apk 打包安装一次。")
-            }
-        }
-        return ToolOutcome(true, if (debug) "debug 模式已开启" else "当前 release 模式", detail)
-    }
 
-    /**
-     * 通过 SAF 直接写脚本到已安装 debug 游戏的私有 game 目录，免重打包。
-     * documentId 为相对 game 目录的路径，ROOT_ID="game"；逐段确保父目录存在后写入。
-     */
-    private suspend fun gameDebugWriteGuarded(gateway: ToolGateway?, context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
-        return runThroughGateway(gateway, projectRoot, ActionType.WRITE_FILE, null,
-            "AI 请求热修已安装游戏私有目录脚本：${args.optString("path")}", 30_000L) {
-            gameDebugWrite(context, projectRoot, args)
-        }
-    }
 
-    private fun gameDebugWrite(context: Context, projectRoot: String, args: JSONObject): ToolOutcome {
-        val cfg = ApkAssets.load(projectRoot)
-        if (cfg.buildMode != "debug")
-            return ToolOutcome(false, "当前非 debug 模式",
-                "游戏不是 debug 构建，无法写私有目录。先 ide_set_build_config(build_mode=\"debug\") 并重新打包安装。")
-        val pkg = cfg.packageName.ifBlank { "com.renpy.game" }
-        val authority = "$pkg.debuggame"
-        val rel = args.optString("path").trim().trimStart('/')
-        if (rel.isBlank() || rel.split('/').any { it == ".." || it.isBlank() })
-            return ToolOutcome(false, "路径不合法", "path 不能为空，也不能包含空段或 ..")
-        val content = args.optString("content")
-        val cr = context.contentResolver
 
-        fun docExists(docId: String): Boolean = try {
-            cr.query(DocumentsContract.buildDocumentUri(authority, docId),
-                arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { it.count > 0 } ?: false
-        } catch (e: Exception) { false }
 
-        return try {
-            val parts = rel.split('/')
-            var parentDocId = "game" // Java provider 的 ROOT_ID
-            // 逐段确保父目录存在
-            for (seg in parts.dropLast(1)) {
-                val childDocId = if (parentDocId == "game") seg else "$parentDocId/$seg"
-                if (docExists(childDocId)) {
-                    parentDocId = childDocId
-                } else {
-                    val created = DocumentsContract.createDocument(cr,
-                        DocumentsContract.buildDocumentUri(authority, parentDocId),
-                        DocumentsContract.Document.MIME_TYPE_DIR, seg)
-                        ?: return ToolOutcome(false, "创建目录失败", "无法创建目录 $seg；请确认已安装 debug 游戏且 provider 可访问")
-                    parentDocId = DocumentsContract.getDocumentId(created)
-                }
-            }
-            val fileName = parts.last()
-            val fileDocId = if (parentDocId == "game") fileName else "$parentDocId/$fileName"
-            val target = if (docExists(fileDocId))
-                DocumentsContract.buildDocumentUri(authority, fileDocId)
-            else
-                DocumentsContract.createDocument(cr,
-                    DocumentsContract.buildDocumentUri(authority, parentDocId), "text/plain", fileName)
-                    ?: return ToolOutcome(false, "创建文件失败", "无法创建文件 $fileName")
-            cr.openOutputStream(target, "wt")?.use { out ->
-                out.write(content.toByteArray(Charsets.UTF_8))
-            } ?: return ToolOutcome(false, "打开文件失败",
-                "openOutputStream 返回 null：游戏可能未安装 debug 版、包名不一致，或 provider 未授权。")
-            ToolOutcome(true, "已写入 $rel",
-                "已写入游戏私有目录：$rel（${content.length} 字符）。游戏下次启动会加载新脚本，无需重打包。", projectRoot)
-        } catch (e: Exception) {
-            ToolOutcome(false, "写入失败：${e.message}",
-                "debug write error: ${e.message}。请确认已安装 debug 版游戏、包名一致、且已用 debug 模式打包。")
-        }
-    }
+    
 
     // ── 节点式可视化内核（NeMoWister core, MIT）──
 
