@@ -146,8 +146,8 @@ fun AiConfigForm(modifier: Modifier = Modifier) {
                     lastWasText = false
                     val line = when (ev) {
                         is AgentLoop.AgentEvent.Reasoning -> "💭 ${ev.text.take(100)}"
-                        is AgentLoop.AgentEvent.ToolStart -> "▸ ${ev.tool} ${ev.args.take(100)}"
-                        is AgentLoop.AgentEvent.ToolDone -> "  ✓ ${ev.tool}: ${ev.summary.take(100)}"
+                        is AgentLoop.AgentEvent.ToolStart -> com.renpy.mobile.ai.ToolRowModel.chineseTitle(ev.tool)
+                        is AgentLoop.AgentEvent.ToolDone -> "✓ " + com.renpy.mobile.ai.ToolRowModel.chineseTitle(ev.tool)
                         is AgentLoop.AgentEvent.AskUser -> "? ${ev.question}"
                         is AgentLoop.AgentEvent.Status -> "· ${ev.message}"
                         is AgentLoop.AgentEvent.Done -> "\n✓ 完成，改动：${ev.changedFiles.joinToString()}"

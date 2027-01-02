@@ -21,6 +21,7 @@ class GitHubVaultApi(
         val deviceCode: String,
         val userCode: String,
         val verificationUri: String,
+        val verificationUriComplete: String = "",
         val expiresInSec: Long,
         val intervalSec: Long,
     )
@@ -41,6 +42,7 @@ class GitHubVaultApi(
             userCode = str(json, "user_code"),
             verificationUri = (json["verification_uri"] as? String).takeIf { !it.isNullOrBlank() }
                 ?: "${webBase.trimEnd('/')}/login/device",
+            verificationUriComplete = (json["verification_uri_complete"] as? String)?.trim().orEmpty(),
             expiresInSec = (json["expires_in"] as? Number)?.toLong() ?: 900L,
             intervalSec = (json["interval"] as? Number)?.toLong() ?: 5L,
         )
@@ -184,6 +186,8 @@ class GitHubVaultApi(
         conn.requestMethod = "POST"
         conn.doOutput = true
         conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        // GitHub OAuth 端点只有收到 Accept: application/json 才返回 JSON，否则默认回 URL 编码文本导致 JSON 解析失败
+        conn.setRequestProperty("Accept", "application/json")
         try {
             conn.outputStream.use { it.write(form.toByteArray(StandardCharsets.UTF_8)) }
             val code = conn.responseCode

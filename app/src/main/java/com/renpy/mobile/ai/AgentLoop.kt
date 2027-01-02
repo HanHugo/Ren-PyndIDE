@@ -59,7 +59,7 @@ class AgentLoop(
          * [elapsedMs] 为本轮思考累计时长（从首个思考片段起算），供思考卡片实时显示。
          */
         data class Reasoning(val text: String, val turn: Int, val elapsedMs: Long = 0) : AgentEvent
-        data class ToolStart(val tool: String, val args: String) : AgentEvent
+        data class ToolStart(val tool: String, val args: String, val callId: String = "") : AgentEvent
         data class ToolDone(
             val tool: String,
             val summary: String,
@@ -68,6 +68,7 @@ class AgentLoop(
             val removed: Int = 0,
             val diffText: String = "",
             val ok: Boolean = true,
+            val callId: String = "",
         ) : AgentEvent
         /** 用户在 AI 运行过程中插入的补充消息，已被注入模型上下文。 */
         data class Steered(val text: String) : AgentEvent
@@ -127,6 +128,7 @@ class AgentLoop(
         initialSnapshot?.todos?.let { addAll(it) }
     }
     private var lastError: String? = initialSnapshot?.lastError
+    private var lastLeadIn: String? = null
     private var lastPromptTokens = 0
     private var tokensAtLastUsage = 0
 
@@ -154,10 +156,10 @@ class AgentLoop(
 - 权限说明：项目内的写/删/移动/终端等操作是否弹审批由用户当前选择的「权限档位」决定；在「项目全权」档位下会直接执行无需审批。只有工具结果明确返回「未获得执行授权」时才代表用户拒绝了该步，此时绝不要换路径或工具绕过，简短说明即可。
 - 严禁逃逸：所有文件工具只能访问当前项目根目录内部，../ 越界或符号链接逃逸会被硬拦截（这是正常安全边界，不要尝试绕过）。
 【效率铁律 — 最高优先级】
-- 先动手后说话：收到任务立刻调用工具执行，不要在动手前写大段说明或计划，也不要先问「要不要我改」。
+- 先说一句话再动手：每轮准备调用工具前，必须先用一句简短自然的中文告诉用户你要做什么（例如「我先看一下 script.rpy 的剧情结构。」），正文控制在一句话以内、说完立刻调用工具；只有最后总结时才写完整回复。绝不要一声不吭直接调一堆工具。
 - 一次到位：写文件用 ide_write_file 一次写完整内容，不要分多次微改；写完立刻 ide_compile 验证。
 - 先搜后改：在改多个文件或找 label 跳转/引用时，优先用 ide_search_files 定位再读相关段落，不要瞎猜文件结构。
-- 少废话：正文回复只给结论和必要细节，2-5 行足够；不复述做过什么、不罗列工具、不重复同一段话。
+- 少废话：中途引导语一句话即可；最终正文回复只给结论和必要细节，2-5 行足够，不复述做过什么、不罗列工具、不重复同一段话。
 - 减少轮次：能一次工具调用完成的不要拆成多次；多个独立只读操作放在同一批工具调用里并发执行。
 你已通过函数调用（tools / function calling）获得项目工具，务必主动使用它们，不要只靠对话猜测。规则：
 - 用户问「项目里有什么/有哪些文件」时，立刻调用 get_project_overview 或 list_labels 等工具去真实读取，再据实回答。
@@ -498,7 +500,17 @@ class AgentLoop(
                     break
                 }
 
-                // 把助手这一轮（含 tool_calls 声明）记入历史
+                // 把助手这一轮（含 tool_calls 声明）记入历史；若模型没写引导语直接调工具，
+                // 先补一句自然中文开场（先发事件给 UI 再发 ToolStart，保证气泡排在工具卡之前）。
+                var assistantLead = collected.toString()
+                if (assistantLead.isBlank() && !readOnlyMode && pendingToolCalls!!.isNotEmpty()) {
+                    val names = pendingToolCalls!!.map { it.name }.filter { it != ASK_USER }
+                    if (names.isNotEmpty()) {
+                        assistantLead = ToolRowModel.leadInText(names, lastLeadIn)
+                        lastLeadIn = assistantLead
+                        onEvent(AgentEvent.TextDelta(assistantLead, turn))
+                    }
+                }
                 val assistantToolCalls = JSONArray().apply {
                     for (tc in pendingToolCalls!!) {
                         put(JSONObject().apply {
@@ -513,7 +525,7 @@ class AgentLoop(
                 }
                 messages += LlmClient.Message(
                     role = "assistant",
-                    content = collected.toString().ifEmpty { null },
+                    content = assistantLead.ifEmpty { null },
                     toolCalls = assistantToolCalls,
                 )
 
@@ -531,14 +543,14 @@ class AgentLoop(
                         val batch = calls.subList(idx, end)
                         for (tc in batch) {
                             val argsStr = runCatching { JSONObject(tc.arguments.ifBlank { "{}" }).toString() }.getOrDefault("{}")
-                            onEvent(AgentEvent.ToolStart(tc.name, argsStr.take(160)))
+                            onEvent(AgentEvent.ToolStart(tc.name, argsStr.take(160), tc.id))
                         }
                         val outcomes = coroutineScope {
                             batch.map { tc -> async(Dispatchers.IO) { executeToolBody(tc, attachments, emitEvents = false) } }.awaitAll()
                         }
                         for (out in outcomes) {
                             if (cancelled) break
-                            onEvent(AgentEvent.ToolDone(out.tool, out.summary, out.changed, out.added, out.removed, out.diffText, out.ok))
+                            onEvent(AgentEvent.ToolDone(out.tool, out.summary, out.changed, out.added, out.removed, out.diffText, out.ok, out.callId))
                             out.changed?.let { changedFiles += it }
                             messages += LlmClient.Message(
                                 role = "tool",
@@ -616,11 +628,12 @@ class AgentLoop(
         emitEvents: Boolean,
     ): ToolOutcome {
         val argsObj = try { JSONObject(tc.arguments.ifBlank { "{}" }) } catch (e: Exception) { JSONObject() }
-        if (emitEvents) onEvent(AgentEvent.ToolStart(tc.name, argsObj.toString().take(160)))
+        if (emitEvents) onEvent(AgentEvent.ToolStart(tc.name, argsObj.toString().take(160), tc.id))
 
         // 只读子代理硬边界：非只读工具一律拒绝执行（即使模型幻觉出未下发的工具名）
         if (readOnlyMode && !isReadOnlyTool(tc.name)) {
             val rj = JSONObject().put("ok", false).put("result", "read-only subagent cannot call mutating tool").toString()
+            if (emitEvents) onEvent(AgentEvent.ToolDone(tc.name, t("已拦截"), null, ok = false, callId = tc.id))
             return ToolOutcome(tc.id, tc.name, rj, t("只读子代理已拦截非只读调用"), ok = false)
         }
 
@@ -641,12 +654,12 @@ class AgentLoop(
             onEvent(AgentEvent.AskUser(question, options))
             val answer = onAskUser(question, options)
             if (cancelled) {
-                onEvent(AgentEvent.ToolDone(ASK_USER, t("已取消"), null))
+                if (emitEvents) onEvent(AgentEvent.ToolDone(ASK_USER, t("已取消"), null, callId = tc.id))
                 return ToolOutcome(tc.id, tc.name, "{\"ok\":false}", t("已取消"))
             }
             resultJson = JSONObject().apply { put("ok", true); put("answer", answer) }
             summaryOut = "用户选择：$answer"
-            onEvent(AgentEvent.ToolDone(ASK_USER, summaryOut, null))
+            if (emitEvents) onEvent(AgentEvent.ToolDone(ASK_USER, summaryOut, null, callId = tc.id))
             return ToolOutcome(tc.id, tc.name, resultJson.toString(), summaryOut)
         } else if (tc.name == TODO_WRITE) {
             todoItems.clear()
@@ -669,7 +682,7 @@ class AgentLoop(
             summaryOut = t("清单 {0}/{1} 完成", doneCount.toString(), todoItems.size.toString()) +
                 if (doing.isNotEmpty()) " · $doing" else ""
             resultJson = JSONObject().put("ok", true).put("summary", summaryOut)
-            onEvent(AgentEvent.ToolDone(TODO_WRITE, summaryOut, null))
+            onEvent(AgentEvent.ToolDone(TODO_WRITE, summaryOut, null, callId = tc.id))
             return ToolOutcome(tc.id, tc.name, resultJson.toString(), summaryOut)
         } else if (tc.name == SUBAGENT && !readOnlyMode && agentDepth < 1) {
             val task = argsObj.optString("task").ifBlank { argsObj.optString("prompt") }.trim()
@@ -681,12 +694,12 @@ class AgentLoop(
             }
             summaryOut = if (outcome.error != null) t("子代理失败：{0}", outcome.error.take(40))
                          else t("子代理已返回结论（{0} 字）", outcome.output.length.toString())
-            onEvent(AgentEvent.ToolDone(SUBAGENT, summaryOut, null))
+            onEvent(AgentEvent.ToolDone(SUBAGENT, summaryOut, null, callId = tc.id))
             return ToolOutcome(tc.id, tc.name, resultJson.toString(), summaryOut, ok = outcome.error == null)
         } else if (tc.name == ToolGroups.META_LIST_GROUPS) {
             resultJson = JSONObject().apply { put("ok", true); put("groups", ToolGroups.describeGroups()) }
             summaryOut = t("工具组清单")
-            onEvent(AgentEvent.ToolDone(ToolGroups.META_LIST_GROUPS, summaryOut, null))
+            onEvent(AgentEvent.ToolDone(ToolGroups.META_LIST_GROUPS, summaryOut, null, callId = tc.id))
             return ToolOutcome(tc.id, tc.name, resultJson.toString(), summaryOut)
         } else if (tc.name == ToolGroups.META_LOAD_GROUP) {
             val group = argsObj.optString("group", "")
@@ -696,12 +709,12 @@ class AgentLoop(
                 appendGroupTools(group, ensureBuiltTools())
                 resultJson = JSONObject().apply { put("ok", true); put("result", desc) }
                 summaryOut = "已加载 $group 组"
-                onEvent(AgentEvent.ToolDone(ToolGroups.META_LOAD_GROUP, summaryOut, null))
+                onEvent(AgentEvent.ToolDone(ToolGroups.META_LOAD_GROUP, summaryOut, null, callId = tc.id))
             } else {
                 val msg = if (desc == null) "未知工具组：$group" else "$group 组已加载"
                 resultJson = JSONObject().apply { put("ok", desc != null); put("result", msg) }
                 summaryOut = msg
-                onEvent(AgentEvent.ToolDone(ToolGroups.META_LOAD_GROUP, msg, null))
+                onEvent(AgentEvent.ToolDone(ToolGroups.META_LOAD_GROUP, msg, null, callId = tc.id))
             }
             return ToolOutcome(tc.id, tc.name, resultJson.toString(), summaryOut, ok = desc != null)
         } else if (AiNativeTools.handles(tc.name)) {
@@ -712,7 +725,7 @@ class AgentLoop(
             addedOut = res.added
             removedOut = res.removed
             diffOut = res.diffText
-            if (emitEvents) onEvent(AgentEvent.ToolDone(tc.name, res.summary, res.changed, res.added, res.removed, res.diffText, res.ok))
+            if (emitEvents) onEvent(AgentEvent.ToolDone(tc.name, res.summary, res.changed, res.added, res.removed, res.diffText, res.ok, tc.id))
             res.changed?.let { changedFiles += it }
             if (res.ok && tc.name == AiNativeTools.WEB_VIEW) {
                 val webUrl = res.detail.lineSequence()
@@ -801,7 +814,7 @@ class AgentLoop(
                 ?: res.rawResult?.take(200)
                 ?: res.error ?: t("完成")
             changedOut = res.changed
-            if (emitEvents) onEvent(AgentEvent.ToolDone(tc.name, summaryOut, res.changed))
+            if (emitEvents) onEvent(AgentEvent.ToolDone(tc.name, summaryOut, res.changed, callId = tc.id))
             res.changed?.let { changedFiles += it }
             resultJson = JSONObject().apply {
                 put("ok", res.ok)

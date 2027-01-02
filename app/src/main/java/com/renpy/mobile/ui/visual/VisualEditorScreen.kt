@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -35,6 +37,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
@@ -85,6 +89,7 @@ import com.renpy.mobile.i18n.t
 import com.renpy.mobile.project.ProjectInfo
 import com.renpy.mobile.ui.theme.roundedShape
 import java.io.File
+import kotlin.math.roundToInt
 import com.renpy.mobile.core.visual.RpyExporter
 import com.renpy.mobile.core.visual.ScreenSkeleton
 import kotlinx.coroutines.Dispatchers
@@ -158,6 +163,11 @@ fun VisualEditorScreen(
     var screenIndexRefresh by remember { mutableIntStateOf(0) }
     var topMenuOpen by remember { mutableStateOf(false) }
     var graphMenuOpen by remember { mutableStateOf(false) }
+    var showGraphSheet by remember { mutableStateOf(false) }
+    var graphFilter by remember { mutableStateOf("") }
+    var canvasScale by remember { mutableStateOf(0.85f) }
+    var zoomInTick by remember { mutableIntStateOf(0) }
+    var zoomOutTick by remember { mutableIntStateOf(0) }
     var deleteGraphConfirm by remember { mutableStateOf(false) }
     var dismissedErrorKey by remember { mutableStateOf<String?>(null) }
 
@@ -352,72 +362,69 @@ fun VisualEditorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                FilterChip(
-                    selected = simpleMode,
-                    onClick = { simpleMode = true; modePrefs.edit().putString("mode", "simple").apply(); inspectorNodeId = null },
-                    label = { Text("简单", maxLines = 1) },
-                    modifier = Modifier.heightIn(min = 34.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                FilterChip(
-                    selected = !simpleMode,
-                    onClick = { simpleMode = false; modePrefs.edit().putString("mode", "advanced").apply(); inspectorNodeId = null },
-                    label = { Text("高级", maxLines = 1) },
-                    modifier = Modifier.heightIn(min = 34.dp),
-                )
-                Spacer(Modifier.width(10.dp))
+                // 简单/高级：紧凑分段控件（两种模式同一骨架，只切换显示文案）
                 Row(
+                    modifier = Modifier
+                        .clip(roundedShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                        .padding(3.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 ) {
-                    ui.project.graphs.forEach { g ->
-                        FilterChip(
-                            selected = g.id == ui.activeGraphId,
-                            onClick = { editorState.selectGraph(g.id) },
-                            label = {
-                                Text(
-                                    if (simpleMode) editorState.displayNameOf(g) else g.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                    listOf(true to "简单", false to "高级").forEach { (isSimple, label) ->
+                        val active = simpleMode == isSimple
+                        Surface(
+                            onClick = {
+                                simpleMode = isSimple
+                                modePrefs.edit().putString("mode", if (isSimple) "simple" else "advanced").apply()
+                                inspectorNodeId = null
                             },
-                            modifier = Modifier.padding(end = 6.dp).heightIn(min = 34.dp),
+                            shape = roundedShape(9.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        ) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                // 当前段落选择器：点开弹窗选段落、重命名、删除
+                Surface(
+                    onClick = { showGraphSheet = true },
+                    shape = roundedShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = graph?.let { if (simpleMode) editorState.displayNameOf(it) else it.label } ?: "选择段落",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            Icons.Filled.ArrowDropDown,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 Spacer(Modifier.width(4.dp))
-                Box {
-                    TextButton(onClick = { graphMenuOpen = true }, modifier = Modifier.heightIn(min = 36.dp)) {
-                        Text("段落", style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                        Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                    }
-                    DropdownMenu(expanded = graphMenuOpen, onDismissRequest = { graphMenuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("新建") },
-                            onClick = {
-                                graphMenuOpen = false
-                                if (simpleMode) showSimpleNewGraph = true else newGraphLabel = ""
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("重命名") },
-                            enabled = graph != null,
-                            onClick = {
-                                graphMenuOpen = false
-                                if (simpleMode) showSimpleRenameGraph = true else if (graph != null) renameLabel = graph.label
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("删除", color = MaterialTheme.colorScheme.error) },
-                            enabled = graph != null && ui.project.graphs.size > 1,
-                            onClick = {
-                                graphMenuOpen = false
-                                if (graph != null) deleteGraphConfirm = true
-                            },
-                        )
-                    }
+                IconButton(onClick = {
+                    if (simpleMode) showSimpleNewGraph = true else newGraphLabel = ""
+                }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.Add, contentDescription = "新建段落", tint = MaterialTheme.colorScheme.primary)
                 }
             }
             // 仅显示阻断导出的真实错误，可关闭
@@ -460,6 +467,9 @@ fun VisualEditorScreen(
                         characters = ui.project.characters,
                         selectedNodeId = ui.selectedNodeId,
                         fitRequest = fitRequest,
+                        zoomInTick = zoomInTick,
+                        zoomOutTick = zoomOutTick,
+                        onScaleChanged = { canvasScale = it },
                         onSelectNode = { editorState.selectNode(it) },
                         onMoveNodeStart = { editorState.pushUndo() },
                         onMoveNode = { id, x, y -> editorState.moveNode(id, x, y) },
@@ -513,6 +523,19 @@ fun VisualEditorScreen(
                         IconButton(onClick = { fitRequest++ }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Filled.FitScreen, contentDescription = "适配全图", modifier = Modifier.size(20.dp))
                         }
+                        IconButton(onClick = { zoomOutTick++ }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.Remove, contentDescription = "缩小", modifier = Modifier.size(16.dp))
+                        }
+                        TextButton(
+                            onClick = { fitRequest++ },
+                            contentPadding = PaddingValues(horizontal = 2.dp),
+                            modifier = Modifier.heightIn(min = 36.dp).widthIn(min = 48.dp),
+                        ) {
+                            Text("${(canvasScale * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
+                        }
+                        IconButton(onClick = { zoomInTick++ }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.Add, contentDescription = "放大", modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
 
@@ -524,6 +547,7 @@ fun VisualEditorScreen(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(12.dp)
+                            .widthIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 108).dp)
                             .horizontalScroll(rememberScrollState())
                             .clip(roundedShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f))
@@ -727,6 +751,87 @@ fun VisualEditorScreen(
                 graph?.let { editorState.renameGraphLabel(it.id, label) }
             },
         )
+    }
+
+    if (showGraphSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showGraphSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("剧情段落", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        showGraphSheet = false
+                        if (simpleMode) showSimpleNewGraph = true else newGraphLabel = ""
+                    }) { Text("新建段落") }
+                }
+                Spacer(Modifier.height(8.dp))
+                if (ui.project.graphs.size > 6) {
+                    OutlinedTextField(
+                        value = graphFilter,
+                        onValueChange = { graphFilter = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        placeholder = { Text("搜索段落名") },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+                LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                    items(ui.project.graphs.filter { g ->
+                        graphFilter.isBlank() || g.label.contains(graphFilter, ignoreCase = true) ||
+                            editorState.displayNameOf(g).contains(graphFilter, ignoreCase = true)
+                    }) { g ->
+                        val isActive = g.id == ui.activeGraphId
+                        Surface(
+                            onClick = { editorState.selectGraph(g.id); showGraphSheet = false },
+                            shape = roundedShape(14.dp),
+                            color = if (isActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        if (simpleMode) editorState.displayNameOf(g) else g.label,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text("${g.nodes.size} 个节点", style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (isActive) {
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null,
+                                        modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                                }
+                                IconButton(onClick = {
+                                    editorState.selectGraph(g.id)
+                                    showGraphSheet = false
+                                    if (simpleMode) showSimpleRenameGraph = true else renameLabel = g.label
+                                }) {
+                                    Icon(Icons.Filled.Edit, contentDescription = "重命名", modifier = Modifier.size(18.dp))
+                                }
+                                if (ui.project.graphs.size > 1) {
+                                    IconButton(onClick = {
+                                        editorState.selectGraph(g.id)
+                                        showGraphSheet = false
+                                        deleteGraphConfirm = true
+                                    }) {
+                                        Icon(Icons.Filled.Delete, contentDescription = "删除",
+                                            modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showSimpleAddSheet) {

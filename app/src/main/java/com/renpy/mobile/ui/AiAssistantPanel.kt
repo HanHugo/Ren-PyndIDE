@@ -58,6 +58,7 @@ import androidx.compose.material3.SnackbarDuration
 import com.renpy.mobile.ui.theme.LocalMessenger
 import com.renpy.mobile.ui.theme.MessageTone
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -265,10 +266,7 @@ fun AiAssistantPanel(
         val session = sessions.firstOrNull { it.id == id } ?: return
         session.msgs.clear()
         messages.filter { it.kind.keepInHistory() }.forEach {
-            session.msgs += ChatHistory.Msg(
-                kind = it.kind.toHistory(), text = it.text, quote = it.quote,
-                ts = it.ts, thinkMs = it.thinkMs, attachments = it.attachments,
-            )
+            session.msgs += it.toHistoryMsg()
         }
         session.updatedAt = System.currentTimeMillis()
         if (session.msgs.isNotEmpty() && session.title == "新会话") {
@@ -284,6 +282,15 @@ fun AiAssistantPanel(
     }
 
     /** 停止当前对话：真正打断流/工具，解除挂起，复位 UI。切会话前先调用以防串台。 */
+    fun finishPendingToolCards() {
+        for (i in messages.indices) {
+            val m = messages[i]
+            if (m.kind == ChatKind.TOOL && !m.toolDone) {
+                messages[i] = m.copy(toolDone = true, toolOk = false, toolSummary = t("已中断"), text = t("已中断"))
+            }
+        }
+    }
+
     fun cancelActiveRun() {
         val oldAgent = agentRef
         if (oldAgent != null && oldAgent.ownerSessionId == activeSessionId) {
@@ -298,6 +305,7 @@ fun AiAssistantPanel(
         pendingQuestion = null
         customAnswer = ""
         working = false
+        finishPendingToolCards()
     }
 
     // 离开项目/销毁面板时：若 AI 仍在输出，先把当前已生成的正文/思考落盘，避免中途退出丢失内容。
@@ -322,10 +330,7 @@ fun AiAssistantPanel(
         currentTurn = -1
         stickToBottom = true
         if (target != null) {
-            target.msgs.forEach {
-                messages += ChatMessage(it.kind.fromHistory(), it.text, quote = it.quote,
-                    ts = it.ts, thinkMs = it.thinkMs, attachments = it.attachments)
-            }
+            target.msgs.forEach { messages += it.toPanelMessage() }
         }
     }
 
@@ -348,10 +353,7 @@ fun AiAssistantPanel(
         } else {
             val target = sessions.firstOrNull { it.id == activeSessionId } ?: sessions.first()
             activeSessionId = target.id
-            target.msgs.forEach {
-                messages += ChatMessage(it.kind.fromHistory(), it.text, quote = it.quote,
-                    ts = it.ts, thinkMs = it.thinkMs, attachments = it.attachments)
-            }
+            target.msgs.forEach { messages += it.toPanelMessage() }
         }
     }
 
@@ -467,12 +469,35 @@ fun AiAssistantPanel(
                         }
                     }
                     is AgentLoop.AgentEvent.ToolStart -> {
-                        if (ev.tool != AgentLoop.ASK_USER)
-                            messages.add(ChatMessage(ChatKind.TOOL, "${ev.tool} ${ev.args.take(80)}"))
+                        if (ev.tool != AgentLoop.ASK_USER) {
+                            messages.add(ChatMessage(
+                                ChatKind.TOOL, "", turn = currentTurn,
+                                toolName = ev.tool, toolArgs = ev.args, toolDone = false,
+                                toolCallId = ev.callId,
+                            ))
+                        }
                     }
                     is AgentLoop.AgentEvent.ToolDone -> {
-                        if (ev.tool != AgentLoop.ASK_USER)
-                            messages.add(ChatMessage(ChatKind.TOOL_DONE, "${ev.tool}: ${ev.summary.take(80)}"))
+                        if (ev.tool != AgentLoop.ASK_USER) {
+                            val idx = messages.indexOfLast { m ->
+                                m.kind == ChatKind.TOOL && !m.toolDone && (
+                                    (ev.callId.isNotBlank() && m.toolCallId == ev.callId) ||
+                                        ((ev.callId.isBlank() || m.toolCallId.isBlank()) && m.toolName == ev.tool)
+                                    )
+                            }
+                            if (idx >= 0) {
+                                messages[idx] = messages[idx].copy(
+                                    text = ev.summary, toolDone = true, toolOk = ev.ok,
+                                    toolSummary = ev.summary,
+                                )
+                            } else {
+                                messages.add(ChatMessage(
+                                    ChatKind.TOOL, ev.summary, turn = currentTurn,
+                                    toolName = ev.tool, toolDone = true, toolOk = ev.ok,
+                                    toolSummary = ev.summary, toolCallId = ev.callId,
+                                ))
+                            }
+                        }
                     }
                     is AgentLoop.AgentEvent.ApkBuilt -> {
                         // AI 打包成功 / 主动展示 → 生成可安装/分享的游戏卡片。
@@ -629,6 +654,7 @@ fun AiAssistantPanel(
             } finally {
                 // 仅当仍是本轮会话时才复位与落盘，避免切会话后旧协程误写。
                 if (thisRunSession == activeSessionId) {
+                    finishPendingToolCards()
                     dedupeDuplicateBodies(messages)
                     working = false
                     persistCurrent()
@@ -1474,6 +1500,13 @@ private data class ChatMessage(
     val attachments: List<ChatAttachment> = emptyList(),
     /** APK 卡片数据（仅 ChatKind.APK 使用，不持久化）：apkPath / appName / version / packageName / iconPath / sizeBytes。 */
     val apkInfo: ApkCardInfo? = null,
+    /** 工具卡结构化字段：合并为一张默认收起的中文工具卡（TOOL / 旧 TOOL_DONE 通用）。 */
+    val toolName: String = "",
+    val toolArgs: String = "",
+    val toolSummary: String = "",
+    val toolDone: Boolean = true,
+    val toolOk: Boolean = true,
+    val toolCallId: String = "",
 )
 
 private data class ApkCardInfo(
@@ -1518,6 +1551,49 @@ private fun tableToCsv(headers: List<String>, rows: List<List<String>>): String 
     }
     return sb.toString()
 }
+
+private fun ChatMessage.toHistoryMsg() = ChatHistory.Msg(
+    kind = when (kind) {
+        ChatKind.TOOL, ChatKind.TOOL_DONE -> ChatHistory.Kind.TOOL
+        else -> kind.toHistory()
+    },
+    text = if (kind == ChatKind.TOOL || kind == ChatKind.TOOL_DONE) toolSummary.ifBlank { text } else text,
+    quote = quote, ts = ts, thinkMs = thinkMs, attachments = attachments,
+    toolName = toolName.ifBlank {
+        if (kind == ChatKind.TOOL || kind == ChatKind.TOOL_DONE) text.substringBefore(' ').substringBefore(':').trim() else ""
+    },
+    toolArgs = toolArgs,
+    toolSummary = toolSummary.ifBlank {
+        if (kind == ChatKind.TOOL_DONE) text.substringAfter(": ", text) else ""
+    },
+    toolDone = if (kind == ChatKind.TOOL_DONE) true else toolDone,
+    toolOk = toolOk,
+    toolCallId = toolCallId,
+)
+
+private fun ChatHistory.Msg.toPanelMessage(): ChatMessage {
+    val rawName = toolName.ifBlank {
+        if (kind == ChatHistory.Kind.TOOL || kind == ChatHistory.Kind.TOOL_DONE) text.substringBefore(' ').substringBefore(':').trim() else ""
+    }
+    val isTool = rawName.isNotBlank() || kind == ChatHistory.Kind.TOOL || kind == ChatHistory.Kind.TOOL_DONE
+    val summary = when {
+        toolSummary.isNotBlank() -> toolSummary
+        kind == ChatHistory.Kind.TOOL_DONE -> text.substringAfter(": ", "")
+        else -> ""
+    }
+    return ChatMessage(
+        kind = if (isTool) ChatKind.TOOL else kind.fromHistory(),
+        text = if (isTool) summary else text,
+        quote = quote, ts = ts, thinkMs = thinkMs, attachments = attachments,
+        toolName = if (isTool) rawName else "",
+        toolArgs = toolArgs,
+        toolSummary = summary,
+        toolDone = if (kind == ChatHistory.Kind.TOOL_DONE) true else toolDone,
+        toolOk = toolOk,
+        toolCallId = toolCallId,
+    )
+}
+
 
 private fun ChatKind.keepInHistory() = when (this) {
     ChatKind.USER, ChatKind.ASSISTANT, ChatKind.REASONING, ChatKind.TOOL,
@@ -1786,22 +1862,7 @@ private fun ChatBubble(
             }
         }
         ChatKind.TOOL, ChatKind.TOOL_DONE -> {
-            Row(modifier = Modifier.fillMaxWidth().padding(start = 8.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Surface(shape = roundedShape(10.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)) {
-                    Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (msg.kind == ChatKind.TOOL) "▸ " else "✓ ",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontWeight = FontWeight.Bold)
-                        Text(msg.text, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
+            ToolCallCard(msg)
         }
         ChatKind.APK -> {
             val info = msg.apkInfo
@@ -2110,5 +2171,100 @@ private fun aiShareApk(context: Context, path: String, onError: (String) -> Unit
         context.startActivity(Intent.createChooser(intent, t("分享 APK")))
     } catch (e: Exception) {
         onError("${t("分享失败")}：${e.message}")
+    }
+}
+
+/**
+ * 中文工具调用卡：默认收起只占一行，点击展开看参数与执行结果。
+ * 同一调用的开始与结束原地合并更新，不再刷两行英文代号。
+ */
+@Composable
+private fun ToolCallCard(msg: ChatMessage) {
+    var expanded by remember(msg.id) { mutableStateOf(false) }
+    val displayName = msg.toolName.ifBlank {
+        msg.text.substringBefore(' ').substringBefore(':').trim()
+    }
+    val info = remember(displayName, msg.toolArgs, msg.toolSummary) {
+        com.renpy.mobile.ai.ToolRowModel.describe(displayName, msg.toolArgs, msg.toolSummary)
+    }
+    val title = com.renpy.mobile.ai.ToolRowModel.chineseTitle(displayName)
+    val target = info.target
+    val scheme = MaterialTheme.colorScheme
+
+    Surface(
+        shape = roundedShape(12.dp),
+        color = if (expanded) scheme.surfaceContainerHigh else scheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        onClick = { expanded = !expanded },
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val leading = when {
+                    displayName.contains("search") || displayName.contains("find") -> Icons.Filled.Search
+                    displayName.contains("write") || displayName.contains("edit") || displayName.startsWith("add_") || displayName.startsWith("update_") -> Icons.Filled.Edit
+                    displayName.contains("web") || displayName.contains("browse") || displayName.contains("http") -> Icons.Filled.Public
+                    displayName == "subagent" -> Icons.Filled.AutoAwesome
+                    else -> Icons.Filled.Settings
+                }
+                Icon(leading, contentDescription = null, modifier = Modifier.size(16.dp), tint = scheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurface,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                )
+                if (target.isNotBlank() && target != title) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        target,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                Spacer(Modifier.width(8.dp))
+                if (!msg.toolDone) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = scheme.primary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (msg.toolOk) Icons.Filled.CheckCircle else Icons.Filled.Close,
+                        contentDescription = if (msg.toolOk) t("完成") else t("失败"),
+                        modifier = Modifier.size(16.dp),
+                        tint = if (msg.toolOk) scheme.primary else scheme.error,
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null, modifier = Modifier.size(18.dp), tint = scheme.onSurfaceVariant,
+                )
+            }
+            if (expanded) {
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    if (msg.toolArgs.isNotBlank() && msg.toolArgs != "{}") {
+                        Text(msg.toolArgs.take(1200), style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant, fontWeight = FontWeight.Normal)
+                    }
+                    if (msg.toolDone && msg.toolSummary.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        SelectionContainer {
+                            Text(msg.toolSummary.take(1500), style = MaterialTheme.typography.bodySmall, color = scheme.onSurface)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -131,6 +131,9 @@ class VaultService(private val context: Context, private val api: GitHubVaultApi
     }
 
     companion object {
+        /** 内置 GitHub OAuth App 的公开 Client ID（开启 Device Flow），非机密，预置后所有用户一键登录。 */
+        const val DEFAULT_OAUTH_CLIENT_ID: String = "Ov23liNF27NKfZncc0tM"
+
         private const val PREFS_NAME = "github_vault_prefs"
         private const val K_TOKEN_ENC = "gh_token_enc"
         private const val K_LOGIN = "gh_login"

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -48,6 +49,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -87,14 +91,23 @@ internal const val NODE_W = 240f
 internal const val NODE_H = 76f
 internal const val PORT_HANDLE_H = 44f
 private const val TOP_PORT_ZONE_DP = 32f
-private const val MENU_CHOICE_H = 26f
+private const val MENU_CHOICE_H = 30f
+private const val PORT_STRIP_H = 20f
 private const val MIN_SCALE = 0.3f
 private const val MAX_SCALE = 2.0f
 
-internal fun nodeHeight(node: VisualNode): Float =
-    if (node.type == VisualNodeType.MENU) {
-        NODE_H + node.menuChoices.size.coerceAtMost(6) * MENU_CHOICE_H
-    } else NODE_H
+internal fun nodeHeight(node: VisualNode): Float = when (node.type) {
+    VisualNodeType.MENU -> 64f + node.menuChoices.size.coerceAtMost(6) * MENU_CHOICE_H + PORT_STRIP_H
+    VisualNodeType.CONDITION -> 88f
+    else -> NODE_H
+}
+
+private fun portDotColor(port: String, schemeTertiary: Color, schemeError: Color, schemePrimary: Color, schemeOutline: Color): Color = when {
+    port.startsWith("choice:") || port == VisualEdge.PORT_TRUE -> schemeTertiary
+    port == VisualEdge.PORT_FALSE -> schemeError
+    port == VisualEdge.PORT_NEXT -> schemePrimary
+    else -> schemeOutline
+}
 
 /** 输出端口定义：port 语义见 VisualEdge；[fraction] 为底边横向位置 0..1。 */
 internal data class OutputPort(val port: String, val label: String, val fraction: Float)
@@ -130,6 +143,9 @@ fun NodeGraphCanvas(
     characters: List<VisualCharacter>,
     selectedNodeId: String?,
     fitRequest: Int,
+    zoomInTick: Int = 0,
+    zoomOutTick: Int = 0,
+    onScaleChanged: (Float) -> Unit = {},
     onSelectNode: (String?) -> Unit,
     onMoveNodeStart: (nodeId: String) -> Unit = {},
     onMoveNode: (nodeId: String, worldX: Double, worldY: Double) -> Unit,
@@ -225,13 +241,22 @@ fun NodeGraphCanvas(
             portsOf = { n -> outputPorts(n).map { it.port to it.fraction.toDouble() } },
         )
 
-    fun bezierDy(start: Offset, end: Offset): Float =
-        minOf(140f, maxOf(14f, kotlin.math.abs(end.y - start.y) * 0.4f))
+    fun zoomBy(factor: Float) {
+        if (canvasSize == IntSize.Zero) return
+        val newScale = (scale * factor).coerceIn(MIN_SCALE, MAX_SCALE)
+        val effective = newScale / scale
+        val centroid = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
+        pan = centroid - (centroid - pan) * effective
+        scale = newScale
+        reportCenter()
+    }
+
+    LaunchedEffect(zoomInTick) { if (zoomInTick > 0) zoomBy(1.25f) }
+    LaunchedEffect(zoomOutTick) { if (zoomOutTick > 0) zoomBy(0.8f) }
+    LaunchedEffect(scale) { onScaleChanged(scale) }
 
     fun distanceToEdge(tap: Offset, start: Offset, end: Offset): Float {
-        val dy = bezierDy(start, end)
-        val c1 = Offset(start.x, start.y + dy)
-        val c2 = Offset(end.x, end.y - dy)
+        val (c1, c2) = edgeControlPoints(start, end)
         var prev = start
         var best = Float.MAX_VALUE
         for (i in 1..24) {
@@ -322,18 +347,17 @@ fun NodeGraphCanvas(
                 },
         )
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // 网格（世界步距 40，随缩放）
+            // 低对比圆点网格（比十字网格干净，长连线时视觉干扰更小）
             val step = 40f * scale
-            if (step > 12f) {
-                var gx = pan.x % step
+            if (step > 18f) {
+                var gx = ((pan.x % step) + step) % step
                 while (gx < size.width) {
-                    drawLine(gridColor, Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
+                    var gy = ((pan.y % step) + step) % step
+                    while (gy < size.height) {
+                        drawCircle(gridColor, radius = 1.5f * pxPerDp, center = Offset(gx, gy))
+                        gy += step
+                    }
                     gx += step
-                }
-                var gy = pan.y % step
-                while (gy < size.height) {
-                    drawLine(gridColor, Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
-                    gy += step
                 }
             }
             // 边：竖向贝塞尔，控制点沿 y 方向
@@ -351,11 +375,13 @@ fun NodeGraphCanvas(
                     edge.port == VisualEdge.PORT_FALSE -> falseColor
                     else -> edgeColor
                 }
+                val strokeW = (if (isEdgeSelected) 3.6f else if (highlighted) 3f else 2.4f) * pxPerDp
                 if (isEdgeSelected) {
-                    drawBezier(start, end, edgeSelectedColor.copy(alpha = 0.25f), 14f)
+                    drawBezier(start, end, edgeSelectedColor.copy(alpha = 0.2f), 11f * pxPerDp)
                 }
-                drawBezier(start, end, color, if (isEdgeSelected) 6f else if (highlighted) 3.5f else 2f)
-                drawCircle(color, radius = if (isEdgeSelected) 7f else 4f, center = end)
+                drawBezier(start, end, color, strokeW)
+                drawCircle(color, radius = 3f * pxPerDp, center = start)
+                drawEdgeArrow(start, end, color, scale, pxPerDp)
             }
             // 连线拖拽中：给所有可连接目标画输入端口光圈，磁吸到最近目标并高亮终点
             val fromId = linkingFrom
@@ -374,8 +400,9 @@ fun NodeGraphCanvas(
                     drawBezier(
                         worldToScreen(outputPortWorld(from, linkingPort)),
                         endScreen,
-                        edgeSelectedColor, 4f,
+                        edgeSelectedColor, 2.8f * pxPerDp,
                     )
+                    drawEdgeArrow(worldToScreen(outputPortWorld(from, linkingPort)), endScreen, edgeSelectedColor, scale, pxPerDp)
                     drawCircle(
                         edgeSelectedColor,
                         radius = if (snap != null) 11f else 7f,
@@ -530,21 +557,29 @@ fun NodeGraphCanvas(
             }
         }
 
-        // 缩放比例指示（tabular 数字防抖动）
-        Text(
-            text = "${(scale * 100).roundToInt()}%",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(12.dp)
-                .background(
-                    MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.85f),
-                    roundedShape(8.dp),
-                )
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-        )
-        @Suppress("UNUSED_VARIABLE") val unusedDensity = density
+        // 缩放指示已移至顶部工具胶囊，右下角只保留 + 按钮
+    }
+}
+
+private fun edgeControlPoints(start: Offset, end: Offset): Pair<Offset, Offset> {
+    val dx = end.x - start.x
+    val dy = end.y - start.y
+    return if (dy >= -12f) {
+        val v = (kotlin.math.abs(dy) * 0.45f).coerceIn(24f, 130f)
+        Pair(Offset(start.x, start.y + v), Offset(end.x, end.y - v))
+    } else {
+        // 目标在源节点上方：控制柄向外横向展开成 C 形绕出，避免 U/S 形回绕压住其他卡片
+        val dirX = if (dx >= 0f) 1f else -1f
+        val h = (kotlin.math.abs(dx) * 0.5f).coerceIn(70f, 180f)
+        Pair(Offset(start.x + dirX * h, start.y + 36f), Offset(end.x - dirX * h, end.y - 36f))
+    }
+}
+
+private fun bezierPath(start: Offset, end: Offset): Path {
+    val (c1, c2) = edgeControlPoints(start, end)
+    return Path().apply {
+        moveTo(start.x, start.y)
+        cubicTo(c1.x, c1.y, c2.x, c2.y, end.x, end.y)
     }
 }
 
@@ -554,13 +589,33 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawBezier(
     color: Color,
     strokeWidth: Float,
 ) {
-    // 控制柄长度随纵向距离自适应且不超过半程，曲线严格单调不回绕成 U 形钩
-    val dy = minOf(140f, maxOf(14f, kotlin.math.abs(end.y - start.y) * 0.4f))
-    val path = Path().apply {
-        moveTo(start.x, start.y)
-        cubicTo(start.x, start.y + dy, end.x, end.y - dy, end.x, end.y)
+    drawPath(bezierPath(start, end), color, style = Stroke(width = strokeWidth, cap = StrokeCap.Round))
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawEdgeArrow(
+    start: Offset,
+    end: Offset,
+    color: Color,
+    scale: Float,
+    pxPerDp: Float,
+) {
+    val (_, c2) = edgeControlPoints(start, end)
+    val angle = kotlin.math.atan2((end.y - c2.y).toDouble(), (end.x - c2.x).toDouble()).toFloat()
+    val size = (10f * pxPerDp * scale.coerceIn(0.75f, 1.35f)).coerceAtLeast(8f * pxPerDp)
+    val wing = size * 0.52f
+    val bx = end.x - kotlin.math.cos(angle) * size
+    val by = end.y - kotlin.math.sin(angle) * size
+    val leftX = bx + kotlin.math.sin(angle) * wing
+    val leftY = by - kotlin.math.cos(angle) * wing
+    val rightX = bx - kotlin.math.sin(angle) * wing
+    val rightY = by + kotlin.math.cos(angle) * wing
+    val tri = Path().apply {
+        moveTo(end.x, end.y)
+        lineTo(leftX, leftY)
+        lineTo(rightX, rightY)
+        close()
     }
-    drawPath(path, color, style = Stroke(width = strokeWidth))
+    drawPath(tri, color)
 }
 
 @Composable
@@ -586,9 +641,21 @@ private fun NodeCard(
     onTopDragEnd: () -> Unit,
     onTopDragCancel: () -> Unit,
 ) {
-    val (container, onContainer) = nodeColors(node.type)
+    val accent = portDotColor(
+        when (node.type) {
+            VisualNodeType.MENU, VisualNodeType.CONDITION -> VisualEdge.PORT_TRUE
+            VisualNodeType.JUMP, VisualNodeType.CALL, VisualNodeType.RETURN -> VisualEdge.PORT_FALSE
+            else -> VisualEdge.PORT_NEXT
+        },
+        MaterialTheme.colorScheme.tertiary,
+        MaterialTheme.colorScheme.error,
+        MaterialTheme.colorScheme.primary,
+        MaterialTheme.colorScheme.outline,
+    )
+    val cardBg = if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+        else MaterialTheme.colorScheme.surface
     val borderColor = if (selected) MaterialTheme.colorScheme.primary
-    else MaterialTheme.colorScheme.outlineVariant
+    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
     // 卡片触控区与端口触控区完全物理隔离：
     // y ∈ [0, nodeHeight) 100% 属于卡片（点选/拖动），端口手柄 44dp 高度全部在卡片底边下方。
     val tapState = rememberUpdatedState(onTap)
@@ -659,11 +726,11 @@ private fun NodeCard(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = (-8).dp)
-                    .size(16.dp)
-                    .clip(roundedShape(8.dp))
+                    .offset(y = (-7).dp)
+                    .size(14.dp)
+                    .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.surface)
-                    .border(2.dp, MaterialTheme.colorScheme.primary, roundedShape(8.dp)),
+                    .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
             )
         }
         // 输出端口：44dp 手柄整体位于卡片下方（top = nodeHeight），圆心画在卡片底边上，
@@ -702,83 +769,157 @@ private fun NodeCard(
                     .size(48.dp, PORT_HANDLE_H.dp)
                     .then(portGesture),
             ) {
+                val dotColor = portDotColor(
+                    port.port,
+                    MaterialTheme.colorScheme.tertiary,
+                    MaterialTheme.colorScheme.error,
+                    MaterialTheme.colorScheme.primary,
+                    MaterialTheme.colorScheme.outline,
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .offset(y = (-8).dp)
-                        .size(16.dp)
-                        .clip(roundedShape(8.dp))
-                        .background(
-                            if (connected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surface,
-                        )
-                        .border(2.dp, MaterialTheme.colorScheme.primary, roundedShape(8.dp)),
+                        .offset(y = (-7).dp)
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(if (connected) dotColor else MaterialTheme.colorScheme.surface)
+                        .border(2.dp, dotColor, CircleShape),
                 )
-                if (port.label.isNotEmpty()) {
-                    Text(
-                        text = port.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
-                }
             }
         }
 
-        Column(
+        Box(
             modifier = Modifier
                 .width(NODE_W.dp)
                 .height(nodeHeight(node).dp)
+                .shadow(if (selected) 6.dp else 2.dp, roundedShape(14.dp))
                 .clip(roundedShape(14.dp))
-                .background(container)
-                .border(if (selected) 2.5.dp else 1.dp, borderColor, roundedShape(14.dp))
-                .then(cardGestures)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .background(cardBg)
+                .border(if (selected) 2.dp else 1.dp, borderColor, roundedShape(14.dp))
+                .then(cardGestures),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = nodeIcon(node.type),
-                    contentDescription = null,
-                    tint = onContainer,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = nodeTypeLabel(node.type),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = onContainer,
-                )
-                if (node.title.isNotEmpty()) {
+            // 左侧 4dp 类型色条
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .width(4.dp)
+                    .height(nodeHeight(node).dp)
+                    .background(accent),
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 0.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = nodeIcon(node.type),
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp),
+                    )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = node.title,
+                        text = nodeTypeLabel(node.type),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    if (node.title.isNotEmpty()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = node.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (node.type != VisualNodeType.MENU) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (simpleSummary) friendlyNodeSummary(node, characters) else nodeSummary(node, characters),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.height(if (node.type == VisualNodeType.CONDITION) 30.dp else 34.dp),
+                    )
+                } else {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = node.menuPrompt.ifBlank { "选择一项" } + " · ${node.menuChoices.size} 项",
                         style = MaterialTheme.typography.labelSmall,
-                        color = onContainer.copy(alpha = 0.75f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.height(3.dp))
+                    node.menuChoices.take(6).forEach { choice ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 3.dp)
+                                .height(24.dp)
+                                .clip(roundedShape(7.dp))
+                                .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f))
+                                .padding(horizontal = 7.dp),
+                        ) {
+                            Text(
+                                text = choice.text,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (choice.condition.isNotBlank()) {
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "if",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    if (node.menuChoices.size > 6) {
+                        Text("+${node.menuChoices.size - 6}", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = if (simpleSummary) friendlyNodeSummary(node, characters) else nodeSummary(node, characters),
-                style = MaterialTheme.typography.bodySmall,
-                color = onContainer.copy(alpha = 0.9f),
-                maxLines = if (node.type == VisualNodeType.MENU) 1 else 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (node.type == VisualNodeType.MENU) {
-                node.menuChoices.take(6).forEachIndexed { index, choice ->
-                    Text(
-                        text = "${index + 1}. ${choice.text}" +
-                            if (choice.condition.isNotEmpty()) "  [if ${choice.condition}]" else "",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = onContainer.copy(alpha = 0.85f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.height(MENU_CHOICE_H.dp).padding(top = 3.dp),
-                    )
+            // 底部端口标签条：每个标签中心严格对齐其底边端口圆心（fraction），与下方出线一一对应
+            val visiblePorts = outputPorts(node).filter { it.label.isNotEmpty() }
+            if (visiblePorts.isNotEmpty()) {
+                val slotW = (NODE_W / (outputPorts(node).size + 1f) - 4f).coerceIn(18f, 56f)
+                visiblePorts.forEach { port ->
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset(x = (NODE_W * port.fraction - slotW / 2f).dp)
+                            .width(slotW.dp)
+                            .height(PORT_STRIP_H.dp)
+                            .padding(bottom = 2.dp),
+                        contentAlignment = Alignment.BottomCenter,
+                    ) {
+                        Text(
+                            text = port.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = portDotColor(
+                                port.port,
+                                MaterialTheme.colorScheme.tertiary,
+                                MaterialTheme.colorScheme.error,
+                                MaterialTheme.colorScheme.primary,
+                                MaterialTheme.colorScheme.outline,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

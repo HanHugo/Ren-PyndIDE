@@ -53,8 +53,11 @@ class GitHubVaultApiTest {
         val path = ex.requestURI.path ?: "/"
         val method = ex.requestMethod
         when {
-            path == "/login/device/code" -> send(ex, 200,
-                """{"device_code":"dc-1","user_code":"ABCD-1234","verification_uri":"$baseUrl/login/device","expires_in":900,"interval":1}""")
+            path == "/login/device/code" -> {
+                check(ex.requestHeaders.getFirst("Accept")?.contains("application/json") == true) { "OAuth 端点必须请求 JSON" }
+                send(ex, 200,
+                    """{"device_code":"dc-1","user_code":"ABCD-1234","verification_uri":"$baseUrl/login/device","verification_uri_complete":"$baseUrl/login/device?user_code=ABCD-1234","expires_in":900,"interval":1}""")
+            }
 
             path == "/login/oauth/access_token" -> {
                 if (pollCount.incrementAndGet() == 1) send(ex, 200, """{"error":"authorization_pending"}""")
@@ -121,6 +124,7 @@ class GitHubVaultApiTest {
     fun deviceFlowLoginAndPublicRepoRefusal() {
         val api = GitHubVaultApi(baseUrl, baseUrl)
         val dc = api.startDeviceFlow("client-123")
+        assertEquals("$baseUrl/login/device?user_code=ABCD-1234", dc.verificationUriComplete)
         assertEquals("ABCD-1234", dc.userCode)
         assertNull("第一次轮询用户尚未授权应返回 null", api.pollDeviceToken("client-123", dc.deviceCode))
         val token = api.pollDeviceToken("client-123", dc.deviceCode)

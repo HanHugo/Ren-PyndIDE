@@ -25,6 +25,13 @@ object ChatHistory {
         val thinkMs: Long = 0L,
         /** 随该消息发送的图片/音频/文件（本地路径快照，可长期预览）。 */
         val attachments: List<ChatAttachment> = emptyList(),
+        /** 结构化工具卡字段（TOOL/TOOL_DONE）：合并显示一张默认收起的中文工具卡。 */
+        val toolName: String = "",
+        val toolArgs: String = "",
+        val toolSummary: String = "",
+        val toolDone: Boolean = true,
+        val toolOk: Boolean = true,
+        val toolCallId: String = "",
     )
 
     data class Session(
@@ -67,6 +74,12 @@ object ChatHistory {
                             ts = m.optLong("ts"),
                             thinkMs = m.optLong("thinkMs"),
                             attachments = atts,
+                            toolName = m.optString("toolName"),
+                            toolArgs = m.optString("toolArgs"),
+                            toolSummary = m.optString("toolSummary"),
+                            toolDone = m.optBoolean("toolDone", true),
+                            toolOk = m.optBoolean("toolOk", true),
+                            toolCallId = m.optString("toolCallId"),
                         )
                     }
                 }
@@ -92,6 +105,14 @@ object ChatHistory {
                     if (!m.quote.isNullOrEmpty()) put("quote", m.quote)
                     put("ts", m.ts)
                     if (m.thinkMs > 0) put("thinkMs", m.thinkMs)
+                    if (m.toolName.isNotEmpty()) {
+                        put("toolName", m.toolName)
+                        put("toolArgs", m.toolArgs)
+                        put("toolSummary", m.toolSummary)
+                        put("toolDone", m.toolDone)
+                        put("toolOk", m.toolOk)
+                        if (m.toolCallId.isNotEmpty()) put("toolCallId", m.toolCallId)
+                    }
                     if (m.attachments.isNotEmpty()) {
                         put("attachments", JSONArray().apply {
                             for (a in m.attachments) put(ChatAttachment.toJson(a))
