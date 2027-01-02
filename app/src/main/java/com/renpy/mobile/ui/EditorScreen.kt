@@ -117,6 +117,7 @@ fun EditorScreen(
     var editorExternalCommand by remember { mutableStateOf<EditorExternalCommand?>(null) }
     var pendingErrorJump by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var showLayoutAssistant by remember { mutableStateOf(false) }
+    var showVisualEditor by remember { mutableStateOf(false) }
     var showCompileActions by remember { mutableStateOf(false) }
     var compiling by remember { mutableStateOf(false) }
     // 编译进度：(已编译数, 总数, 当前脚本, 阶段)
@@ -565,6 +566,13 @@ fun EditorScreen(
                             }
                         }
                     },
+                    onOpenVisualEditor = {
+                        // 打开可视化编辑器前先保存，确保导入读到最新脚本
+                        saveAll { ok ->
+                            if (ok) showVisualEditor = true
+                            else messenger.show(t("有文件尚未保存成功，请先处理保存冲突"), MessageTone.WARNING)
+                        }
+                    },
                     onOpenManual = onOpenManual,
                     onOpenExtensions = onOpenExtensions,
                     onOpenFind = { editorExternalCommand = EditorExternalCommand(System.nanoTime(), EditorExternalCommand.Kind.OPEN_FIND) },
@@ -780,6 +788,23 @@ fun EditorScreen(
                         messenger.show(msg, MessageTone.INFO)
                     },
                 )
+            }
+
+            // 可视化编辑器：节点图全屏覆盖，关闭后刷新文件树（导出产物出现）
+            if (showVisualEditor) {
+                Box(modifier = Modifier.fillMaxSize().zIndex(10f)) {
+                    com.renpy.mobile.ui.visual.VisualEditorScreen(
+                        project = project,
+                        onClose = {
+                            showVisualEditor = false
+                            treeVersion++
+                        },
+                        onToast = { msg ->
+                            addLog(LogLevel.INFO, msg)
+                            messenger.show(msg, MessageTone.INFO)
+                        },
+                    )
+                }
             }
 
         }
