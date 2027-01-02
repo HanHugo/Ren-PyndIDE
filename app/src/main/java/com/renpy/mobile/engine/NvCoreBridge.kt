@@ -143,8 +143,17 @@ object NvCoreBridge {
         toolProcess?.destroy(); toolProcess = null
         if (status == STATUS_RUNNING)
             return NvResult(false, null, t("NeMoWister 内核执行超时（60s）"), null)
-        if (!status.startsWith("SCRIPT_DONE") && !status.startsWith("PROC_EXIT"))
-            return NvResult(false, null, t("内核执行失败：{0}", status), null)
+        if (!status.startsWith("SCRIPT_DONE")) {
+            val plogTail = runCatching {
+                val pf = File(d, F_PROCLOG)
+                if (pf.exists()) pf.readText().lines()
+                    .filter { it.isNotBlank() && !it.startsWith("AITOOL_PROC_STARTED") }
+                    .takeLast(12).joinToString("\n").take(600)
+                else ""
+            }.getOrDefault("")
+            val detail = if (plogTail.isNotBlank()) "$status\n$plogTail" else status
+            return NvResult(false, null, t("内核执行失败：{0}", detail), null)
+        }
 
         val out = File(d, F_RESULT)
         if (!out.exists()) return NvResult(false, null, t("无结果输出"), null)

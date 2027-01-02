@@ -243,8 +243,16 @@ object AiToolBridge {
         if (status == STATUS_RUNNING) {
             return ToolResult(false, null, null, null, t("工具执行超时（60s）"), null)
         }
-        if (!status.startsWith("SCRIPT_DONE") && !status.startsWith("PROC_EXIT")) {
-            return ToolResult(false, null, null, null, t("工具执行失败：{0}", status), null)
+        if (!status.startsWith("SCRIPT_DONE")) {
+            val plogTail = runCatching {
+                val pf = File(d, F_PROCLOG)
+                if (pf.exists()) pf.readText().lines()
+                    .filter { it.isNotBlank() && !it.startsWith("AITOOL_PROC_STARTED") }
+                    .takeLast(12).joinToString("\n").take(600)
+                else ""
+            }.getOrDefault("")
+            val detail = if (plogTail.isNotBlank()) "$status\n$plogTail" else status
+            return ToolResult(false, null, null, null, t("工具执行失败：{0}", detail), null)
         }
 
         // 解析 result.json 里的 AIMCP_RESULT 行

@@ -1905,142 +1905,130 @@ private fun ChatBubble(
         ChatKind.USER, ChatKind.ASSISTANT -> {
             val isUser = msg.kind == ChatKind.USER
             var showActions by remember { mutableStateOf(false) }
-            Row(modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
-                Row(verticalAlignment = Alignment.Top) {
-                    if (!isUser) {
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(28.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.AutoAwesome, null, Modifier.size(15.dp),
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            val scheme = MaterialTheme.colorScheme
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                verticalAlignment = Alignment.Top,
+            ) {
+                if (!isUser) {
+                    Surface(
+                        shape = CircleShape,
+                        color = scheme.primaryContainer,
+                        modifier = Modifier.size(26.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.AutoAwesome, null, Modifier.size(13.dp), tint = scheme.onPrimaryContainer)
+                        }
+                    }
+                    Spacer(Modifier.width(7.dp))
+                }
+                Column(modifier = Modifier.widthIn(max = 560.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isUser) scheme.primaryContainer else scheme.surfaceContainerLow,
+                        modifier = Modifier.pointerInput(Unit) {
+                            detectTapGestures(onLongPress = { showActions = !showActions })
+                        },
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp)) {
+                            msg.quote?.let { q ->
+                                Surface(
+                                    shape = roundedShape(8.dp),
+                                    color = if (isUser) scheme.onPrimaryContainer.copy(alpha = 0.10f)
+                                        else scheme.surfaceContainerHighest,
+                                ) {
+                                    Text(
+                                        q, style = MaterialTheme.typography.labelSmall,
+                                        color = if (isUser) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                            }
+                            if (msg.attachments.isNotEmpty()) {
+                                FlowRow(
+                                    modifier = Modifier.padding(bottom = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    msg.attachments.forEach { a ->
+                                        AttachmentPreviewChip(
+                                            attachment = a,
+                                            isUser = isUser,
+                                            onClick = { onOpenAttachment(a) },
+                                        )
+                                    }
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Box(modifier = Modifier.weight(1f, fill = false)) {
+                                    SelectionContainer {
+                                        val displayText = if (!isStreaming && msg.text.length > LONG_TEXT_LIMIT)
+                                            msg.text.take(LONG_TEXT_LIMIT) + "\n…"
+                                        else msg.text
+                                        if (isUser) {
+                                            Text(displayText, style = MaterialTheme.typography.bodyMedium,
+                                                color = scheme.onPrimaryContainer)
+                                        } else {
+                                            MarkdownText(displayText, fontSizeScale = fontSizeScale,
+                                                color = scheme.onSurface, onLinkClick = onLinkClick,
+                                                onTableFullscreen = onTableFullscreen,
+                                                onTableDownload = onTableDownload)
+                                        }
+                                    }
+                                }
+                                if (isStreaming && !isUser) {
+                                    Spacer(Modifier.width(3.dp))
+                                    StreamingCaret()
+                                }
                             }
                         }
-                        Spacer(Modifier.width(6.dp))
                     }
-                    Column(modifier = Modifier.widthIn(max = 620.dp)) {
+                    // 仅在长按气泡时弹出操作胶囊，默认界面不挂任何图标行
+                    AnimatedVisibility(visible = showActions) {
                         Surface(
-                            shape = RoundedCornerShape(
-                                topStart = 16.dp, topEnd = 16.dp,
-                                bottomStart = if (isUser) 16.dp else 4.dp,
-                                bottomEnd = if (isUser) 4.dp else 16.dp,
-                            ),
-                            color = if (isUser) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                            modifier = Modifier.pointerInput(Unit) {
-                                detectTapGestures(onLongPress = { showActions = !showActions })
-                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = scheme.surfaceContainerHigh,
+                            modifier = Modifier.padding(top = 4.dp),
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)) {
-                                // 引用来源
-                                msg.quote?.let { q ->
-                                    Row(modifier = Modifier.padding(bottom = 6.dp)) {
-                                        Surface(shape = roundedShape(6.dp),
-                                            color = if (isUser) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.15f)
-                                            else MaterialTheme.colorScheme.surfaceContainerHighest) {
-                                            Text(q, style = MaterialTheme.typography.labelSmall,
-                                                color = if (isUser) MaterialTheme.colorScheme.onPrimary
-                                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
-                                        }
-                                    }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BubbleActionText(t("引用")) { onQuote(msg); showActions = false }
+                                BubbleActionText(t("回复")) { onReply(msg); showActions = false }
+                                BubbleActionText(t("复制")) { onCopy(msg.text); showActions = false }
+                                if (msg.text.length > LONG_TEXT_LIMIT) {
+                                    BubbleActionText(t("全文")) { onOpenFullText(msg); showActions = false }
                                 }
-                                // 随附文件：图片显示可点击缩略图，音频显示可点击播放条，点击打开全屏预览。
-                                if (msg.attachments.isNotEmpty()) {
-                                    FlowRow(
-                                        modifier = Modifier.padding(bottom = 6.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        msg.attachments.forEach { a ->
-                                            AttachmentPreviewChip(
-                                                attachment = a,
-                                                isUser = isUser,
-                                                onClick = { onOpenAttachment(a) },
-                                            )
-                                        }
-                                    }
-                                }
-                                Row(verticalAlignment = Alignment.Bottom) {
-                                    Box(modifier = Modifier.weight(1f, fill = false)) {
-                                        SelectionContainer {
-                                            // 流式时不截断（否则光标追不上）；生成完的超长消息在气泡里显示摘要，
-                                            // 点操作条的「全文」图标打开全屏阅读完整内容。
-                                            val displayText = if (!isStreaming && msg.text.length > LONG_TEXT_LIMIT)
-                                                msg.text.take(LONG_TEXT_LIMIT) + "\n…（点「全文」查看完整内容）"
-                                            else msg.text
-                                            if (isUser) {
-                                                Text(displayText, style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onPrimary)
-                                            } else {
-                                                MarkdownText(displayText, fontSizeScale = fontSizeScale,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    onLinkClick = onLinkClick,
-                                                    onTableFullscreen = onTableFullscreen,
-                                                    onTableDownload = onTableDownload)
-                                            }
-                                        }
-                                    }
-                                    if (isStreaming && !isUser) {
-                                        Spacer(Modifier.width(3.dp))
-                                        StreamingCaret()
-                                    }
-                                }
-                            }
-                        }
-                        // 引用 / 回复常驻显示：不再依赖长按手势（气泡内的 SelectionContainer /
-                        // MarkdownText 会吞掉长按，导致「无法引用/回复」）。复制/删除仍可长按展开。
-                        Row(modifier = Modifier.padding(top = 0.dp),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onQuote(msg); showActions = false },
-                                modifier = Modifier.size(26.dp)) {
-                                Icon(Icons.Filled.FormatQuote, t("引用"), Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            IconButton(onClick = { onReply(msg); showActions = false },
-                                modifier = Modifier.size(26.dp)) {
-                                Icon(Icons.Filled.Reply, t("回复"), Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            // 长文本：常驻「全文」入口，点开全屏阅读。
-                            if (msg.text.length > LONG_TEXT_LIMIT) {
-                                IconButton(onClick = { onOpenFullText(msg) },
-                                    modifier = Modifier.size(26.dp)) {
-                                    Icon(Icons.Filled.UnfoldMore, t("查看完整"), Modifier.size(16.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                            AnimatedVisibility(visible = showActions) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    IconButton(onClick = { onCopy(msg.text); showActions = false },
-                                        modifier = Modifier.size(26.dp)) {
-                                        Icon(Icons.Filled.ContentCopy, t("复制"), Modifier.size(16.dp))
-                                    }
-                                    IconButton(onClick = { onDelete(msg); showActions = false },
-                                        modifier = Modifier.size(26.dp)) {
-                                        Icon(Icons.Filled.Delete, t("删除"), Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.error)
-                                    }
-                                }
+                                BubbleActionText(t("删除"), color = scheme.error) { onDelete(msg); showActions = false }
                             }
                         }
                     }
-                    if (isUser) {
-                        Spacer(Modifier.width(6.dp))
-                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.size(28.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Person, null, Modifier.size(15.dp),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                            }
-                        }
+                    if (msg.text.length > LONG_TEXT_LIMIT && !isStreaming) {
+                        Text(
+                            t("查看全文"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.primary,
+                            modifier = Modifier.clickable { onOpenFullText(msg) }.padding(top = 2.dp, start = 4.dp),
+                        )
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun BubbleActionText(label: String, color: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
+    Text(
+        label,
+        style = MaterialTheme.typography.labelMedium,
+        color = color,
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 7.dp),
+    )
 }
 
 /** M3 Expressive 思考占位：三个错峰脉冲圆点。 */
@@ -2277,33 +2265,26 @@ private sealed interface ChatListEntry {
     data class Tools(val items: List<ChatMessage>) : ChatListEntry { override val key: Any get() = "toolgrp_${items.first().id}" }
 }
 
-/** 按 AI 轮次把工具调用聚合进同一张卡片（turn 为 0 的旧消息只合并相邻项，避免跨会话历史混并）。 */
+/** 按用户对话回合聚合工具调用：两次用户消息之间的所有工具收进一张「调用工具」卡（锚定首个调用位置，卡片不跳位）。 */
 private fun buildChatEntries(list: List<ChatMessage>): List<ChatListEntry> {
     val out = ArrayList<ChatListEntry>(list.size)
-    val toolIdxByTurn = HashMap<Int, Int>()
+    var groupIdx = -1
     for (m in list) {
-        if (m.kind != ChatKind.TOOL) {
-            out.add(ChatListEntry.Single(m))
-            continue
-        }
-        val t = m.turn
-        if (t != 0) {
-            val existing = toolIdxByTurn[t]
-            if (existing != null) {
-                val grp = out[existing] as ChatListEntry.Tools
-                out[existing] = ChatListEntry.Tools(grp.items + m)
-            } else {
-                toolIdxByTurn[t] = out.size
-                out.add(ChatListEntry.Tools(listOf(m)))
+        when {
+            m.kind == ChatKind.USER -> {
+                groupIdx = -1
+                out.add(ChatListEntry.Single(m))
             }
-        } else {
-            val last = out.lastOrNull()
-            if (last is ChatListEntry.Tools && last.items.lastOrNull()?.turn == 0) {
-                val idx = out.size - 1
-                out[idx] = ChatListEntry.Tools(last.items + m)
-            } else {
-                out.add(ChatListEntry.Tools(listOf(m)))
+            m.kind == ChatKind.TOOL || m.kind == ChatKind.TOOL_DONE -> {
+                if (groupIdx >= 0) {
+                    val grp = out[groupIdx] as ChatListEntry.Tools
+                    out[groupIdx] = ChatListEntry.Tools(grp.items + m)
+                } else {
+                    groupIdx = out.size
+                    out.add(ChatListEntry.Tools(listOf(m)))
+                }
             }
+            else -> out.add(ChatListEntry.Single(m))
         }
     }
     return out

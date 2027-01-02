@@ -356,7 +356,8 @@ except BaseException:
                         val lower = pt.lowercase()
                         if (lower.contains("classnotfound") || lower.contains("noclassdeffound") ||
                             lower.contains("could not find") || lower.contains("unable to") ||
-                            lower.contains("exception in thread") || lower.contains("java.lang.")
+                            lower.contains("exception in thread") || lower.contains("java.lang.") ||
+                            lower.contains("no static method") || lower.contains("didn't find class")
                         ) {
                             status = t("PROC_START_FAIL: 编译进程启动失败（见 process.log）")
                             onLog(LogLevel.ERROR, "【编译进程启动失败】${pt.take(600)}")
@@ -449,6 +450,16 @@ except BaseException:
                             onLog(LogLevel.INFO, "编译进程已正常结束（已核验退出状态）：$decided")
                         } else {
                             onLog(LogLevel.WARNING, "编译进程提前退出且未确认成功，不再按部分产出补判成功：$decided")
+                            val plogTail = runCatching {
+                                val pf = File(work, CompileService.F_PROCLOG)
+                                if (pf.exists()) pf.readText().lines()
+                                    .filter { it.isNotBlank() && !it.startsWith("COMPILER_PROC_STARTED") }
+                                    .takeLast(15).joinToString("\n").take(1200)
+                                else ""
+                            }.getOrDefault("")
+                            if (plogTail.isNotBlank()) {
+                                onLog(LogLevel.ERROR, "【编译子进程输出】\n$plogTail")
+                            }
                         }
                         status = decided
                         break

@@ -29,3 +29,10 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# app_process 外部进程入口：按类名命令行参数启动 main，R8 不得改名类或 main 方法、不得删 main 方法体
+-keep class com.renpy.mobile.engine.CompilerEntry { *; }
+-keep class com.renpy.mobile.engine.AiToolEntry { *; }
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    public static void main(java.lang.String[]);
+}
