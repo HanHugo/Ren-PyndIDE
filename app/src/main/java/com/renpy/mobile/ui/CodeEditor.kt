@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,6 +54,14 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.zIndex
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -167,6 +177,8 @@ fun CodeEditor(
     val lineCount = remember(fieldValue.text) { fieldValue.text.count { it == '\n' } + 1 }
     val vertScroll = rememberScrollState()
     val horizScroll = rememberScrollState()
+    // 捏合过程只做 GPU 图层缩放（零文字重排），松手时一次性提交字号
+    var pinchScale by remember { mutableFloatStateOf(1f) }
 
     // 分块加载：滚动接近底部时请求下一块。用 rememberUpdatedState 避免捕获旧回调。
     val liveHasMore by rememberUpdatedState(totalLines > loadedLines && loadedLines > 0)
@@ -502,11 +514,14 @@ fun CodeEditor(
                 .weight(1f)
                 .fillMaxWidth()
                 .background(MaterialTheme.colorScheme.surface)
+                .clipToBounds()
                 .onGloballyPositioned { rootWindowOrigin = it.positionInRoot() }
                 // ── 统一手势：单指拖动 → 手动驱动滚动；双指 → 捏合缩放 ──
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         var prevDist: Float? = null
+                        var pinchStartDist = 0f
+                        var pinchBaseFont = liveFont
                         var dragId: Long? = null
                         var downPos = Offset.Zero
                         var lastPos = Offset.Zero
@@ -523,14 +538,15 @@ fun CodeEditor(
                                 val a = active[0].position
                                 val b = active[1].position
                                 val dist = hypot(a.x - b.x, a.y - b.y)
-                                prevDist?.let { prev ->
-                                    if (prev > 0f) {
-                                        val ratio = dist / prev
-                                        val next = (liveFont * ratio).coerceIn(
-                                            EDITOR_MIN_FONT_SP, EDITOR_MAX_FONT_SP,
-                                        )
-                                        if (abs(next - liveFont) > 0.01f) liveOnChange(next)
-                                    }
+                                if (prevDist == null) {
+                                    pinchStartDist = dist
+                                    pinchBaseFont = liveFont
+                                }
+                                if (pinchStartDist > 0f) {
+                                    val minS = EDITOR_MIN_FONT_SP / pinchBaseFont
+                                    val maxS = EDITOR_MAX_FONT_SP / pinchBaseFont
+                                    val nextScale = (dist / pinchStartDist).coerceIn(minS, maxS)
+                                    if (abs(nextScale - pinchScale) > 0.001f) pinchScale = nextScale
                                 }
                                 prevDist = dist
                                 active.forEach { it.consume() }
@@ -566,30 +582,66 @@ fun CodeEditor(
                                 dragId = null
                                 dragging = false
                             }
+                            // 手指松开（从捏合退出）：一次性提交对齐到 0.5sp 的字号，避免逐事件重排卡顿
+                            if (active.size < 2 && pinchScale != 1f) {
+                                val committed = (pinchBaseFont * pinchScale).coerceIn(
+                                    EDITOR_MIN_FONT_SP, EDITOR_MAX_FONT_SP,
+                                )
+                                val snapped = (kotlin.math.round(committed * 2f) / 2f).coerceIn(
+                                    EDITOR_MIN_FONT_SP, EDITOR_MAX_FONT_SP,
+                                )
+                                pinchScale = 1f
+                                pinchStartDist = 0f
+                                if (abs(snapped - liveFont) >= 0.1f) liveOnChange(snapped)
+                            }
                         }
                     }
                 },
         ) {
-            // ── 底层：贯穿整个编辑区高度的行号槽背景 ──
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .width(gutterWidth)
-                    .fillMaxHeight()
-                    .background(MaterialTheme.colorScheme.surfaceContainer),
-            )
-
             // ── 滚动内容：行号文字与代码正文一起滚动，天然对齐 ──
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = pinchScale
+                        scaleY = pinchScale
+                    }
                     .verticalScroll(vertScroll),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    // 行号文字：固定宽度、右对齐、禁止换行
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    var codeBodyHeightPx by remember { mutableStateOf(0) }
+                    // ── 可编辑代码正文：横向可滚入左侧行号栏下方 ──
+                    BasicTextField(
+                        value = fieldValue,
+                        onValueChange = { updateText(it) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(horizScroll)
+                            .onGloballyPositioned { fieldWindowOrigin = it.positionInRoot() }
+                            .onSizeChanged { codeBodyHeightPx = it.height }
+                            .padding(start = gutterWidth + 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
+                        onTextLayout = { layoutResult = it },
+                        textStyle = textStyle,
+                        visualTransformation = syntaxTransformation,
+                        maxLines = Int.MAX_VALUE,
+                    )
+                    val codeBg = MaterialTheme.colorScheme.surface
+                    // 紧贴代码（未横向滚动）时行号栏与代码区同色融为一体；
+                    // 横向滚动让行号栏与代码脱离紧贴时，变为半透明并带投影浮在代码上
+                    val gutterFloat by animateFloatAsState(
+                        targetValue = if (horizScroll.value > 0) 1f else 0f,
+                        animationSpec = tween(150),
+                        label = "gutterFloat",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .zIndex(1f)
+                            .width(gutterWidth)
+                            .height(with(density) { if (codeBodyHeightPx > 0) codeBodyHeightPx.toDp() else 400.dp })
+                            .shadow((8f * gutterFloat).dp, clip = false)
+                            .background(codeBg.copy(alpha = 1f - 0.22f * gutterFloat)),
+                    )
                     Text(
                         text = lineNumbers,
                         fontFamily = JetBrainsMono,
@@ -599,23 +651,10 @@ fun CodeEditor(
                         textAlign = TextAlign.End,
                         maxLines = lineCount,
                         modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .zIndex(2f)
                             .width(gutterWidth)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-
-                    // ── 可编辑代码正文 ──
-                    BasicTextField(
-                        value = fieldValue,
-                        onValueChange = { updateText(it) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(horizScroll)
-                            .onGloballyPositioned { fieldWindowOrigin = it.positionInRoot() }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        onTextLayout = { layoutResult = it },
-                        textStyle = textStyle,
-                        visualTransformation = syntaxTransformation,
-                        maxLines = Int.MAX_VALUE,
                     )
                 }
 

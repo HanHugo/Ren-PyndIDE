@@ -672,7 +672,7 @@ private fun NodeCard(
         MaterialTheme.colorScheme.primary,
         MaterialTheme.colorScheme.outline,
     )
-    val cardBg = if (selected) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)
+    val cardBg = if (selected) MaterialTheme.colorScheme.secondaryContainer
         else MaterialTheme.colorScheme.surface
     val borderColor = if (selected) MaterialTheme.colorScheme.primary
     else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
@@ -822,14 +822,14 @@ private fun NodeCard(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .width(4.dp)
+                    .width(8.dp)
                     .height(nodeHeight(node).dp)
                     .background(accent),
             )
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 0.dp),
+                    .padding(start = 15.dp, end = 10.dp, top = 7.dp, bottom = 0.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(

@@ -71,7 +71,6 @@ fun ExitProjectDialog(
     // 保存反馈：短暂展示"正在保存 → 已保存"，再交给上层退出
     LaunchedEffect(saving) {
         if (saving) {
-            delay(720)
             onSaveExit()
         }
     }

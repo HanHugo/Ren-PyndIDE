@@ -125,6 +125,7 @@ fun EditorScreen(
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableIntStateOf(0) }
     var showExitDialog by remember { mutableStateOf(false) }
+    var exitSaving by remember { mutableStateOf(false) }
     var showQuickTools by remember { mutableStateOf(false) }
     var editorExternalCommand by remember { mutableStateOf<EditorExternalCommand?>(null) }
     var pendingErrorJump by remember { mutableStateOf<Pair<String, Int>?>(null) }
@@ -426,8 +427,19 @@ fun EditorScreen(
         }
     }
 
+    // 退出项目：内容本来就会自动保存，直接后台落盘退出，不再弹「没有实质差别」的确认框；
+    // 仅在编译进行中或保存失败需要用户决策时才弹兜底框。
     BackHandler(enabled = true) {
-        showExitDialog = !showExitDialog
+        if (exitSaving) return@BackHandler
+        if (compiling || tabs.any { it.dirty && it.path.isBlank() }) {
+            showExitDialog = true
+        } else {
+            exitSaving = true
+            saveAll { ok ->
+                exitSaving = false
+                if (ok) onBack() else if (conflictTab == null) showExitDialog = true
+            }
+        }
     }
 
     if (showExitDialog) {

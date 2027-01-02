@@ -6,6 +6,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -378,11 +382,20 @@ fun AiAssistantPanel(
         acc + if (m.kind == ChatKind.ASSISTANT || m.kind == ChatKind.USER) m.text.length else 0
     }
     // 新正文增长时自动下滑到底部：用瞬时 scrollToItem 而非动画，且用户正在触摸时完全不抢手势。
+    // 搜索过滤后的消息
+    val shownMessages = if (searchQuery.isBlank()) messages.toList()
+    else messages.filter {
+        it.text.contains(searchQuery, ignoreCase = true) ||
+            (it.quote?.contains(searchQuery, ignoreCase = true) == true)
+    }
+    // 把同一轮 AI 回复里的工具调用收进一张「调用工具」卡（锚定在首次调用位置，后续调用原地并入，位置不跳）
+    val entries: List<ChatListEntry> = buildChatEntries(shownMessages)
+
     LaunchedEffect(messages.size, scrollFingerprint) {
         if (stickToBottom && !listInteracting && messages.isNotEmpty()) {
             autoScrolling.set(true)
             try {
-                runCatching { listState.scrollToItem(messages.lastIndex) }
+                runCatching { listState.scrollToItem(entries.lastIndex) }
             } finally {
                 autoScrolling.set(false)
             }
@@ -395,7 +408,7 @@ fun AiAssistantPanel(
     LaunchedEffect(revealCardRequest) {
         if (revealCardRequest > 0 && messages.isNotEmpty()) {
             stickToBottom = true
-            runCatching { listState.scrollToItem(messages.lastIndex) }
+            runCatching { listState.scrollToItem(entries.lastIndex) }
         }
     }
 
@@ -659,12 +672,6 @@ fun AiAssistantPanel(
         persistCurrent()
     }
 
-    // 搜索过滤后的消息
-    val shownMessages = if (searchQuery.isBlank()) messages.toList()
-    else messages.filter {
-        it.text.contains(searchQuery, ignoreCase = true) ||
-            (it.quote?.contains(searchQuery, ignoreCase = true) == true)
-    }
     val searchMatchCount = shownMessages.size
     // 搜索结果定位：点击上一条/下一条时滚动到对应消息
     fun jumpSearch(delta: Int) {
@@ -672,14 +679,24 @@ fun AiAssistantPanel(
         // firstVisibleItemIndex 是「完整列表」索引；先据此拿到可见消息的 id，
         // 再到「过滤列表」里定位，避免两个列表的索引混用导致跳转错位。
         val firstVisible = runCatching { listState.firstVisibleItemIndex }.getOrDefault(0)
-        val visibleId = messages.getOrNull(firstVisible)?.id
+        val visibleEntry = entries.getOrNull(firstVisible)
+        val visibleId = when (visibleEntry) {
+            is ChatListEntry.Single -> visibleEntry.msg.id
+            is ChatListEntry.Tools -> visibleEntry.items.firstOrNull()?.id
+            null -> null
+        }
         var idxInShown = shownMessages.indexOfFirst { it.id == visibleId }
         if (idxInShown < 0) idxInShown = 0
         var next = idxInShown + delta
         next = ((next % searchMatchCount) + searchMatchCount) % searchMatchCount
         val target = shownMessages[next]
-        val realIndex = messages.indexOfFirst { it.id == target.id }
-        if (realIndex >= 0) scope.launch { listState.animateScrollToItem(realIndex) }
+        val targetIndex = entries.indexOfFirst { e ->
+            when (e) {
+                is ChatListEntry.Single -> e.msg.id == target.id
+                is ChatListEntry.Tools -> e.items.any { it.id == target.id }
+            }
+        }
+        if (targetIndex >= 0) scope.launch { listState.animateScrollToItem(targetIndex) }
     }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -855,7 +872,11 @@ fun AiAssistantPanel(
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(shownMessages, key = { it.id }) { msg ->
+                    items(entries, key = { it.key }) { entry ->
+                      if (entry is ChatListEntry.Tools) {
+                        ToolGroupCard(entry.items)
+                      } else {
+                        val msg = (entry as ChatListEntry.Single).msg
                         val lastBodyId = messages.lastOrNull {
                             (it.kind == ChatKind.ASSISTANT || it.kind == ChatKind.REASONING) &&
                                 (it.turn == currentTurn || currentTurn < 0)
@@ -890,6 +911,7 @@ fun AiAssistantPanel(
                                 fullscreenText = title to m.text
                             },
                         )
+                      }
                     }
                 }
 
@@ -2241,6 +2263,196 @@ private fun ToolCallCard(msg: ChatMessage) {
                         Spacer(Modifier.height(4.dp))
                         SelectionContainer {
                             Text(msg.toolSummary.take(1500), style = MaterialTheme.typography.bodySmall, color = scheme.onSurface)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private sealed interface ChatListEntry {
+    val key: Any
+    data class Single(val msg: ChatMessage) : ChatListEntry { override val key: Any get() = msg.id }
+    data class Tools(val items: List<ChatMessage>) : ChatListEntry { override val key: Any get() = "toolgrp_${items.first().id}" }
+}
+
+/** 按 AI 轮次把工具调用聚合进同一张卡片（turn 为 0 的旧消息只合并相邻项，避免跨会话历史混并）。 */
+private fun buildChatEntries(list: List<ChatMessage>): List<ChatListEntry> {
+    val out = ArrayList<ChatListEntry>(list.size)
+    val toolIdxByTurn = HashMap<Int, Int>()
+    for (m in list) {
+        if (m.kind != ChatKind.TOOL) {
+            out.add(ChatListEntry.Single(m))
+            continue
+        }
+        val t = m.turn
+        if (t != 0) {
+            val existing = toolIdxByTurn[t]
+            if (existing != null) {
+                val grp = out[existing] as ChatListEntry.Tools
+                out[existing] = ChatListEntry.Tools(grp.items + m)
+            } else {
+                toolIdxByTurn[t] = out.size
+                out.add(ChatListEntry.Tools(listOf(m)))
+            }
+        } else {
+            val last = out.lastOrNull()
+            if (last is ChatListEntry.Tools && last.items.lastOrNull()?.turn == 0) {
+                val idx = out.size - 1
+                out[idx] = ChatListEntry.Tools(last.items + m)
+            } else {
+                out.add(ChatListEntry.Tools(listOf(m)))
+            }
+        }
+    }
+    return out
+}
+
+@OptIn(androidx.compose.animation.ExperimentalAnimationApi::class)
+@Composable
+private fun ToolGroupCard(items: List<ChatMessage>) {
+    if (items.isEmpty()) return
+    var expanded by remember(items.first().id) { mutableStateOf(false) }
+    var openRowId by remember(items.first().id) { mutableStateOf<Long?>(null) }
+    val latest = items.last()
+    val scheme = MaterialTheme.colorScheme
+    val anyRunning = items.any { !it.toolDone }
+    val allOk = items.all { !it.toolDone || it.toolOk }
+
+    Surface(
+        shape = roundedShape(12.dp),
+        color = scheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        onClick = { expanded = !expanded },
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    Icons.Filled.Settings,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = scheme.primary,
+                )
+                Spacer(Modifier.width(8.dp))
+                // 不展开时只显示最新调用工具的中文名称；切换工具时文字上下滑动过渡
+                AnimatedContent(
+                    targetState = latest.id,
+                    transitionSpec = {
+                        (slideInVertically(animationSpec = tween(240)) { h -> h } + fadeIn(animationSpec = tween(160))) togetherWith
+                            (slideOutVertically(animationSpec = tween(220)) { h -> -h } + fadeOut(animationSpec = tween(140)))
+                    },
+                    modifier = Modifier.weight(1f),
+                    label = "toolNameSwitch",
+                ) { id ->
+                    val targetMsg = items.lastOrNull { it.id == id } ?: latest
+                    Text(
+                        text = com.renpy.mobile.ai.ToolRowModel.chineseTitle(
+                            targetMsg.toolName.ifBlank { targetMsg.text.substringBefore(' ').substringBefore(':').trim() },
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = scheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                if (anyRunning) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = scheme.primary,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (allOk) Icons.Filled.CheckCircle else Icons.Filled.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = if (allOk) scheme.primary else scheme.error,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null, modifier = Modifier.size(18.dp), tint = scheme.onSurfaceVariant,
+                )
+            }
+            if (expanded) {
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    items.forEachIndexed { idx, toolMsg ->
+                        val dName = toolMsg.toolName.ifBlank {
+                            toolMsg.text.substringBefore(' ').substringBefore(':').trim()
+                        }
+                        val info = remember(dName, toolMsg.toolArgs, toolMsg.toolSummary) {
+                            com.renpy.mobile.ai.ToolRowModel.describe(dName, toolMsg.toolArgs, toolMsg.toolSummary)
+                        }
+                        val rowOpen = openRowId == toolMsg.id
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { openRowId = if (rowOpen) null else toolMsg.id }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${idx + 1}.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    modifier = Modifier.width(24.dp),
+                                )
+                                Text(
+                                    com.renpy.mobile.ai.ToolRowModel.chineseTitle(dName),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = scheme.onSurface,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    info.target,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                if (!toolMsg.toolDone) {
+                                    androidx.compose.material3.CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp), strokeWidth = 1.8.dp, color = scheme.primary,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (toolMsg.toolOk) Icons.Filled.CheckCircle else Icons.Filled.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = if (toolMsg.toolOk) scheme.primary else scheme.error,
+                                    )
+                                }
+                            }
+                            if (rowOpen) {
+                                if (toolMsg.toolArgs.isNotBlank() && toolMsg.toolArgs != "{}") {
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        toolMsg.toolArgs.take(1000),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = scheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (toolMsg.toolDone && toolMsg.toolSummary.isNotBlank()) {
+                                    Spacer(Modifier.height(4.dp))
+                                    SelectionContainer {
+                                        Text(
+                                            toolMsg.toolSummary.take(1200),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurface,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

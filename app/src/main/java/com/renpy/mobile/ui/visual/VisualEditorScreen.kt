@@ -17,6 +17,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -166,8 +172,12 @@ fun VisualEditorScreen(
     var showGraphSheet by remember { mutableStateOf(false) }
     var graphFilter by remember { mutableStateOf("") }
     var canvasScale by remember { mutableStateOf(0.85f) }
-    var zoomInTick by remember { mutableIntStateOf(0) }
-    var zoomOutTick by remember { mutableIntStateOf(0) }
+    var scaleBadgeVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(canvasScale) {
+        scaleBadgeVisible = true
+        kotlinx.coroutines.delay(850)
+        scaleBadgeVisible = false
+    }
     var deleteGraphConfirm by remember { mutableStateOf(false) }
     var dismissedErrorKey by remember { mutableStateOf<String?>(null) }
 
@@ -467,8 +477,6 @@ fun VisualEditorScreen(
                         characters = ui.project.characters,
                         selectedNodeId = ui.selectedNodeId,
                         fitRequest = fitRequest,
-                        zoomInTick = zoomInTick,
-                        zoomOutTick = zoomOutTick,
                         onScaleChanged = { canvasScale = it },
                         onSelectNode = { editorState.selectNode(it) },
                         onMoveNodeStart = { editorState.pushUndo() },
@@ -523,24 +531,37 @@ fun VisualEditorScreen(
                         IconButton(onClick = { fitRequest++ }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Filled.FitScreen, contentDescription = "适配全图", modifier = Modifier.size(20.dp))
                         }
-                        IconButton(onClick = { zoomOutTick++ }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.Remove, contentDescription = "缩小", modifier = Modifier.size(16.dp))
-                        }
-                        TextButton(
-                            onClick = { fitRequest++ },
-                            contentPadding = PaddingValues(horizontal = 2.dp),
-                            modifier = Modifier.heightIn(min = 36.dp).widthIn(min = 48.dp),
-                        ) {
-                            Text("${(canvasScale * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
-                        }
-                        IconButton(onClick = { zoomInTick++ }, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.Add, contentDescription = "放大", modifier = Modifier.size(16.dp))
-                        }
+                    }
+                }
+
+                // 左下角缩放比例：只在缩放发生变化时渐显，停止变化约 0.85s 后渐隐
+                val selected = ui.selectedNode
+                val scaleBadgeAlpha by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (scaleBadgeVisible) 1f else 0f,
+                    animationSpec = tween(durationMillis = if (scaleBadgeVisible) 180 else 480),
+                    label = "scaleBadgeAlpha",
+                )
+                if (scaleBadgeAlpha > 0.01f) {
+                    Surface(
+                        shape = roundedShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 14.dp, bottom = if (selected != null && inspectorNodeId == null) 70.dp else 16.dp)
+                            .graphicsLayer { alpha = scaleBadgeAlpha }
+                            .zIndex(7f),
+                    ) {
+                        Text(
+                            text = "${(canvasScale * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        )
                     }
                 }
 
                 // 底部选中卡片操作条：编辑 / 舞台 / 删除（两种模式一致）
-                val selected = ui.selectedNode
                 if (selected != null && inspectorNodeId == null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

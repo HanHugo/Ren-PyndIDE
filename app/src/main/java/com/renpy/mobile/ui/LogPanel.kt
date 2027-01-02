@@ -109,9 +109,9 @@ fun LogPanel(
         else -> MaterialTheme.colorScheme.error
     }
 
-    val pillBg = Color(0xEC1B2028)
-    val pillText = Color(0xFFF3F4F6)
-    val pillSub = Color(0xFFB6BECB)
+    val pillBg = Color(0xFFFFFFFF)
+    val pillText = Color(0xFF181A1F)
+    val pillSub = Color(0xFF5B6270)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -176,7 +176,7 @@ fun LogPanel(
                         LinearProgressIndicator(
                             progress = { if (compileTotal > 0) (compileDone.toFloat() / compileTotal).coerceIn(0f, 1f) else 0.3f },
                             modifier = Modifier.width(44.dp).height(3.dp).clip(RoundedCornerShape(50)),
-                            color = Color(0xFF7EB0FF),
+                            color = Color(0xFF2563EB),
                             trackColor = Color(0xFF343C49),
                         )
                     }
@@ -219,13 +219,13 @@ fun LogPanel(
                                 Text(
                                     text = "${compileDone} / ${compileTotal}  ·  ${compileDone * 100 / compileTotal}%",
                                     style = MaterialTheme.typography.labelMediumEmphasized,
-                                    color = Color(0xFF8AB4F8),
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             } else {
                                 Text(
                                     text = t("准备中…"),
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = Color(0xFF8AB4F8),
+                                    color = MaterialTheme.colorScheme.primary,
                                 )
                             }
                         }
@@ -249,8 +249,8 @@ fun LogPanel(
                                     .fillMaxWidth()
                                     .height(8.dp)
                                     .clip(RoundedCornerShape(50)),
-                                color = Color(0xFF8AB4F8),
-                                trackColor = Color(0xFF343C49),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.primaryContainer,
                             )
                         } else {
                             LinearProgressIndicator(
@@ -258,8 +258,8 @@ fun LogPanel(
                                     .fillMaxWidth()
                                     .height(8.dp)
                                     .clip(RoundedCornerShape(50)),
-                                color = Color(0xFF8AB4F8),
-                                trackColor = Color(0xFF343C49),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.primaryContainer,
                             )
                         }
                     }
@@ -357,7 +357,7 @@ private fun LogRow(log: LogEntry, onLocate: (LogEntry) -> Unit) {
                     log.time,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 10.sp,
-                    color = Color(0xFFB6BECB),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 if (log.hasLocation) {
                     Spacer(Modifier.width(6.dp))
@@ -365,7 +365,7 @@ private fun LogRow(log: LogEntry, onLocate: (LogEntry) -> Unit) {
                         "${log.file.substringAfterLast('/')}:${log.line}",
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
-                        color = Color(0xFF8AB4F8),
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }
@@ -374,7 +374,7 @@ private fun LogRow(log: LogEntry, onLocate: (LogEntry) -> Unit) {
                 log.message,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
-                color = Color(0xFFFF8A80),
+                color = MaterialTheme.colorScheme.error,
                 maxLines = 5,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -396,13 +396,13 @@ private fun LogRow(log: LogEntry, onLocate: (LogEntry) -> Unit) {
                 log.time,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
-                color = Color(0xFFB6BECB),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.width(10.dp))
             Text(
                 log.message,
                 fontSize = 12.sp,
-                color = if (log.level == LogLevel.INFO) Color(0xFFD5DBE5) else logColor(log.level),
+                color = if (log.level == LogLevel.INFO) MaterialTheme.colorScheme.onSurface else logColor(log.level),
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
             )
