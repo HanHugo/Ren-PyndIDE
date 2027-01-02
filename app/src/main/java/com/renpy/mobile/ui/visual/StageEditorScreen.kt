@@ -665,7 +665,7 @@ private fun PlacementSlider(
     }
 }
 
-/** 采样解码（仿布局助手）：大图先降采样，避免舞台解码原图爆内存。 */
+/** 采样解码：大图先降采样，避免舞台解码原图爆内存。 */
 private fun decodeSampled(file: File, maxDim: Int): ImageBitmap? {
     if (!file.isFile) return null
     return try {

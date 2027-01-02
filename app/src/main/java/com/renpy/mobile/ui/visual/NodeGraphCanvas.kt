@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -139,8 +140,16 @@ fun NodeGraphCanvas(
     var linkingPort by remember { mutableStateOf(VisualEdge.PORT_NEXT) }
     var linkingWorld by remember { mutableStateOf(Offset.Zero) }
 
-    fun worldToScreen(world: Offset): Offset = world * scale + pan
-    fun screenToWorld(screen: Offset): Offset = (screen - pan) / scale
+    // 世界坐标单位 = dp，pan 与 Canvas/offset 坐标单位 = px，必须乘 density 换算
+    val pxPerDp = density.density
+    fun worldToScreen(world: Offset): Offset = Offset(
+        world.x * scale * pxPerDp + pan.x,
+        world.y * scale * pxPerDp + pan.y,
+    )
+    fun screenToWorld(screen: Offset): Offset = Offset(
+        (screen.x - pan.x) / (scale * pxPerDp),
+        (screen.y - pan.y) / (scale * pxPerDp),
+    )
 
     fun reportCenter() {
         if (canvasSize == IntSize.Zero) return
@@ -153,20 +162,20 @@ fun NodeGraphCanvas(
     }
 
     // 适配全图：按节点包围盒算 scale/pan（瞬时定位，高频操作不动效）
-    LaunchedEffect(fitRequest, graph.id) {
-        if (fitRequest == 0 || graph.nodes.isEmpty() || canvasSize == IntSize.Zero) return@LaunchedEffect
+    LaunchedEffect(fitRequest, graph.id, canvasSize != IntSize.Zero) {
+        if (graph.nodes.isEmpty() || canvasSize == IntSize.Zero) return@LaunchedEffect
         val minX = graph.nodes.minOf { it.x }.toFloat()
         val minY = graph.nodes.minOf { it.y }.toFloat()
         val maxX = graph.nodes.maxOf { it.x }.toFloat() + NODE_W
         val maxY = graph.nodes.maxOf { it.y + nodeHeight(it) }.toFloat()
-        val fitScale = minOf(
-            canvasSize.width / (maxX - minX + 96f),
-            canvasSize.height / (maxY - minY + 96f),
-        ).coerceIn(MIN_SCALE, 1.0f)
+        val wPx = (maxX - minX + 64f) * pxPerDp
+        val hPx = (maxY - minY + 64f) * pxPerDp
+        val fitScale = minOf(canvasSize.width / wPx, canvasSize.height / hPx)
+            .coerceIn(MIN_SCALE, 1.0f)
         scale = fitScale
         pan = Offset(
-            (canvasSize.width - (maxX - minX) * fitScale) / 2f - minX * fitScale,
-            (canvasSize.height - (maxY - minY) * fitScale) / 2f - minY * fitScale,
+            (canvasSize.width - (maxX - minX) * fitScale * pxPerDp) / 2f - minX * fitScale * pxPerDp,
+            (canvasSize.height - (maxY - minY) * fitScale * pxPerDp) / 2f - minY * fitScale * pxPerDp,
         )
         reportCenter()
     }
@@ -179,22 +188,27 @@ fun NodeGraphCanvas(
 
     Box(
         modifier = modifier
+            .clipToBounds() // 防止平移/缩放时卡片画到画布外、盖住标题栏与状态栏
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            .onSizeChanged { canvasSize = it; reportCenter() }
-            .pointerInput(graph.id) {
-                detectTransformGestures { centroid, panChange, zoom, _ ->
-                    val newScale = (scale * zoom).coerceIn(MIN_SCALE, MAX_SCALE)
-                    val effectiveZoom = newScale / scale
-                    // 以捏合中心为锚缩放，再叠加平移
-                    pan = centroid - (centroid - pan) * effectiveZoom + panChange
-                    scale = newScale
-                    reportCenter()
-                }
-            }
-            .pointerInput(graph.id) {
-                detectTapGestures(onTap = { onSelectNode(null) })
-            },
+            .onSizeChanged { canvasSize = it; reportCenter() },
     ) {
+        // 背景交互层（独立兄弟节点，不拦截卡片触摸）：单指拖空白平移、双指捏合缩放、点空白取消选中
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(graph.id) {
+                    detectTransformGestures { centroid, panChange, zoom, _ ->
+                        val newScale = (scale * zoom).coerceIn(MIN_SCALE, MAX_SCALE)
+                        val effectiveZoom = newScale / scale
+                        pan = centroid - (centroid - pan) * effectiveZoom + panChange
+                        scale = newScale
+                        reportCenter()
+                    }
+                }
+                .pointerInput(graph.id) {
+                    detectTapGestures(onTap = { onSelectNode(null) })
+                },
+        )
         Canvas(modifier = Modifier.fillMaxSize()) {
             // 网格（世界步距 40，随缩放）
             val step = 40f * scale
@@ -257,8 +271,9 @@ fun NodeGraphCanvas(
                 onTap = { onSelectNode(node.id) },
                 onDoubleTap = { onSelectNode(node.id); onOpenInspector(node.id) },
                 onDragBy = { dx, dy ->
+                    // dragAmount 是卡片局部像素（已含 1/scale 局部变换），除以 pxPerDp 即得世界 dp
                     onSelectNode(node.id)
-                    onMoveNode(node.id, node.x + dx / scale, node.y + dy / scale)
+                    onMoveNode(node.id, node.x + dx / pxPerDp, node.y + dy / pxPerDp)
                 },
                 onPortDragStart = { port ->
                     linkingFrom = node.id
@@ -266,7 +281,7 @@ fun NodeGraphCanvas(
                     linkingWorld = outputPortWorld(node, port)
                 },
                 onPortDragBy = { dx, dy ->
-                    linkingWorld += Offset(dx / scale, dy / scale)
+                    linkingWorld += Offset(dx / pxPerDp, dy / pxPerDp)
                 },
                 onPortDragEnd = {
                     val target = graph.nodes.lastOrNull { candidate ->
@@ -334,6 +349,62 @@ private fun NodeCard(
     else MaterialTheme.colorScheme.outlineVariant
     // 外层底部多留 24dp 给端口 48dp 命中框下半部分，避免超出父布局边界被裁掉触控
     Box(modifier = modifier.width(NODE_W.dp).height((nodeHeight(node) + 24f).dp)) {
+        // 输入端口（顶部中心，纯指示；放在卡片 Column 之前，避免遮挡卡片点按/拖动）
+        if (node.type != VisualNodeType.START) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-7).dp)
+                    .size(14.dp)
+                    .clip(roundedShape(7.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(2.dp, MaterialTheme.colorScheme.outline, roundedShape(7.dp)),
+            )
+        }
+        // 输出端口：圆心固定在卡片底边 nodeHeight 处，与 outputPortWorld/连线起点严格对齐；
+        // 放在 Column 下层，卡片区域内的触摸优先给卡片，卡片下方露出部分负责拖出连线。
+        for (port in outputPorts(node)) {
+            val connected = port.port in connectedPorts
+            Box(
+                modifier = Modifier
+                    .offset(
+                        x = (NODE_W * port.fraction - 24f).dp,
+                        y = (nodeHeight(node) - 24f).dp,
+                    )
+                    .size(48.dp)
+                    .pointerInput(node.id, port.port) {
+                        detectDragGestures(
+                            onDragStart = { onPortDragStart(port.port) },
+                            onDragEnd = { onPortDragEnd() },
+                            onDragCancel = { onPortDragCancel() },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            onPortDragBy(dragAmount.x, dragAmount.y)
+                        }
+                    },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(14.dp)
+                        .clip(roundedShape(7.dp))
+                        .background(
+                            if (connected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.surface,
+                        )
+                        .border(2.dp, MaterialTheme.colorScheme.primary, roundedShape(7.dp)),
+                )
+                if (port.label.isNotEmpty()) {
+                    Text(
+                        text = port.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
+            }
+        }
+
         Column(
             modifier = Modifier
                 .width(NODE_W.dp)
@@ -401,61 +472,7 @@ private fun NodeCard(
                 }
             }
         }
-        // 输入端口（顶部中心，纯指示）
-        if (node.type != VisualNodeType.START) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = (-7).dp)
-                    .size(14.dp)
-                    .clip(roundedShape(7.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(2.dp, MaterialTheme.colorScheme.outline, roundedShape(7.dp)),
-            )
-        }
-        // 输出端口：48dp 命中区 + 14dp 圆点 + 标签，拖出连线
-        for (port in outputPorts(node)) {
-            val connected = port.port in connectedPorts
-            Box(
-                modifier = Modifier
-                    .offset(
-                        x = (NODE_W * port.fraction - 24f).dp,
-                        y = (nodeHeight(node) - 24f).dp,
-                    )
-                    .size(48.dp)
-                    .pointerInput(node.id, port.port) {
-                        detectDragGestures(
-                            onDragStart = { onPortDragStart(port.port) },
-                            onDragEnd = { onPortDragEnd() },
-                            onDragCancel = { onPortDragCancel() },
-                        ) { change, dragAmount ->
-                            change.consume()
-                            onPortDragBy(dragAmount.x, dragAmount.y)
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        modifier = Modifier
-                            .size(14.dp)
-                            .clip(roundedShape(7.dp))
-                            .background(
-                                if (connected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surface,
-                            )
-                            .border(2.dp, MaterialTheme.colorScheme.primary, roundedShape(7.dp)),
-                    )
-                    if (port.label.isNotEmpty()) {
-                        Text(
-                            text = port.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
+        // 端口占位标记（移动位置，稍后统一放到卡片下层绘制）
     }
 }
 
@@ -523,8 +540,10 @@ internal fun nodeSummary(node: VisualNode, characters: List<VisualCharacter>): S
     VisualNodeType.NARRATION, VisualNodeType.COMMENT -> node.text
     VisualNodeType.MENU -> node.menuPrompt.ifEmpty { t("（无提示）") }
     VisualNodeType.JUMP -> "jump ${node.targetLabel}"
-    VisualNodeType.CALL -> "call ${node.targetLabel}"
-    VisualNodeType.RETURN -> "return"
+    VisualNodeType.CALL -> "call ${node.targetLabel}" +
+        ((node.extra["callArgs"] as? String)?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: "")
+    VisualNodeType.RETURN -> "return" +
+        ((node.extra["returnValue"] as? String)?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: "")
     VisualNodeType.SCENE, VisualNodeType.SHOW, VisualNodeType.HIDE -> buildString {
         append(node.type.wire).append(' ').append(node.imageName)
         if (node.atPosition.isNotEmpty()) append(" at ").append(node.atPosition)

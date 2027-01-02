@@ -116,7 +116,6 @@ fun EditorScreen(
     var showQuickTools by remember { mutableStateOf(false) }
     var editorExternalCommand by remember { mutableStateOf<EditorExternalCommand?>(null) }
     var pendingErrorJump by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var showLayoutAssistant by remember { mutableStateOf(false) }
     var showVisualEditor by remember { mutableStateOf(false) }
     var showCompileActions by remember { mutableStateOf(false) }
     var compiling by remember { mutableStateOf(false) }
@@ -555,17 +554,6 @@ fun EditorScreen(
                     onToggleDrawer = if (useDualPane) { {} } else toggleDrawer,
                     quickToolsOpen = showQuickTools,
                     onToggleQuickTools = { showQuickTools = !showQuickTools },
-                    onToggleLayoutAssistant = {
-                        // 打开布局助手前先保存当前文件，确保解析器读到最新脚本
-                        saveAll { ok ->
-                            if (ok) {
-                                showLayoutAssistant = true
-                                addLog(LogLevel.INFO, t("布局助手已打开"))
-                            } else {
-                                messenger.show(t("有文件尚未保存成功，请先处理保存冲突"), MessageTone.WARNING)
-                            }
-                        }
-                    },
                     onOpenVisualEditor = {
                         // 打开可视化编辑器前先保存，确保导入读到最新脚本
                         saveAll { ok ->
@@ -763,31 +751,6 @@ fun EditorScreen(
                         )
                     }
                 }
-            }
-
-            // 布局助手：解析 rpy 布局并可视化编辑（ModalBottomSheet overlay）
-            if (showLayoutAssistant && currentTab != null) {
-                LayoutAssistantSheet(
-                    project = project,
-                    currentFilePath = currentTab.path,
-                    onDismiss = { showLayoutAssistant = false },
-                    onApplyCode = { newCode ->
-                        // 布局助手回写了当前打开的文件：同步内存标签 + 标记脏，并刷新磁盘哈希防止误判外部冲突
-                        val idx = tabs.indexOfFirst { it.path == currentTab.path }
-                        if (idx >= 0) {
-                            tabs[idx] = tabs[idx].copy(content = newCode, dirty = true)
-                        }
-                        scope.launch {
-                            val h = withContext(Dispatchers.IO) { runCatching { fileStore.hashOf(currentTab.path.let { File(it) }) }.getOrNull() }
-                            val i2 = tabs.indexOfFirst { it.path == currentTab.path }
-                            if (i2 >= 0) tabs[i2] = tabs[i2].copy(baseHash = h)
-                        }
-                    },
-                    onToast = { msg ->
-                        addLog(LogLevel.INFO, msg)
-                        messenger.show(msg, MessageTone.INFO)
-                    },
-                )
             }
 
             // 可视化编辑器：节点图全屏覆盖，关闭后刷新文件树（导出产物出现）

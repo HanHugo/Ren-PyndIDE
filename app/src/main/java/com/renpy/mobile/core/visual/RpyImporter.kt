@@ -49,6 +49,14 @@ object RpyImporter {
             activeGraphId = graphs.firstOrNull()?.id ?: "",
             extra = extra,
         )
+        if (state.rawScreenBlocks > 0) {
+            state.warnings += "已原样保留 ${state.rawScreenBlocks} 个 screen 界面块（不参与节点图编辑，保存导出时完整写回 game/ve_generated/05_ve_raw_top_level.rpy）"
+        }
+        val otherRaw = state.rawInitBlocks + state.rawStyleBlocks +
+            state.rawTransformBlocks + state.rawOtherTopBlocks
+        if (otherRaw > 0) {
+            state.warnings += "已原样保留 $otherRaw 个初始化/样式/其它顶层代码块（保存导出时完整写回，不会丢失）"
+        }
         return ImportResult(project, state.warnings)
     }
 
@@ -106,6 +114,8 @@ object RpyImporter {
         val variables = mutableListOf<VisualVariable>()
         val rawDefinitions = mutableListOf<String>()
         val warnings = mutableListOf<String>()
+        var rawScreenBlocks = 0; var rawInitBlocks = 0; var rawStyleBlocks = 0
+        var rawTransformBlocks = 0; var rawOtherTopBlocks = 0
         /** transform ve_pos_* 名 -> (xalign, yalign, zoom)。 */
         val stageTransforms = mutableMapOf<String, Triple<Double, Double, Double>>()
         var currentFile = ""
@@ -123,7 +133,6 @@ object RpyImporter {
         private var pos = 0
         private var nodeSeq = 0
         private var edgeSeq = 0
-        private var layoutY = 0
         private val usedNodeIds = mutableSetOf<String>()
         private var currentGraphId = ""
         private var currentLabel = ""
@@ -159,20 +168,27 @@ object RpyImporter {
                                 }
                             }
                         } else {
+                            state.rawInitBlocks++
                             rawTop(line)
                             block.forEach { rawTop(it) }
                         }
                     }
-                    else -> { rawTop(line); pos++; collectBlock(line.indent).forEach { rawTop(it) } }
+                    else -> {
+                        when {
+                            c == "screen:" || c.startsWith("screen ") || c.startsWith("screen:") -> state.rawScreenBlocks++
+                            c == "style:" || c.startsWith("style ") -> state.rawStyleBlocks++
+                            c == "transform:" || c.startsWith("transform ") -> state.rawTransformBlocks++
+                            else -> state.rawOtherTopBlocks++
+                        }
+                        rawTop(line); pos++; collectBlock(line.indent).forEach { rawTop(it) }
+                    }
                 }
             }
         }
 
+        /** 原样保留到 rawDefinitions（按块汇总提示，不逐行刷警告）。 */
         private fun rawTop(line: RawLine) {
             state.rawDefinitions += " ".repeat(line.indent) + line.content
-            if (!line.content.startsWith("#")) {
-                state.warnings += "${state.currentFile}: 顶层语句未结构化导入，原样保存：${line.content.take(60)}"
-            }
         }
 
         /** 收集 indent 大于 [parentIndent] 的后续行（不含父行）。 */
@@ -255,8 +271,8 @@ object RpyImporter {
                 else -> rawName
             }
             if (!rawName.startsWith(".")) currentLabel = label
-            nodeSeq = 0; edgeSeq = 0; layoutY = 0
             usedNodeIds.clear(); localLabelTargets.clear()
+            nodeSeq = 0; edgeSeq = 0
             currentGraphId = "g_" + label.replace(Regex("[^A-Za-z0-9_]"), "_")
             val blockLines = collectBlock(line.indent)
             val items = BlockParser(blockLines.toMutableList()).parseSequence(blockLines.firstOrNull()?.indent ?: line.indent + 4)
@@ -272,13 +288,11 @@ object RpyImporter {
                 if (firstId != null) edges += edge(start.id, firstId, VisualEdge.PORT_NEXT)
             }
             linkSequence(items, mergeTarget = null, edges = edges)
+            autoLayout(nodes, edges)
             val graph = VisualGraph(
                 id = currentGraphId, label = label, nodes = nodes, edges = edges,
                 extra = if (params.isEmpty()) emptyMap() else mapOf("labelParams" to params),
             )
-            if (params.isNotEmpty()) {
-                state.warnings += "${state.currentFile}: label $label 带参数，导出时不还原：$params"
-            }
             if (state.graphs.any { it.label == label }) {
                 state.warnings += "${state.currentFile}: label 重复，后者覆盖风险：$label"
             }
@@ -340,8 +354,58 @@ object RpyImporter {
         private fun nextNodeId(recovered: String?): String =
             uniqueId(recovered?.takeIf { it.isNotEmpty() } ?: "n${++nodeSeq}")
 
-        private fun layout(node: VisualNode, depth: Int): VisualNode =
-            node.copy(x = depth * 320.0, y = (layoutY++) * 140.0)
+        private fun layout(node: VisualNode, @Suppress("UNUSED_PARAMETER") depth: Int): VisualNode = node
+
+        /**
+         * 分层网格自动排布（单位 dp）：按从入口出发的最长链路深度分行、同排按列错开。
+         * 行高按该行最高卡片动态计算（menu 卡片比普通卡片高），任何节点都不重叠。
+         */
+        private fun autoLayout(nodes: MutableList<VisualNode>, edges: List<VisualEdge>) {
+            if (nodes.isEmpty()) return
+            val ids = nodes.map { it.id }.toSet()
+            val adj = nodes.associate { n ->
+                n.id to edges.filter { it.fromNodeId == n.id && it.toNodeId != n.id }
+                    .map { it.toNodeId }.filter { it in ids }.distinct()
+            }
+            val row = HashMap<String, Int>().apply { put(nodes.first().id, 0) }
+            repeat(nodes.size) {
+                for ((from, tos) in adj) {
+                    val r = row[from] ?: continue
+                    for (to in tos) if ((row[to] ?: -1) < r + 1) row[to] = r + 1
+                }
+            }
+            // 不可达（游离）节点放到现有最大行之后，不挤在 row=0
+            var nextFreeRow = (row.values.maxOrNull() ?: 0) + 1
+            for (n in nodes) if (n.id !in row) row[n.id] = nextFreeRow++
+
+            val grouped = nodes.withIndex().groupBy { row[it.value.id] ?: 0 }
+                .toSortedMap()
+            val colOf = HashMap<String, Int>()
+            var curY = 0.0
+            for ((_, list) in grouped) {
+                val sorted = list.sortedBy { it.index }
+                val usedCols = mutableSetOf<Int>()
+                var maxH = 0.0
+                for (indexed in sorted) {
+                    val n = indexed.value
+                    var col = 0
+                    while (col in usedCols) col++
+                    usedCols += col
+                    colOf[n.id] = col
+                    val h = if (n.type == VisualNodeType.MENU) {
+                        88.0 + n.menuChoices.size.coerceAtMost(6) * 26.0
+                    } else 88.0
+                    if (h > maxH) maxH = h
+                }
+                for (indexed in sorted) {
+                    nodes[indexed.index] = indexed.value.copy(
+                        x = (colOf[indexed.value.id] ?: 0) * 320.0,
+                        y = curY,
+                    )
+                }
+                curY += maxH + 64.0
+            }
+        }
 
         // ---------- 块内解析 ----------
 
@@ -533,11 +597,12 @@ object RpyImporter {
                         val target = c.removePrefix("jump ").trim()
                         when {
                             target.startsWith(".") -> { takeVeId(); p++; Item(gotoLocal = target) }
-                            VisualValidator.isValidLabel(target) ->
+                            (VisualValidator.isValidLabel(target) && target !in RENPY_STATEMENT_KEYWORDS) ->
                                 node(VisualNode(nextNodeId(veId), VisualNodeType.JUMP, targetLabel = target))
                             else -> degrade()
                         }
                     }
+                    c.startsWith("call screen ") || c == "call screen" -> degrade()
                     c.startsWith("call ") -> {
                         val rest = c.removePrefix("call ").trim()
                         val target = rest.split(Regex("\\s+")).first()
@@ -673,6 +738,11 @@ object RpyImporter {
         }
         flush()
     }
+
+    private val RENPY_STATEMENT_KEYWORDS = setOf(
+        "screen", "label", "menu", "jump", "call", "return", "scene", "show", "hide",
+        "play", "stop", "queue", "pause", "with", "if", "elif", "else", "while", "for", "pass",
+    )
 
     // ---------- 字符串工具 ----------
 

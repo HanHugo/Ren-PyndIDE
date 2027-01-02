@@ -274,4 +274,54 @@ label start:
         assertEquals("bg room", StageImageResolver.imageNameOf("images/bg_room.png"))
         assertEquals("images/eileen/happy.png", StageImageResolver.resolve("eileen happy", listOf("images/eileen/happy.png")))
     }
+
+    @Test
+    fun largeScreenImportProducesFewSummaryWarningsAndNoOverlapLayout() {
+        val screenLines = (1..180).joinToString("\n") { index -> "    text \"line" + index + "\"" }
+        val src = """
+screen big_screen():
+    tag menu
+$screenLines
+
+label start:
+    call screen md3_main(menu="home")
+    menu:
+        "第一个":
+            "选了第一个"
+        "第二个":
+            "选了第二个"
+        "第三个":
+            "选了第三个"
+        "第四个":
+            "选了第四个"
+    return
+""".trimIndent()
+        val result = RpyImporter.importScript(src)
+        // 574 条逐行提示应压缩为少量汇总说明，同时原文一个不少地保留
+        assertTrue("警告过多: ${result.warnings.size}", result.warnings.size <= 3)
+        val raw = (result.project.extra["rawDefinitions"] as List<*>).map { it.toString() }
+        assertEquals(182, raw.size)
+        // call screen 保留完整原文（不被当成 label "screen" 的 CALL）
+        val pyNodes = result.project.graphs.first().nodes.filter { it.type == VisualNodeType.PYTHON }
+        assertTrue(pyNodes.any { it.text == "call screen md3_main(menu=\"home\")" })
+        val files = RpyExporter.export(result.project)
+        assertTrue(files["ve_generated/05_ve_raw_top_level.rpy"]!!.contains("text \"line180\""))
+        val story = storyText(files)
+        assertTrue(story.contains("call screen md3_main(menu=\"home\")"))
+
+        // 所有节点包围盒互不重叠（卡片宽 240dp，高 88 或 88+26*n dp）
+        val nodes = result.project.graphs.first().nodes
+        for (i in nodes.indices) {
+            for (j in i + 1 until nodes.size) {
+                val a = nodes[i]; val b = nodes[j]
+                val ah = if (a.type == VisualNodeType.MENU) 88 + a.menuChoices.size.coerceAtMost(6) * 26 else 88
+                val bh = if (b.type == VisualNodeType.MENU) 88 + b.menuChoices.size.coerceAtMost(6) * 26 else 88
+                val overlap = a.x < b.x + 240 && b.x < a.x + 240 && a.y < b.y + bh && b.y < a.y + ah
+                assertFalse("节点重叠: $i (${a.x},${a.y}) 与 $j (${b.x},${b.y})", overlap)
+            }
+        }
+        assertEquals(VisualNodeType.START, nodes.first().type)
+        assertTrue(nodes.first().y <= nodes.minOf { it.y })
+        saveFixture("md3_like_import", result.project)
+    }
 }

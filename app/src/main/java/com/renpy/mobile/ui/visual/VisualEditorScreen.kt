@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -257,7 +258,7 @@ fun VisualEditorScreen(
             val bannerText = when {
                 errors.isNotEmpty() -> t("校验错误 {0} 项，导出将被阻断", errors.size)
                 warnings.isNotEmpty() -> t("校验警告 {0} 项", warnings.size)
-                ui.importWarnings.isNotEmpty() -> t("导入提示 {0} 项", ui.importWarnings.size)
+                ui.importWarnings.isNotEmpty() -> t("导入说明 {0} 条（原界面/初始化代码将完整写回）", ui.importWarnings.size)
                 else -> null
             }
             if (bannerText != null) {
@@ -268,17 +269,27 @@ fun VisualEditorScreen(
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                         .clip(roundedShape(10.dp))
                         .background(
-                            if (errors.isNotEmpty()) MaterialTheme.colorScheme.errorContainer
-                            else MaterialTheme.colorScheme.tertiaryContainer,
+                            when {
+                                errors.isNotEmpty() -> MaterialTheme.colorScheme.errorContainer
+                                warnings.isNotEmpty() -> MaterialTheme.colorScheme.tertiaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
                         )
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
                     Icon(
-                        imageVector = if (errors.isNotEmpty()) Icons.Filled.Error else Icons.Filled.Warning,
+                        imageVector = when {
+                            errors.isNotEmpty() -> Icons.Filled.Error
+                            warnings.isNotEmpty() -> Icons.Filled.Warning
+                            else -> Icons.Filled.Info
+                        },
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
-                        tint = if (errors.isNotEmpty()) MaterialTheme.colorScheme.onErrorContainer
-                        else MaterialTheme.colorScheme.onTertiaryContainer,
+                        tint = when {
+                            errors.isNotEmpty() -> MaterialTheme.colorScheme.onErrorContainer
+                            warnings.isNotEmpty() -> MaterialTheme.colorScheme.onTertiaryContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(

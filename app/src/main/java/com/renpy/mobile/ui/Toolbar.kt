@@ -14,7 +14,6 @@ import androidx.compose.material.icons.filled.AccountTree
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MenuBook
@@ -46,7 +45,7 @@ import androidx.compose.material.icons.filled.Numbers
 /**
  * 顶部工具栏（Expressive）：
  * - 左：项目树开关
- * - 右：手册 / 布局助手（占位）/ 扳手（弹出快捷菜单：查找替换/跳行/手册/字号）/ 保存 / 运行（无背景 CTA）
+ * - 右：手册 / 可视化编辑器 / 扳手（弹出快捷菜单：查找替换/跳行/手册/字号）/ 保存 / 运行（无背景 CTA）
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,8 +54,7 @@ fun AppToolbar(
     onToggleDrawer: () -> Unit,
     quickToolsOpen: Boolean = false,
     onToggleQuickTools: () -> Unit = {},
-    onToggleLayoutAssistant: () -> Unit = {},
-    onOpenVisualEditor: () -> Unit = {},
+        onOpenVisualEditor: () -> Unit = {},
     onOpenManual: () -> Unit = {},
     onOpenExtensions: () -> Unit = {},
     onOpenFind: () -> Unit = {},
@@ -87,14 +85,6 @@ fun AppToolbar(
                 Icon(
                     Icons.Filled.MenuBook,
                     contentDescription = t("手册"),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // 布局助手：可视化面板编辑
-            IconButton(onClick = onToggleLayoutAssistant) {
-                Icon(
-                    Icons.Filled.Dashboard,
-                    contentDescription = t("布局助手"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
