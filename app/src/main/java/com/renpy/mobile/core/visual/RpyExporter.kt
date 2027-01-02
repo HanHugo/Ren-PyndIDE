@@ -31,8 +31,12 @@ object RpyExporter {
                 rawLines.forEach { line -> appendLine(line) }
             }
         }
+        val storyGroups = LinkedHashMap<String, MutableList<VisualGraph>>()
         for (graph in project.graphs) {
-            files["ve_generated/10_ve_story_${fileSafe(graph.label)}.rpy"] = storyFile(project, graph)
+            storyGroups.getOrPut(storyTargetRelativePath(graph)) { mutableListOf() }.add(graph)
+        }
+        for ((target, graphs) in storyGroups) {
+            files[target] = storyFile(project, graphs)
         }
         return files
     }
@@ -96,16 +100,31 @@ object RpyExporter {
         return if (s.isEmpty() || s == "-0") "0" else s
     }
 
-    private fun storyFile(project: VisualProject, graph: VisualGraph): String = buildString {
+    /** 已接管的剧情 label 写回原脚本路径（原地留在 game/）；新建/无来源 graph 写到 ve_generated/。 */
+    fun storyTargetRelativePath(graph: VisualGraph): String {
+        val src = (graph.extra["sourceFile"] as? String).orEmpty().trim().replace('\\', '/')
+        val parts = src.split('/')
+        val safe = src.endsWith(".rpy", ignoreCase = true) &&
+            !src.startsWith("/") && !src.startsWith(".") &&
+            parts.none { it.isBlank() || it == "." || it == ".." } &&
+            !src.startsWith("ve_generated/") && !src.startsWith("cache/") &&
+            !src.startsWith("visual_editor/") && !src.contains("imported_backup") && !src.contains("..")
+        return if (safe) src else "ve_generated/10_ve_story_${fileSafe(graph.label)}.rpy"
+    }
+
+    private fun storyFile(project: VisualProject, graphs: List<VisualGraph>): String = buildString {
         append(header(project))
-        val params = (graph.extra["labelParams"] as? String).orEmpty()
-        appendLine("label ${graph.label}$params:")
-        val emitter = GraphEmitter(project, graph)
-        val body = emitter.emit()
-        if (body.isBlank()) {
-            appendLine("    pass")
-        } else {
-            append(body)
+        for (graph in graphs) {
+            val params = (graph.extra["labelParams"] as? String).orEmpty()
+            appendLine("label ${graph.label}$params:")
+            val emitter = GraphEmitter(project, graph)
+            val body = emitter.emit()
+            if (body.isBlank()) {
+                appendLine("    pass")
+            } else {
+                append(body)
+            }
+            appendLine()
         }
     }
 

@@ -689,17 +689,19 @@ class VisualEditorState(initial: VisualProject) {
      * 保存顺序：
      * 1. 原子写隐藏存档 `.renpyndide/visual-editor/project.json`（失败或冲突即返回，不动其它文件）；
      * 2. 校验（含与 `game/` 下未接管脚本 label 冲突检查），失败只留草稿 JSON，dirty 保持 true；
-     * 3. 写 `game/ve_generated/` 下全部导出脚本，任一失败保持 dirty=true 且不移动原文件；
+     * 3. 写回 `game/` 下的导出脚本：接管的原剧情脚本原地写回其原路径，未接管文件永不改动，绝不把原脚本移出 game/；
      * 4. 清理不再生成的旧 `10_ve_story_*.rpy`（仅删带生成器标记的文件）；
-     * 5. 把本次接管的原始 `.rpy` 移到隐藏备份目录（任一步失败回滚已移动文件），
+     * 5. 覆盖原脚本前先把首次纯净原稿备份到隐藏目录 original_backup/（不动原文件位置），
      *    全部成功后才清 dirty 并更新 project.json。
      */
     fun saveAndExport(projectRoot: File): SaveResult {
         val store = ProjectFileStore(projectRoot)
+        runCatching { VisualStorage.recoverMovedScripts(projectRoot) }
         val baseProject = _state.value.project.copy(
             activeGraphId = _state.value.activeGraphId,
-            extra = _state.value.project.extra + (KEY_IMPORTED_SOURCES to pendingImportedSources.sorted()),
+            extra = _state.value.project.extra - KEY_IMPORTED_SOURCES,
         )
+        val storyTargets = baseProject.graphs.map { RpyExporter.storyTargetRelativePath(it) }.toSet()
 
         fun fail(message: String, savedJson: Boolean) = SaveResult(false, listOf(message), savedJson = savedJson)
 
@@ -715,7 +717,7 @@ class VisualEditorState(initial: VisualProject) {
             is WriteOutcome.Rejected -> return fail("保存被拒绝：${outcome.reason}", savedJson = false)
         }
 
-        val externalLabels = collectExternalLabels(projectRoot)
+        val externalLabels = collectExternalLabels(projectRoot, storyTargets)
         val validatorErrors = VisualValidator.validate(baseProject, externalLabels)
             .filter { it.severity == "error" }
         if (validatorErrors.isNotEmpty()) {
@@ -728,6 +730,30 @@ class VisualEditorState(initial: VisualProject) {
         } catch (e: IllegalArgumentException) {
             _state.update { it.copy(project = baseProject) }
             return SaveResult(false, listOf(e.message ?: "导出失败"), savedJson = true)
+        }
+
+        // 原地写回前先备份纯净原稿到隐藏目录（已存在的首次原稿备份不覆盖），备份失败则不改动任何脚本
+        var backedUpCount = 0
+        for (rel in exported.keys.sorted()) {
+            if (rel.startsWith("ve_generated/")) continue
+            val orig = store.fileOf("game/$rel")
+            if (!orig.isFile) continue
+            val origText = runCatching { orig.readText(Charsets.UTF_8) }.getOrDefault("")
+            if (origText.contains(RpyExporter.GENERATOR_MARK)) continue
+            val bak = File(projectRoot, "${VisualStorage.ORIGINAL_BACKUP_DIR}/$rel")
+            try {
+                if (!bak.isFile) {
+                    bak.parentFile?.mkdirs()
+                    orig.copyTo(bak, overwrite = false)
+                    if (!bak.isFile || bak.length() != orig.length()) {
+                        throw java.io.IOException("原稿备份校验失败：$rel")
+                    }
+                    backedUpCount++
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(project = baseProject) }
+                return fail("原稿备份失败（未改动 game/ 原文件）：${e.message ?: rel}", savedJson = true)
+            }
         }
 
         for ((relative, content) in exported) {
@@ -757,44 +783,6 @@ class VisualEditorState(initial: VisualProject) {
             }
         }
 
-        // 移动已接管的原始脚本到 game/ 外的备份目录，杜绝 label/define 重复
-        val moved = mutableListOf<Pair<File, File>>() // source -> backup
-        fun rollbackMoves() {
-            for ((src, bak) in moved.asReversed()) {
-                runCatching {
-                    bak.parentFile?.let { src.parentFile?.mkdirs() }
-                    bak.copyTo(src, overwrite = true)
-                    bak.delete()
-                }
-            }
-        }
-        for (rel in pendingImportedSources.sorted()) {
-            val src = store.fileOf("game/$rel")
-            if (!src.isFile) continue
-            var bak = store.fileOf("$BACKUP_DIR/$rel")
-            var n = 2
-            while (bak.exists()) {
-                bak = store.fileOf("$BACKUP_DIR/$rel.bak$n")
-                n++
-            }
-            try {
-                bak.parentFile?.mkdirs()
-                src.copyTo(bak, overwrite = false)
-                if (!bak.isFile || bak.length() != src.length()) {
-                    bak.delete()
-                    throw java.io.IOException("备份写入校验失败：$rel")
-                }
-                if (!src.delete()) {
-                    throw java.io.IOException("原文件移出失败：game/$rel")
-                }
-                moved += src to bak
-            } catch (e: Exception) {
-                rollbackMoves()
-                _state.update { it.copy(project = baseProject) }
-                return fail("备份原脚本失败（已回滚）：${e.message ?: rel}", savedJson = true)
-            }
-        }
-
         pendingImportedSources.clear()
         val cleanExtra = baseProject.extra.toMutableMap().apply { remove(KEY_IMPORTED_SOURCES) }
         val finalProject = baseProject.copy(extra = cleanExtra)
@@ -802,7 +790,7 @@ class VisualEditorState(initial: VisualProject) {
         _state.update { it.copy(project = finalProject, dirty = false) }
         return SaveResult(
             true, emptyList(), savedJson = true,
-            exportedFiles = exported.keys.toList(), backedUpCount = moved.size,
+            exportedFiles = exported.keys.toList(), backedUpCount = backedUpCount,
         )
     }
 
@@ -814,8 +802,11 @@ class VisualEditorState(initial: VisualProject) {
         val backedUpCount: Int = 0,
     )
 
-    /** 收集 `game/` 下不由本次导出覆盖、也不在本次待移出清单里的外部脚本 label。 */
-    private fun collectExternalLabels(projectRoot: File): Map<String, String> {
+    /** 收集 `game/` 下不由本次导出原地覆盖、也不在本次待移出清单里的外部脚本 label。 */
+    private fun collectExternalLabels(
+        projectRoot: File,
+        storyTargets: Set<String> = emptySet(),
+    ): Map<String, String> {
         val gameDir = File(projectRoot, "game")
         if (!gameDir.isDirectory) return emptyMap()
         val result = LinkedHashMap<String, String>()
@@ -825,7 +816,7 @@ class VisualEditorState(initial: VisualProject) {
         }.sortedBy { it.path }.toList()
         for (f in files) {
             val relToGame = f.relativeTo(gameDir).path.replace('\\', '/')
-            if (relToGame in pendingImportedSources) continue
+            if (relToGame in pendingImportedSources || relToGame in storyTargets || relToGame.startsWith("ve_generated/")) continue
             val rel = "game/$relToGame"
             val text = runCatching { ProjectFileStore.decode(f.readBytes()).text }.getOrDefault("")
             for (sym in ExtLinter.extractSymbols(text, rel)) {
@@ -911,12 +902,41 @@ class VisualEditorState(initial: VisualProject) {
          */
         fun openProject(projectRoot: File, projectName: String): Pair<VisualProject, List<String>> {
             runCatching { VisualStorage.migrateLegacyStorage(projectRoot) }
+            // 自愈：把旧版移出 game/ 的原脚本搬回 game/ 原位，并清掉旧存档里的 importedSources
+            runCatching { VisualStorage.recoverMovedScripts(projectRoot) }
             val jsonFile = File(projectRoot, VisualStorage.PROJECT_JSON)
             if (jsonFile.isFile) {
                 runCatching { VisualCodec.decode(jsonFile.readText(Charsets.UTF_8)) }
                     .getOrNull()
                     ?.takeIf { it.graphs.isNotEmpty() }
-                    ?.let { return it to emptyList() }
+                    ?.let { saved ->
+                        val cleaned = saved.copy(extra = saved.extra - KEY_IMPORTED_SOURCES)
+                        val gDir = File(projectRoot, "game")
+                        val labelToFiles = HashMap<String, MutableList<String>>()
+                        if (gDir.isDirectory) {
+                            gDir.walkTopDown()
+                                .filter { f -> f.isFile && f.name.endsWith(".rpy", ignoreCase = true) }
+                                .sortedBy { it.path }
+                                .forEach { f ->
+                                    val rel = f.relativeTo(gDir).path.replace('\\', '/')
+                                    if (rel.startsWith("ve_generated/")) return@forEach
+                                    val txt = runCatching { ProjectFileStore.decode(f.readBytes()).text }.getOrDefault("")
+                                    for (m in Regex("(?m)^label\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*:").findAll(txt)) {
+                                        labelToFiles.getOrPut(m.groupValues[1]) { mutableListOf() }.add(rel)
+                                    }
+                                }
+                        }
+                        val patched = cleaned.graphs.map { g ->
+                            val existing = (g.extra["sourceFile"] as? String).orEmpty()
+                            if (existing.isNotBlank() && File(gDir, existing).isFile) {
+                                g
+                            } else {
+                                val matches = labelToFiles[g.label].orEmpty().distinct()
+                                if (matches.size == 1) g.copy(extra = g.extra + ("sourceFile" to matches.first())) else g
+                            }
+                        }
+                        return cleaned.copy(graphs = patched) to emptyList()
+                    }
             }
             val gameDir = File(projectRoot, "game")
             val scripts = if (gameDir.isDirectory) {
@@ -930,14 +950,12 @@ class VisualEditorState(initial: VisualProject) {
                         rel to ProjectFileStore.decode(f.readBytes()).text
                     }
             } else emptyMap()
-            if (scripts.isNotEmpty()) {
-                val result = RpyImporter.importFiles(scripts, projectName)
-                if (result.project.graphs.isNotEmpty() ||
-                    result.project.characters.isNotEmpty() || result.project.extra.isNotEmpty()
-                ) {
-                    val p = result.project.copy(
-                        extra = result.project.extra + (KEY_IMPORTED_SOURCES to scripts.keys.sorted()),
-                    )
+            // 只接管含剧情 label 的脚本；options.rpy / gui.rpy / screens.rpy 等无 label 脚本原封不动留在 game/
+            val storyScripts = scripts.filterValues { VisualStorage.hasStoryLabel(it) }
+            if (storyScripts.isNotEmpty()) {
+                val result = RpyImporter.importFiles(storyScripts, projectName, trackSourceFile = true)
+                if (result.project.graphs.isNotEmpty() || result.project.extra.isNotEmpty()) {
+                    val p = result.project.copy(extra = result.project.extra - KEY_IMPORTED_SOURCES)
                     return p to result.warnings
                 }
             }
@@ -960,35 +978,64 @@ class VisualEditorState(initial: VisualProject) {
          */
         fun restoreImportedBackup(projectRoot: File): Pair<Boolean, String> {
             runCatching { VisualStorage.migrateLegacyStorage(projectRoot) }
-            val backupRoot = File(projectRoot, BACKUP_DIR)
-            if (!backupRoot.isDirectory) return false to "没有可还原的可视化导入备份"
-            val files = backupRoot.walkTopDown().filter { it.isFile }.toList()
-            if (files.isEmpty()) return false to "备份目录为空"
-
-            val conflicts = files.filter { File(projectRoot, "game/" + it.relativeTo(backupRoot).path) .isFile }
-            if (conflicts.isNotEmpty()) {
-                return false to "以下目标位置已存在文件，拒绝覆盖：" +
-                    conflicts.take(3).joinToString { it.relativeTo(backupRoot).path }
+            val candidates = LinkedHashMap<String, File>()
+            val origBak = File(projectRoot, VisualStorage.ORIGINAL_BACKUP_DIR)
+            if (origBak.isDirectory) {
+                origBak.walkTopDown().filter { it.isFile && it.name.endsWith(".rpy", ignoreCase = true) }
+                    .sortedBy { it.path }.forEach { f ->
+                        candidates[f.relativeTo(origBak).path.replace('\\', '/')] = f
+                    }
             }
+            val legacyBak = File(projectRoot, BACKUP_DIR)
+            if (legacyBak.isDirectory) {
+                legacyBak.walkTopDown().filter { it.isFile && it.name.endsWith(".rpy", ignoreCase = true) }
+                    .sortedBy { it.path }.forEach { f ->
+                        val rel = f.relativeTo(legacyBak).path.replace('\\', '/')
+                        if (rel !in candidates) candidates[rel] = f
+                    }
+            }
+            if (candidates.isEmpty()) return false to "没有可还原的可视化备份"
+
             val stamp = System.currentTimeMillis()
             val stashRoot = File(projectRoot, "${VisualStorage.STORAGE_DIR}/restore_backup_$stamp").apply { mkdirs() }
+            var restored = 0
+            for ((rel, bakFile) in candidates) {
+                val target = File(projectRoot, "game/$rel")
+                try {
+                    target.parentFile?.mkdirs()
+                    if (target.isFile) {
+                        // 还原前把当前可视化版本留底到隐藏目录，不丢任何版本
+                        val keep = File(stashRoot, "replaced/$rel")
+                        keep.parentFile?.mkdirs()
+                        target.copyTo(keep, overwrite = true)
+                    }
+                    val tmp = File(target.parentFile, target.name + ".restore_tmp")
+                    bakFile.copyTo(tmp, overwrite = true)
+                    if (tmp.length() != bakFile.length()) {
+                        tmp.delete()
+                        return false to "还原校验失败：game/$rel"
+                    }
+                    if (target.exists()) target.delete()
+                    if (!tmp.renameTo(target)) {
+                        bakFile.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                    if (target.isFile && target.length() == bakFile.length()) {
+                        bakFile.delete()
+                        restored++
+                    }
+                } catch (e: Exception) {
+                    return false to "还原中断（已恢复 $restored 个）：${e.message ?: rel}"
+                }
+            }
+
+            // 清掉游戏编译路径下的可视化旧导出和旧画布存档，避免与还原后的原脚本冲突（全部移入隐藏留底目录）
             val veGen = File(projectRoot, "game/ve_generated")
             if (veGen.exists()) veGen.renameTo(File(stashRoot, "ve_generated"))
             val jsonFile = File(projectRoot, VisualStorage.PROJECT_JSON)
             if (jsonFile.isFile) jsonFile.renameTo(File(stashRoot, "project.json"))
 
-            var restored = 0
-            for (f in files) {
-                val target = File(projectRoot, "game/" + f.relativeTo(backupRoot).path)
-                target.parentFile?.mkdirs()
-                f.copyTo(target, overwrite = false)
-                if (target.isFile && target.length() == f.length()) {
-                    f.delete()
-                    restored++
-                }
-            }
-            backupRoot.deleteRecursively()
-            return true to "已还原 $restored 个原始脚本（原可视化导出与画布存档已备份保留）"
+            return true to "已把 $restored 个原始脚本还原回 game/（还原前的可视化版本已备份保留在隐藏目录）"
         }
     }
 }

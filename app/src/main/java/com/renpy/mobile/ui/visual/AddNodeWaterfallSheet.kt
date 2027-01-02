@@ -98,14 +98,7 @@ fun AddNodeWaterfallSheet(
     ) {
         Column(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.85f)) {
             Column(Modifier.padding(horizontal = 18.dp, vertical = 4.dp)) {
-                Text("添加一张卡片", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    if (simpleMode) "点卡片直接添加；选中了别的卡片时会自动排在它后面，也可以按住卡片随便拖动。"
-                    else "包含全部节点类型（含 Screen 界面），点击即添加到画布视野中心。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text("添加卡片", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(8.dp))
             LazyVerticalStaggeredGrid(
@@ -174,12 +167,6 @@ private fun WaterfallCard(entry: WaterfallEntry, onClick: () -> Unit) {
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    entry.desc,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
                 Surface(

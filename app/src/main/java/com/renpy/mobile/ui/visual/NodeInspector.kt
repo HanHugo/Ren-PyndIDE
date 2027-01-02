@@ -122,13 +122,13 @@ fun NodeInspectorSheet(
             }
 
             Field(
-                label = t("标题（可选，仅画布显示）"),
+                label = t("标题"),
                 value = node.title,
                 onChange = { v -> onUpdate { it.copy(title = v) } },
             )
 
             when (node.type) {
-                VisualNodeType.START -> Hint(t("图入口，对应 label 的第一行。拖底部端口连到第一个剧情节点。"))
+                VisualNodeType.START -> Unit
                 VisualNodeType.DIALOGUE -> {
                     if (characters.isNotEmpty()) {
                         Text(t("角色"), style = MaterialTheme.typography.labelLarge)
@@ -148,7 +148,7 @@ fun NodeInspectorSheet(
                         Spacer(Modifier.height(8.dp))
                     }
                     Field(
-                        label = t("说话人变量名（如 e）"),
+                        label = t("角色变量"),
                         value = node.speaker,
                         onChange = { v -> onUpdate { it.copy(speaker = v, characterId = "") } },
                     )
@@ -167,7 +167,7 @@ fun NodeInspectorSheet(
                 )
                 VisualNodeType.MENU -> {
                     Field(
-                        label = t("菜单提示（可选）"),
+                        label = t("提示文本"),
                         value = node.menuPrompt,
                         onChange = { v -> onUpdate { it.copy(menuPrompt = v) } },
                     )
@@ -213,7 +213,7 @@ fun NodeInspectorSheet(
                                     })
                                 }
                             },
-                            label = { Text(t("显示条件 if（可选）")) },
+                            label = { Text(t("显示条件")) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().padding(start = 24.dp),
                         )
@@ -231,7 +231,6 @@ fun NodeInspectorSheet(
                         Spacer(Modifier.width(4.dp))
                         Text(t("添加选项"))
                     }
-                    Hint(t("每个选项底部有独立端口，可拖底部圆点连出、也可从别的卡片顶部圆点拖到这里；双击连线可断开，或用下方「断开」按钮。"))
                 }
                 VisualNodeType.JUMP, VisualNodeType.CALL -> {
                     Field(
@@ -245,10 +244,10 @@ fun NodeInspectorSheet(
                         onPick = { v -> onUpdate { it.copy(targetLabel = v) } },
                     )
                 }
-                VisualNodeType.RETURN -> Hint(t("从当前 label 返回。"))
+                VisualNodeType.RETURN -> Unit
                 VisualNodeType.SCENE, VisualNodeType.SHOW, VisualNodeType.HIDE -> {
                     Field(
-                        label = t("图片名（如 bg room / eileen happy）"),
+                        label = t("图片名"),
                         value = node.imageName,
                         onChange = { v -> onUpdate { it.copy(imageName = v) } },
                     )
@@ -265,7 +264,7 @@ fun NodeInspectorSheet(
                     }
                     if (node.type != VisualNodeType.HIDE) {
                         Field(
-                            label = t("位置 at（left / center / right 或 transform 名）"),
+                            label = t("位置"),
                             value = node.atPosition,
                             onChange = { v -> onUpdate { it.copy(atPosition = v.trim()) } },
                         )
@@ -276,12 +275,12 @@ fun NodeInspectorSheet(
                         )
                     }
                     Field(
-                        label = t("图层 onlayer（可选）"),
+                        label = t("图层"),
                         value = node.layer,
                         onChange = { v -> onUpdate { it.copy(layer = v.trim()) } },
                     )
                     Field(
-                        label = t("转场 with（dissolve / fade，可选）"),
+                        label = t("转场"),
                         value = node.transition,
                         onChange = { v -> onUpdate { it.copy(transition = v.trim()) } },
                     )
@@ -298,21 +297,20 @@ fun NodeInspectorSheet(
                         onChange = { v -> onUpdate { it.copy(expression = v.trim()) } },
                     )
                     Field(
-                        label = t("值表达式（如 affection + 1）"),
+                        label = t("值表达式"),
                         value = node.valueExpression,
                         onChange = { v -> onUpdate { it.copy(valueExpression = v) } },
                     )
                 }
                 VisualNodeType.CONDITION -> {
                     Field(
-                        label = t("条件表达式（如 affection > 0）"),
+                        label = t("条件表达式"),
                         value = node.expression,
                         onChange = { v -> onUpdate { it.copy(expression = v) } },
                     )
-                    Hint(t("「真」「假」端口分别连两个分支，「汇合」连分支后的共同剧情。"))
                 }
                 VisualNodeType.PAUSE -> Field(
-                    label = t("等待秒数（留空为点击继续）"),
+                    label = t("等待秒数"),
                     value = node.expression,
                     onChange = { v -> onUpdate { it.copy(expression = v.trim()) } },
                 )
@@ -323,7 +321,7 @@ fun NodeInspectorSheet(
                     minLines = 2,
                 )
                 VisualNodeType.PYTHON -> Field(
-                    label = t("Ren'Py 语句原文（多行保留缩进，Python 用 $ 或 python: 块）"),
+                    label = t("代码"),
                     value = node.text,
                     onChange = { v -> onUpdate { it.copy(text = v) } },
                     minLines = 3,
@@ -340,18 +338,17 @@ fun NodeInspectorSheet(
                     }
                     Spacer(Modifier.height(8.dp))
                     Field(
-                        label = "screen 界面名称（英文标识符，如 main_menu）",
+                        label = "界面名称",
                         value = node.screenName,
                         onChange = { v -> onUpdate { it.copy(screenName = v.trim()) } },
                     )
                     ChipRow(items = screenNames, selected = node.screenName, onPick = { v -> onUpdate { it.copy(screenName = v) } })
                     val args = node.extra["screenArgs"] as? String ?: ""
                     Field(
-                        label = "参数（可选，如 flag=True）",
+                        label = "参数",
                         value = args,
                         onChange = { v -> onUpdate { it.copy(extra = it.extra + ("screenArgs" to v.trim())) } },
                     )
-                    Hint("call screen 会打开界面并等玩家触发 Return 等动作后返回，继续执行后面的节点；show screen 只显示界面不阻塞剧情。界面本身的布局需在项目 .rpy 的 screen 名称: 块中定义（导入原脚本时会原样保留到 05_ve_raw_top_level.rpy）。")
                     if (onCreateScreen != null) {
                         val sName = node.screenName.trim()
                         if (sName.isNotBlank() && sName !in screenNames) {
@@ -360,9 +357,8 @@ fun NodeInspectorSheet(
                                 onClick = { onCreateScreen(sName) },
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                             ) {
-                                Text("在工程中创建 $sName 界面骨架")
+                                Text("创建界面 $sName")
                             }
-                            Hint("当前工程还没有这个 screen 的定义，运行时会跳过或报错。点此会在 game/ve_screens.rpy 生成带返回按钮的基础界面骨架。")
                         }
                     }
                 }
@@ -442,15 +438,6 @@ private fun ChipRow(items: List<String>, selected: String, onPick: (String) -> U
     Spacer(Modifier.height(10.dp))
 }
 
-@Composable
-private fun Hint(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(10.dp))
-}
 
 private fun portDisplayName(port: String): String = when {
     port == "next" -> t("下一步/汇合")

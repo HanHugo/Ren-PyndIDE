@@ -119,14 +119,6 @@ fun EditorScreen(
     var pendingErrorJump by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var showVisualEditor by rememberSaveable { mutableStateOf(false) }
     var showCompileActions by remember { mutableStateOf(false) }
-    // 打开工程即把旧版根目录 visual_editor/ 自动迁入隐藏 .renpyndide/visual-editor/（不删数据）
-    LaunchedEffect(project.path) {
-        kotlinx.coroutines.withContext(Dispatchers.IO) {
-            runCatching {
-                com.renpy.mobile.core.visual.VisualStorage.migrateLegacyStorage(java.io.File(project.path))
-            }
-        }
-    }
     var compiling by remember { mutableStateOf(false) }
     // 编译进度：(已编译数, 总数, 当前脚本, 阶段)
     var compileDone by remember { mutableIntStateOf(0) }
@@ -151,6 +143,27 @@ fun EditorScreen(
         onDispose { sub.cancel() }
     }
     val tabs = remember { mutableStateListOf<CodeTab>() }
+    // 打开工程即迁移旧 visual_editor/ 到隐藏目录，并把被旧版移出 game/ 的原脚本放回原位；完成后刷新文件树
+    LaunchedEffect(project.path) {
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            runCatching {
+                val rootDir = java.io.File(project.path)
+                com.renpy.mobile.core.visual.VisualStorage.migrateLegacyStorage(rootDir)
+                com.renpy.mobile.core.visual.VisualStorage.recoverMovedScripts(rootDir)
+            }
+        }
+        // 必须在磁盘迁移/回迁完成后刷新，否则文件树缓存旧路径会导致点击 ENOENT
+        treeVersion++
+        val staleMarker = "/visual_editor/imported_backup/game/"
+        for (i in tabs.indices) {
+            val p = tabs[i].path
+            val k = p.indexOf(staleMarker)
+            if (k >= 0) {
+                val restored = java.io.File(project.path, "game/" + p.substring(k + staleMarker.length))
+                if (restored.isFile) tabs[i] = tabs[i].copy(path = restored.absolutePath, fileName = restored.name)
+            }
+        }
+    }
     val logs = remember { mutableStateListOf<LogEntry>() }
     // 分块加载：每个标签独立追踪"是否正在加载下一块"，按 path 记录
     val loadingChunks = remember { mutableStateListOf<String>() }

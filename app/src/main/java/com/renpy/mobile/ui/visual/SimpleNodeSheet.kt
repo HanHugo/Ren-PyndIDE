@@ -165,11 +165,6 @@ fun SimpleAddNodeSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("添加一张卡片", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "点下面任意一项即可加到画布上（选中了别的卡片时会自动连在它后面），卡片可以按住随便拖动。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Spacer(Modifier.height(4.dp))
             items.chunked(2).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -259,7 +254,7 @@ private fun SimpleFields(
                 OutlinedTextField(
                     value = currentFile,
                     onValueChange = { apply(mode, it) },
-                    label = { Text("音频路径（如 bgm/day.ogg）") },
+                    label = { Text("音频文件") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
@@ -320,7 +315,7 @@ private fun SimpleFields(
             OutlinedTextField(
                 value = node.imageName,
                 onValueChange = { v -> fieldUpdate { it.copy(imageName = v) } },
-                label = { Text("背景图片名（可手动输入）") },
+                label = { Text("图片名") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
@@ -378,7 +373,7 @@ private fun SimpleFields(
             OutlinedTextField(
                 value = node.menuPrompt,
                 onValueChange = { v -> fieldUpdate { it.copy(menuPrompt = v) } },
-                label = { Text("给玩家的提示问题（可留空）") },
+                label = { Text("菜单提示") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -451,7 +446,7 @@ private fun SimpleFields(
             OutlinedTextField(
                 value = node.expression,
                 onValueChange = { v -> fieldUpdate { it.copy(expression = v.filter { ch -> ch.isDigit() || ch == '.' }) } },
-                label = { Text("等待几秒（如 1.5）") },
+                label = { Text("等待秒数") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -461,21 +456,21 @@ private fun SimpleFields(
             OutlinedTextField(
                 value = node.text,
                 onValueChange = { v -> fieldUpdate { it.copy(text = v) } },
-                label = { Text("备注内容（不会出现在游戏里）") },
+                label = { Text("备注") },
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
 
         node.type == VisualNodeType.SCREEN -> {
-            Text("打开一个界面（Screen）", style = MaterialTheme.typography.labelLarge)
+            Text("界面", style = MaterialTheme.typography.labelLarge)
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FilterChip(selected = node.screenMode == "call", onClick = { fieldUpdate { it.copy(screenMode = "call") } }, label = { Text("打开并等玩家操作完") })
-                FilterChip(selected = node.screenMode == "show", onClick = { fieldUpdate { it.copy(screenMode = "show") } }, label = { Text("只显示不暂停") })
-                FilterChip(selected = node.screenMode == "hide", onClick = { fieldUpdate { it.copy(screenMode = "hide") } }, label = { Text("关闭这个界面") })
+                FilterChip(selected = node.screenMode == "call", onClick = { fieldUpdate { it.copy(screenMode = "call") } }, label = { Text("打开并等待") })
+                FilterChip(selected = node.screenMode == "show", onClick = { fieldUpdate { it.copy(screenMode = "show") } }, label = { Text("只显示") })
+                FilterChip(selected = node.screenMode == "hide", onClick = { fieldUpdate { it.copy(screenMode = "hide") } }, label = { Text("关闭") })
             }
             if (screenNames.isNotEmpty()) {
                 SheetDropdown(
@@ -488,7 +483,7 @@ private fun SimpleFields(
             OutlinedTextField(
                 value = node.screenName,
                 onValueChange = { v -> fieldUpdate { it.copy(screenName = v.trim()) } },
-                label = { Text("界面英文名称（screen 名，如 main_menu）") },
+                label = { Text("界面名称") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -496,28 +491,16 @@ private fun SimpleFields(
             OutlinedTextField(
                 value = sArgs,
                 onValueChange = { v -> fieldUpdate { it.copy(extra = it.extra + ("screenArgs" to v.trim())) } },
-                label = { Text("传给界面的参数（可留空）") },
+                label = { Text("参数") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
-            )
-            Text(
-                "提示：界面里有哪些按钮和画面，是由项目 .rpy 里对应的 screen ${node.screenName.ifBlank { "名字" }}: 代码块决定的。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
             )
         }
 
         node.type == VisualNodeType.RETURN -> {
-            Text("这张卡片表示「本段剧情到此结束返回」，不需要填东西。", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         else -> {
-            Text(
-                "这张卡片来自原工程脚本或高级模式，简单模式下保持原样执行。需要精细修改可切右上角「高级」。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             if (node.text.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = roundedShape(8.dp)) {
@@ -556,7 +539,7 @@ private fun SheetDropdown(
 @Composable
 private fun NewRoleInlineButton(editorState: VisualEditorState, onCreated: (String) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    TextButton(onClick = { open = true }) { Text("＋ 新建角色（填中文名即可）") }
+    TextButton(onClick = { open = true }) { Text("＋ 新建角色") }
     if (open) {
         var name by remember { mutableStateOf("") }
         androidx.compose.material3.AlertDialog(

@@ -24,6 +24,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.Checkbox
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
@@ -150,6 +156,11 @@ fun VisualEditorScreen(
     var previewSelectedFile by remember { mutableStateOf<String?>(null) }
     var previewError by remember { mutableStateOf<String?>(null) }
     var screenIndexRefresh by remember { mutableIntStateOf(0) }
+    var topMenuOpen by remember { mutableStateOf(false) }
+    var graphMenuOpen by remember { mutableStateOf(false) }
+    var deleteGraphConfirm by remember { mutableStateOf(false) }
+    var dismissedErrorKey by remember { mutableStateOf<String?>(null) }
+
     var showIssues by remember { mutableStateOf(false) }
     var showExitConfirm by remember { mutableStateOf(false) }
     var newGraphLabel by remember { mutableStateOf<String?>(null) }
@@ -248,6 +259,21 @@ fun VisualEditorScreen(
     val errors = ui.issues.filter { it.severity == "error" }
     val warnings = ui.issues.filter { it.severity != "error" }
 
+    fun openScriptPreview() {
+        val exported = runCatching { RpyExporter.export(ui.project.copy(activeGraphId = ui.activeGraphId)) }
+        exported.onSuccess { files ->
+            previewFiles = files
+            val activeG = ui.project.graphs.firstOrNull { it.id == ui.activeGraphId }
+            val preferred = activeG?.let { RpyExporter.storyTargetRelativePath(it) }
+            previewSelectedFile = (preferred?.takeIf { files.containsKey(it) }) ?: files.keys.firstOrNull()
+            previewError = null
+        }.onFailure { e ->
+            previewFiles = emptyMap()
+            previewError = e.message ?: "导出预览生成失败"
+        }
+        showScriptPreview = true
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
@@ -279,183 +305,154 @@ fun VisualEditorScreen(
                 },
                 actions = {
                     IconButton(onClick = { editorState.undo() }, enabled = ui.canUndo) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = t("撤销"))
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "撤销")
                     }
                     IconButton(onClick = { editorState.redo() }, enabled = ui.canRedo) {
-                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = t("重做"))
+                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "重做")
                     }
-                    IconButton(onClick = { fitRequest++ }) {
-                        Icon(Icons.Filled.FitScreen, contentDescription = t("适配全图"))
+                    Box {
+                        IconButton(onClick = { topMenuOpen = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "更多")
+                        }
+                        DropdownMenu(expanded = topMenuOpen, onDismissRequest = { topMenuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("适配全图") },
+                                onClick = { topMenuOpen = false; fitRequest++ },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("预览脚本") },
+                                onClick = { topMenuOpen = false; openScriptPreview() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("网格吸附") },
+                                trailingIcon = { Checkbox(checked = snapGrid, onCheckedChange = null) },
+                                onClick = {
+                                    snapGrid = !snapGrid
+                                    modePrefs.edit().putBoolean("snap_grid", snapGrid).apply()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("使用引导") },
+                                onClick = { topMenuOpen = false; showOnboarding = true },
+                            )
+                        }
                     }
                     IconButton(onClick = { save() }, enabled = !saving) {
                         Icon(
                             Icons.Filled.Save,
-                            contentDescription = t("保存并导出 .rpy"),
+                            contentDescription = "保存并导出",
                             tint = if (ui.dirty) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
-
-            // 第二行：模式切换 + 段落（label）切换条（简单和高级模式共用画布与标签条）
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
             ) {
                 FilterChip(
                     selected = simpleMode,
-                    onClick = {
-                        simpleMode = true
-                        modePrefs.edit().putString("mode", "simple").apply()
-                        inspectorNodeId = null
-                    },
-                    label = { Text("简单") },
-                    modifier = Modifier.padding(end = 4.dp).heightIn(min = 38.dp),
+                    onClick = { simpleMode = true; modePrefs.edit().putString("mode", "simple").apply(); inspectorNodeId = null },
+                    label = { Text("简单", maxLines = 1) },
+                    modifier = Modifier.heightIn(min = 34.dp),
                 )
+                Spacer(Modifier.width(6.dp))
                 FilterChip(
                     selected = !simpleMode,
-                    onClick = {
-                        simpleMode = false
-                        modePrefs.edit().putString("mode", "advanced").apply()
-                        inspectorNodeId = null
-                    },
-                    label = { Text("高级") },
-                    modifier = Modifier.padding(end = 8.dp).heightIn(min = 38.dp),
+                    onClick = { simpleMode = false; modePrefs.edit().putString("mode", "advanced").apply(); inspectorNodeId = null },
+                    label = { Text("高级", maxLines = 1) },
+                    modifier = Modifier.heightIn(min = 34.dp),
                 )
-                ui.project.graphs.forEach { g ->
-                    FilterChip(
-                        selected = g.id == ui.activeGraphId,
-                        onClick = { editorState.selectGraph(g.id) },
-                        label = { Text(if (simpleMode) editorState.displayNameOf(g) else g.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.padding(end = 6.dp).heightIn(min = 38.dp),
-                    )
-                }
-                TextButton(
-                    onClick = { if (simpleMode) showSimpleNewGraph = true else newGraphLabel = "" },
-                    modifier = Modifier.heightIn(min = 38.dp),
+                Spacer(Modifier.width(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text(if (simpleMode) "新建段落" else t("新 label"), style = MaterialTheme.typography.labelMedium)
+                    ui.project.graphs.forEach { g ->
+                        FilterChip(
+                            selected = g.id == ui.activeGraphId,
+                            onClick = { editorState.selectGraph(g.id) },
+                            label = {
+                                Text(
+                                    if (simpleMode) editorState.displayNameOf(g) else g.label,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            modifier = Modifier.padding(end = 6.dp).heightIn(min = 34.dp),
+                        )
+                    }
                 }
-                if (graph != null) {
-                    TextButton(
-                        onClick = {
-                            if (simpleMode) showSimpleRenameGraph = true else renameLabel = graph.label
-                        },
-                        modifier = Modifier.heightIn(min = 38.dp),
-                    ) { Text(if (simpleMode) "改段落名" else t("改名"), style = MaterialTheme.typography.labelMedium) }
+                Spacer(Modifier.width(4.dp))
+                Box {
+                    TextButton(onClick = { graphMenuOpen = true }, modifier = Modifier.heightIn(min = 36.dp)) {
+                        Text("段落", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Icon(Icons.Filled.ArrowDropDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    DropdownMenu(expanded = graphMenuOpen, onDismissRequest = { graphMenuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("新建") },
+                            onClick = {
+                                graphMenuOpen = false
+                                if (simpleMode) showSimpleNewGraph = true else newGraphLabel = ""
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("重命名") },
+                            enabled = graph != null,
+                            onClick = {
+                                graphMenuOpen = false
+                                if (simpleMode) showSimpleRenameGraph = true else if (graph != null) renameLabel = graph.label
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("删除", color = MaterialTheme.colorScheme.error) },
+                            enabled = graph != null && ui.project.graphs.size > 1,
+                            onClick = {
+                                graphMenuOpen = false
+                                if (graph != null) deleteGraphConfirm = true
+                            },
+                        )
+                    }
                 }
-                TextButton(
-                    onClick = {
-                        inspectorNodeId = null
-                        addMenuOpen = false
-                        showOnboarding = true
-                    },
-                    modifier = Modifier.heightIn(min = 38.dp),
-                ) {
-                    Icon(Icons.Filled.Info, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("引导", style = MaterialTheme.typography.labelMedium)
-                }
-                TextButton(
-                    onClick = { showNodeSearch = true },
-                    modifier = Modifier.heightIn(min = 38.dp),
-                ) { Text("查找卡片", style = MaterialTheme.typography.labelMedium) }
-                TextButton(
-                    onClick = {
-                        editorState.autoArrangeActiveGraph()
-                        fitRequest++
-                    },
-                    modifier = Modifier.heightIn(min = 38.dp),
-                ) { Text("整理布局", style = MaterialTheme.typography.labelMedium) }
-                FilterChip(
-                    selected = snapGrid,
-                    onClick = {
-                        snapGrid = !snapGrid
-                        modePrefs.edit().putBoolean("snap_grid", snapGrid).apply()
-                    },
-                    label = { Text("网格吸附") },
-                    modifier = Modifier.padding(end = 6.dp).heightIn(min = 38.dp),
-                )
-                TextButton(
-                    onClick = {
-                        val exported = runCatching { RpyExporter.export(ui.project.copy(activeGraphId = ui.activeGraphId)) }
-                        exported.onSuccess { files ->
-                            previewFiles = files
-                            previewSelectedFile = files.keys.firstOrNull { it.startsWith("10_ve_story") } ?: files.keys.firstOrNull()
-                            previewError = null
-                        }.onFailure { e ->
-                            previewFiles = emptyMap()
-                            previewError = e.message ?: "导出预览生成失败"
-                        }
-                        showScriptPreview = true
-                    },
-                    modifier = Modifier.heightIn(min = 38.dp),
-                ) { Text("预览脚本", style = MaterialTheme.typography.labelMedium) }
             }
-
-            // 校验/导入提示条（就地提示，点击看详情）
-            val bannerText = when {
-                errors.isNotEmpty() -> t("校验错误 {0} 项，导出将被阻断", errors.size)
-                warnings.isNotEmpty() -> t("校验警告 {0} 项", warnings.size)
-                ui.importWarnings.isNotEmpty() -> t("导入说明 {0} 条（原界面/初始化代码将完整写回）", ui.importWarnings.size)
-                else -> null
-            }
-            if (bannerText != null) {
+            // 仅显示阻断导出的真实错误，可关闭
+            val errorKey = errors.joinToString("|") { it.message }
+            if (errors.isNotEmpty() && dismissedErrorKey != errorKey) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
                         .clip(roundedShape(10.dp))
-                        .background(
-                            when {
-                                errors.isNotEmpty() -> MaterialTheme.colorScheme.errorContainer
-                                warnings.isNotEmpty() -> MaterialTheme.colorScheme.tertiaryContainer
-                                else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                        )
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                        .background(MaterialTheme.colorScheme.errorContainer)
+                        .padding(start = 12.dp, end = 4.dp),
                 ) {
-                    Icon(
-                        imageVector = when {
-                            errors.isNotEmpty() -> Icons.Filled.Error
-                            warnings.isNotEmpty() -> Icons.Filled.Warning
-                            else -> Icons.Filled.Info
-                        },
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = when {
-                            errors.isNotEmpty() -> MaterialTheme.colorScheme.onErrorContainer
-                            warnings.isNotEmpty() -> MaterialTheme.colorScheme.onTertiaryContainer
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = bannerText,
+                        text = "校验错误 ${errors.size} 项，无法导出",
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (errors.isNotEmpty()) MaterialTheme.colorScheme.onErrorContainer
-                        else if (warnings.isNotEmpty()) MaterialTheme.colorScheme.onTertiaryContainer
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { showIssues = true }, modifier = Modifier.heightIn(min = 36.dp)) {
+                    TextButton(onClick = { showIssues = true }, modifier = Modifier.heightIn(min = 34.dp)) {
                         Text(t("详情"))
+                    }
+                    IconButton(onClick = { dismissedErrorKey = errorKey }, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "关闭",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                        )
                     }
                 }
             }
-
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (graph != null) {
                     NodeGraphCanvas(
@@ -499,6 +496,26 @@ fun VisualEditorScreen(
                     }
                 }
 
+                Surface(
+                    shape = roundedShape(24.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    tonalElevation = 2.dp,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+                        IconButton(onClick = { showNodeSearch = true }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Filled.Search, contentDescription = "查找", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(onClick = { editorState.autoArrangeActiveGraph(); fitRequest++ }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Filled.AutoFixHigh, contentDescription = "整理布局", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(onClick = { fitRequest++ }, modifier = Modifier.size(40.dp)) {
+                            Icon(Icons.Filled.FitScreen, contentDescription = "适配全图", modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+
                 // 底部选中卡片操作条：编辑 / 舞台 / 删除（两种模式一致）
                 val selected = ui.selectedNode
                 if (selected != null && inspectorNodeId == null) {
@@ -507,6 +524,7 @@ fun VisualEditorScreen(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(12.dp)
+                            .horizontalScroll(rememberScrollState())
                             .clip(roundedShape(14.dp))
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f))
                             .padding(horizontal = 12.dp, vertical = 2.dp),
@@ -656,40 +674,35 @@ fun VisualEditorScreen(
     if (showIssues) {
         AlertDialog(
             onDismissRequest = { showIssues = false },
-            icon = {
-                Icon(
-                    if (errors.isEmpty()) Icons.Filled.CheckCircle else Icons.Filled.Error,
-                    contentDescription = null,
-                )
-            },
-            title = { Text(t("校验与导入提示")) },
+            title = { Text("错误详情") },
             text = {
                 Column(
                     modifier = Modifier
                         .heightIn(max = 420.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    if (ui.issues.isEmpty() && ui.importWarnings.isEmpty()) {
-                        Text(t("没有问题。"))
-                    }
-                    ui.issues.forEach { issue ->
-                        Text(
-                            text = (if (issue.severity == "error") "✕ " else "! ") + issue.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = if (issue.severity == "error") MaterialTheme.colorScheme.error
-                            else MaterialTheme.colorScheme.onSurface,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                    }
-                    ui.importWarnings.forEach { warning ->
-                        Text("· $warning", style = MaterialTheme.typography.bodySmall)
+                    ui.issues.filter { it.severity == "error" }.forEach { issue ->
+                        Text("✕ " + issue.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.height(6.dp))
                     }
                 }
             },
+            confirmButton = { TextButton(onClick = { showIssues = false }) { Text(t("关闭")) } },
+        )
+    }
+
+    if (deleteGraphConfirm && graph != null) {
+        val curGraph = graph
+        AlertDialog(
+            onDismissRequest = { deleteGraphConfirm = false },
+            title = { Text("删除「${if (simpleMode) editorState.displayNameOf(curGraph) else curGraph.label}」？") },
             confirmButton = {
-                TextButton(onClick = { showIssues = false }) { Text(t("知道了")) }
+                TextButton(onClick = {
+                    editorState.deleteGraph(curGraph.id)
+                    deleteGraphConfirm = false
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
             },
+            dismissButton = { TextButton(onClick = { deleteGraphConfirm = false }) { Text(t("取消")) } },
         )
     }
 
@@ -706,7 +719,7 @@ fun VisualEditorScreen(
     }
     renameLabel?.let { value ->
         LabelNameDialog(
-            title = t("重命名 label"),
+            title = "重命名段落",
             initial = value,
             onDismiss = { renameLabel = null },
             onConfirm = { label ->
@@ -855,8 +868,7 @@ fun VisualEditorScreen(
 
     if (showSimpleNewGraph) {
         SimpleChineseNameDialog(
-            title = "新建剧情段落",
-            hint = "起个中文名字就行（例如：第一章 相遇），不用想英文代号。",
+            title = "新建段落",
             initial = "",
             onDismiss = { showSimpleNewGraph = false },
             onConfirm = { name ->
@@ -869,8 +881,7 @@ fun VisualEditorScreen(
 
     if (showSimpleRenameGraph && graph != null) {
         SimpleChineseNameDialog(
-            title = "修改段落名字",
-            hint = "只改这里显示的名字，已经连好的跳转不会失效。",
+            title = "重命名段落",
             initial = editorState.displayNameOf(graph),
             onDismiss = { showSimpleRenameGraph = false },
             onConfirm = { name ->
@@ -921,7 +932,7 @@ private fun LabelNameDialog(
                 OutlinedTextField(
                     value = value,
                     onValueChange = { value = it.trim() },
-                    label = { Text("段落英文名（label）") },
+                    label = { Text("label 名称") },
                     singleLine = true,
                     isError = value.isNotEmpty() && !valid,
                     supportingText = {
@@ -987,8 +998,8 @@ private fun simpleBarLabel(type: VisualNodeType): String = when (type) {
 @Composable
 private fun SimpleChineseNameDialog(
     title: String,
-    hint: String,
     initial: String,
+    confirmLabel: String = t("确定"),
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
@@ -997,21 +1008,19 @@ private fun SimpleChineseNameDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column {
-                Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { value = it },
-                    label = { Text("中文名字") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            OutlinedTextField(
+                value = value,
+                onValueChange = { value = it },
+                label = { Text("名称") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(value.trim()) }, enabled = value.isNotBlank()) { Text("确定") }
+            TextButton(onClick = { onConfirm(value) }, enabled = value.isNotBlank()) { Text(confirmLabel) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(t("取消")) }
+        },
     )
 }

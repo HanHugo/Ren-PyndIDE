@@ -56,37 +56,42 @@ label start:
     }
 
     @Test
-    fun takeoverMovesOriginalScriptsOutOfGameWithoutDuplicateLabels() {
+    fun takeoverKeepsOriginalScriptsInGameAndWritesBackInPlace() {
         val root = Files.createTempDirectory("ve-takeover").toFile()
         val game = File(root, "game").apply { mkdirs() }
-        File(game, "script.rpy").writeText("label start:\n    \"Hello\"\n    return\n")
-        File(game, "chars.rpy").writeText("define e = Character(\"Eileen\", color=\"#c8ffc8\")\n")
-        File(game, "ui.rpy").writeText("screen my_screen():\n    text \"hi\"\n")
+        val origScript = "label start:\n    \"Hello\"\n    return\n"
+        val origChars = "define e = Character(\"Eileen\", color=\"#c8ffc8\")\n"
+        val origUi = "screen my_screen():\n    text \"hi\"\n"
+        File(game, "script.rpy").writeText(origScript)
+        File(game, "chars.rpy").writeText(origChars)
+        File(game, "ui.rpy").writeText(origUi)
 
         val (p, _) = VisualEditorState.openProject(root, "demo")
-        val state = VisualEditorState(p)
-        state.load(p)
-        // 打开（未保存）时原文件不动
-        assertTrue(File(game, "script.rpy").isFile)
+        val state = VisualEditorState(p).apply { load(p) }
+        // 无 label 的 options/chars/ui 完全不导入接管
+        assertTrue(p.graphs.all { g -> g.extra["sourceFile"] == "script.rpy" })
         val res = state.saveAndExport(root)
         assertTrue("保存失败: ${res.errors}", res.success)
-        assertEquals(3, res.backedUpCount)
+        assertEquals(1, res.backedUpCount)
 
-        // 原文件已移出 game/，备份到隐藏目录，根目录不再产生 visual_editor
-        assertFalse(File(game, "script.rpy").exists())
-        assertFalse(File(game, "chars.rpy").exists())
-        assertFalse(File(game, "ui.rpy").exists())
-        assertTrue(File(root, ".renpyndide/visual-editor/imported_backup/game/script.rpy").isFile)
-        assertTrue(File(root, ".renpyndide/visual-editor/imported_backup/game/ui.rpy").isFile)
+        // 原脚本永远留在 game/ 原位，绝不挪进 visual_editor 或隐藏备份后消失
+        assertTrue(File(game, "script.rpy").isFile)
+        assertEquals(origChars, File(game, "chars.rpy").readText())
+        assertEquals(origUi, File(game, "ui.rpy").readText())
         assertFalse(File(root, "visual_editor").exists())
+        assertFalse(File(root, ".renpyndide/visual-editor/imported_backup").exists())
+        // 纯净原稿在隐藏目录留了一份备份，写回后的 script.rpy 带生成器标记
+        assertEquals(origScript, File(root, ".renpyndide/visual-editor/original_backup/script.rpy").readText())
+        assertTrue(File(game, "script.rpy").readText().contains(RpyExporter.GENERATOR_MARK))
 
-        // 全工程只剩一处 label start
+        // 全工程只剩一处 label start，且不产生重复的 10_ve_story 文件
         val labelCount = game.walkTopDown().filter { it.isFile && it.extension == "rpy" }
             .count { it.readText().contains("label start:") }
         assertEquals(1, labelCount)
-        assertTrue(File(game, "ve_generated/05_ve_raw_top_level.rpy").readText().contains("screen my_screen():"))
+        assertFalse(File(game, "ve_generated/10_ve_story_start.rpy").exists())
+        assertFalse(File(game, "ve_generated/05_ve_raw_top_level.rpy").let { it.isFile && it.readText().contains("screen my_screen():") })
 
-        // 再次打开走 project.json，二次保存幂等成功
+        // 二次打开/保存幂等成功且不重复 label
         val (p2, _) = VisualEditorState.openProject(root, "demo")
         val st2 = VisualEditorState(p2).apply { load(p2) }
         assertTrue(st2.saveAndExport(root).success)
@@ -94,22 +99,93 @@ label start:
             .count { it.readText().contains("label start:") }
         assertEquals(1, labelCount2)
 
-        // 还原备份：原脚本回到 game/，ve_generated 和 project.json 移出 game 编译路径
+        // 还原备份：恢复最初纯净原稿，ve_generated 和 project.json 移出 game 编译路径
         val (ok, msg) = VisualEditorState.restoreImportedBackup(root)
         assertTrue("$msg", ok)
-        assertTrue(File(game, "script.rpy").readText().contains("label start:"))
-        assertTrue(File(game, "ui.rpy").isFile)
+        assertEquals(origScript, File(game, "script.rpy").readText())
+        assertEquals(origUi, File(game, "ui.rpy").readText())
         assertFalse(File(game, "ve_generated").exists())
         assertFalse(File(root, ".renpyndide/visual-editor/project.json").exists())
-        assertFalse(File(root, "visual_editor").exists())
-        // 画布存档被移入隐藏 restore_backup_<时间戳> 保留而未丢失
         val restoredStash = File(root, ".renpyndide/visual-editor")
             .listFiles { d -> d.isDirectory && d.name.startsWith("restore_backup_") }
             ?.flatMap { it.listFiles()?.toList().orEmpty() } ?: emptyList()
         assertTrue(restoredStash.any { it.name == "project.json" })
-        val labelAfterRestore = game.walkTopDown().filter { it.isFile && it.extension == "rpy" }
-            .count { it.readText().contains("label start:") }
-        assertEquals(1, labelAfterRestore)
+    }
+
+    @Test
+    fun multiLabelSameFileMergedAndUnlabeledOptionsUntouched() {
+        val root = Files.createTempDirectory("ve-multi").toFile()
+        val game = File(root, "game").apply { mkdirs() }
+        File(game, "options.rpy").writeText("define config.name = \"测试\"\n")
+        File(game, "script.rpy").writeText("label start:\n    jump chapter2\n\nlabel chapter2:\n    \"第二章\"\n    return\n")
+
+        val (p, _) = VisualEditorState.openProject(root, "demo")
+        assertEquals(2, p.graphs.size)
+        val st = VisualEditorState(p).apply { load(p) }
+        assertTrue(st.saveAndExport(root).success)
+        val scriptText = File(game, "script.rpy").readText()
+        assertEquals(1, Regex("(?m)^label start:").findAll(scriptText).count())
+        assertEquals(1, Regex("(?m)^label chapter2:").findAll(scriptText).count())
+        assertEquals("define config.name = \"测试\"\n", File(game, "options.rpy").readText())
+        assertFalse(File(game, "ve_generated/10_ve_story_chapter2.rpy").exists())
+    }
+
+    @Test
+    fun legacyImportedBackupScriptsAreRecoveredBackToGame() {
+        val root = Files.createTempDirectory("ve-recover").toFile()
+        val bakGame = File(root, "visual_editor/imported_backup/game").apply { mkdirs() }
+        File(bakGame, "script.rpy").writeText("label start:\n    \"旧版被搬走的脚本\"\n    return\n")
+        File(bakGame, "options.rpy").writeText("define config.name = \"旧工程\"\n")
+        val pjDir = File(root, ".renpyndide/visual-editor").apply { mkdirs() }
+        // 模拟旧存档里带 importedSources 的 project.json（先放一个不含 importedSources 再手动加键）
+        val proj = VisualProject(graphs = listOf(VisualGraph("g1", "start", listOf(VisualNode("s", VisualNodeType.START)))))
+        val dirtyJson = VisualCodec.encode(proj).replace("\"extra\":{", "\"extra\":{\"importedSources\":[\"script.rpy\",\"options.rpy\"],")
+        File(pjDir, "project.json").writeText(dirtyJson)
+
+        val (p, _) = VisualEditorState.openProject(root, "demo")
+        assertEquals("旧版被搬走的脚本", File(root, "game/script.rpy").let { f ->
+            val t = f.readText()
+            if (t.contains("旧版被搬走的脚本")) "旧版被搬走的脚本" else "missing"
+        })
+        assertTrue(File(root, "game/options.rpy").isFile)
+        assertFalse(File(root, "visual_editor").exists())
+        assertFalse(p.extra.containsKey("importedSources"))
+        val savedJson = File(pjDir, "project.json").readText()
+        assertFalse("保存的 project.json 不应再含 importedSources", VisualCodec.decode(savedJson).extra.containsKey("importedSources"))
+    }
+
+    @Test
+    fun legacyProjectJsonWithoutSourceFileBackfillsInPlaceTarget() {
+        val root = Files.createTempDirectory("ve-backfill").toFile()
+        File(root, "game").mkdirs()
+        File(root, "game/script.rpy").writeText("label start:\n    \"hello\"\n    return\n")
+        val legacyGraph = VisualGraph("g_old", "start", listOf(VisualNode("s", VisualNodeType.START)))
+        val legacyProj = VisualProject(graphs = listOf(legacyGraph))
+        val pjDir = File(root, ".renpyndide/visual-editor").apply { mkdirs() }
+        File(pjDir, "project.json").writeText(VisualCodec.encode(legacyProj))
+
+        val (p, _) = VisualEditorState.openProject(root, "demo")
+        assertEquals("script.rpy", p.graphs.first().extra["sourceFile"])
+        val st = VisualEditorState(p).apply { load(p) }
+        assertTrue(st.saveAndExport(root).success)
+        val allCount = File(root, "game").walkTopDown().filter { it.isFile && it.extension == "rpy" }
+            .sumOf { f -> Regex("(?m)^label start:").findAll(f.readText()).count() }
+        assertEquals(1, allCount)
+    }
+
+    @Test
+    fun deleteGraphRemovesChapterAndUndoRestores() {
+        val g1 = VisualGraph("g1", "ch1", listOf(VisualNode("s1", VisualNodeType.START)))
+        val g2 = VisualGraph("g2", "ch2", listOf(VisualNode("s2", VisualNodeType.START)))
+        val proj = VisualProject(graphs = listOf(g1, g2), activeGraphId = "g2")
+        val st = VisualEditorState(proj).apply { load(proj) }
+        st.deleteGraph("g2")
+        assertEquals(1, st.state.value.project.graphs.size)
+        assertEquals("g1", st.state.value.activeGraphId)
+        st.deleteGraph("g1")
+        assertEquals("最后一段不可删除", 1, st.state.value.project.graphs.size)
+        st.undo()
+        assertEquals(2, st.state.value.project.graphs.size)
     }
 
     @Test
@@ -123,8 +199,8 @@ label start:
         assertTrue(p.graphs.flatMap { it.nodes }.any { it.text.contains("你好世界") })
         val st = VisualEditorState(p).apply { load(p) }
         assertTrue(st.saveAndExport(root).success)
-        val veFiles = File(root, "game/ve_generated").listFiles().orEmpty().map { it.readText() }
-        assertTrue(veFiles.any { it.contains("你好世界") && !it.contains('\uFFFD') })
+        val written = File(root, "game/script.rpy").readText(Charsets.UTF_8)
+        assertTrue(written.contains("你好世界") && !written.contains('\uFFFD'))
     }
 
     @Test

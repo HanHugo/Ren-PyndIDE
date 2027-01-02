@@ -207,6 +207,7 @@ object VisualStorage {
     const val STORAGE_DIR = ".renpyndide/visual-editor"
     const val PROJECT_JSON = "$STORAGE_DIR/project.json"
     const val BACKUP_DIR = "$STORAGE_DIR/imported_backup/game"
+    const val ORIGINAL_BACKUP_DIR = "$STORAGE_DIR/original_backup"
     const val LEGACY_DIR = "visual_editor"
 
     private fun mergeMoveDir(from: File, to: File) {
@@ -280,5 +281,64 @@ object VisualStorage {
         }
         deleteEmptyTree(legacy)
         return moved.isNotEmpty() || !legacy.exists()
+    }
+
+    private val STORY_LABEL_RE = Regex("(?m)^label\\s+[A-Za-z_][A-Za-z0-9_]*\\s*[:(]")
+
+    /** 只把含顶层 label 的剧情脚本交给可视化接管；options/gui/screens 等纯配置文件留在 game/ 不动。 */
+    fun hasStoryLabel(text: String): Boolean = STORY_LABEL_RE.containsMatchIn(text)
+
+    /**
+     * 把旧版从 game/ 移到 imported_backup/game/ 的脚本放回原位（game/<rel> 不存在时才恢复，绝不覆盖现有文件）。
+     * 同时清掉隐藏 project.json 里的 importedSources 标记，并清理已清空的 imported_backup 空目录。
+     * 返回恢复回 game/ 的文件数。
+     */
+    fun recoverMovedScripts(projectRoot: File): Int {
+        runCatching { migrateLegacyStorage(projectRoot) }
+        val backupGame = File(projectRoot, BACKUP_DIR)
+        var restored = 0
+        if (backupGame.isDirectory) {
+            val files = backupGame.walkTopDown()
+                .filter { it.isFile && it.name.endsWith(".rpy", ignoreCase = true) }
+                .sortedBy { it.path }.toList()
+            for (f in files) {
+                val rel = f.relativeTo(backupGame).path.replace('\\', '/')
+                val dest = File(projectRoot, "game/$rel")
+                if (!dest.exists()) {
+                    dest.parentFile?.mkdirs()
+                    try {
+                        f.copyTo(dest, overwrite = false)
+                        if (dest.isFile && dest.length() == f.length()) {
+                            f.delete()
+                            restored++
+                        }
+                    } catch (_: Exception) {
+                        // 单个文件恢复失败不影响其它文件，原件保留在隐藏备份里
+                    }
+                }
+            }
+            // 只清理已空的目录，未恢复的冲突原件仍保留在隐藏目录不丢
+            fun pruneEmpty(dir: File) {
+                if (!dir.isDirectory) return
+                dir.listFiles()?.forEach { if (it.isDirectory) pruneEmpty(it) }
+                if (dir.listFiles()?.isEmpty() == true) dir.delete()
+            }
+            pruneEmpty(backupGame)
+            val importedRoot = File(projectRoot, "$STORAGE_DIR/imported_backup")
+            if (importedRoot.listFiles()?.isEmpty() == true) importedRoot.delete()
+        }
+
+        // 清掉画布存档里旧的 importedSources（旧逻辑会在保存时把 game/ 原脚本移走）
+        val pj = File(projectRoot, PROJECT_JSON)
+        if (pj.isFile) {
+            runCatching {
+                val proj = VisualCodec.decode(pj.readText(Charsets.UTF_8))
+                if (proj.extra.containsKey("importedSources")) {
+                    val clean = proj.copy(extra = proj.extra - "importedSources")
+                    pj.writeText(VisualCodec.encode(clean), Charsets.UTF_8)
+                }
+            }
+        }
+        return restored
     }
 }

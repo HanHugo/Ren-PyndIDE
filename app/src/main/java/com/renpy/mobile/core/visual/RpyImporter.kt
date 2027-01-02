@@ -18,11 +18,15 @@ object RpyImporter {
 
     /** 单文件导入。 */
     fun importScript(text: String, projectName: String = ""): ImportResult =
-        importFiles(mapOf("script.rpy" to text), projectName)
+        importFiles(mapOf("script.rpy" to text), projectName, trackSourceFile = false)
 
     /** 多文件导入（路径 -> 内容），定义与 label 跨文件合并。 */
-    fun importFiles(files: Map<String, String>, projectName: String = ""): ImportResult {
-        val state = State()
+    fun importFiles(
+        files: Map<String, String>,
+        projectName: String = "",
+        trackSourceFile: Boolean = false,
+    ): ImportResult {
+        val state = State(trackSourceFile = trackSourceFile)
         // 预扫描舞台 transform 定义（文件顺序不保证定义在前）
         for (text in files.values) scanStageTransforms(text, state.stageTransforms)
         for ((path, text) in files) {
@@ -107,7 +111,7 @@ object RpyImporter {
 
     // ---------- 状态 ----------
 
-    private class State {
+    private class State(val trackSourceFile: Boolean = false) {
         val graphs = mutableListOf<VisualGraph>()
         val characters = mutableListOf<VisualCharacter>()
         val images = mutableListOf<VisualImageDef>()
@@ -289,9 +293,12 @@ object RpyImporter {
             }
             linkSequence(items, mergeTarget = null, edges = edges)
             autoLayout(nodes, edges)
+            val gExtra = mutableMapOf<String, Any?>()
+            if (params.isNotEmpty()) gExtra["labelParams"] = params
+            if (state.trackSourceFile) gExtra["sourceFile"] = state.currentFile
             val graph = VisualGraph(
                 id = currentGraphId, label = label, nodes = nodes, edges = edges,
-                extra = if (params.isEmpty()) emptyMap() else mapOf("labelParams" to params),
+                extra = gExtra,
             )
             if (state.graphs.any { it.label == label }) {
                 state.warnings += "${state.currentFile}: label 重复，后者覆盖风险：$label"
