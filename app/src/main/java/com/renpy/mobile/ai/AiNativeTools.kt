@@ -60,7 +60,6 @@ object AiNativeTools {
     const val GENERATE_AUDIO = "ide_generate_audio"
     const val BROWSE = "ide_browse"
     const val WEB_SEARCH = "ide_web_search"
-    const val WEB_VIEW = "ide_webview"
     const val GAME_DEBUG_WRITE = "ide_game_debug_write"
     const val GAME_DEBUG_INFO = "ide_game_debug_info"
     const val VISUAL_INFO = "ide_visual_info"
@@ -76,7 +75,7 @@ object AiNativeTools {
     val ALL = setOf(
         WRITE_FILE, READ_FILE, DELETE_FILE, LIST_FILES, COMPILE, BUILD_APK, BUILD_LOG, TERMINAL,
         LIST_ATTACHMENTS, IMPORT_ATTACHMENT, SET_BUILD_CONFIG, GAME_CARD, DRAW_IMAGE, GENERATE_AUDIO,
-        BROWSE, WEB_SEARCH, WEB_VIEW, GAME_DEBUG_WRITE, GAME_DEBUG_INFO,
+        BROWSE, WEB_SEARCH, GAME_DEBUG_WRITE, GAME_DEBUG_INFO,
         VISUAL_INFO, VISUAL_GEN, VISUAL_PARSE, PREVIEW_GAME,
         MOVE_FILE, COPY_FILE, MAKE_DIR, SEARCH_FILES, FILE_INFO,
     )
@@ -193,10 +192,6 @@ object AiNativeTools {
                 "query" to str(t("搜索关键词")),
                 "limit" to num(t("返回条数，默认 6")),
             ), listOf("query")),
-        fn(WEB_VIEW, t("在 App 内打开一个可交互的网页视图（WebView）并加载指定网址，用户可以直接点击、登录、填表、滚动浏览，也可自行改地址。用于「打开网页给我看/用浏览器打开这个链接/让我自己操作」。注意：本工具只负责打开可视网页，若只需读取正文内容请用 ide_browse。"),
-            obj(
-                "url" to str(t("要打开的完整网址，如 https://www.renpy.org/doc/html/；省略协议时自动补 https://")),
-            ), listOf("url")),
         fn(GAME_DEBUG_INFO, t("查询当前游戏的调试模式状态：是否为 debug 构建、包名、debug provider 的 authority、游戏私有调试目录路径。修改游戏私有脚本前先调用它确认 debug 已开启。"),
             obj(), emptyList()),
         fn(GAME_DEBUG_WRITE, t("【debug 模式专用】直接把一个脚本写进「已安装游戏」的私有调试目录（filesDir/game），无需重新打包 APK——游戏下次启动即加载新脚本。用于不重打包热修 bug：先 ide_game_debug_info 确认 debug 已开启，再用本工具写 .rpy。注意：要用 debug 模式重新打一次包并安装，游戏里才会带这个能力；用户普通打包（release）的游戏不支持。"),
@@ -307,7 +302,6 @@ object AiNativeTools {
             GENERATE_AUDIO -> AiMediaTools.generateAudio(context, projectPath, args)
             BROWSE -> AiBrowserTools.browse(args)
             WEB_SEARCH -> AiBrowserTools.webSearch(args)
-            WEB_VIEW -> webViewTool(args)
             GAME_DEBUG_INFO -> gameDebugInfo(context, projectPath)
             GAME_DEBUG_WRITE -> gameDebugWriteGuarded(gateway, context, projectPath, args)
             VISUAL_INFO -> visualInfo(context)
@@ -316,18 +310,6 @@ object AiNativeTools {
             PREVIEW_GAME -> previewGame(context, projectPath, args)
             else -> ToolOutcome(false, "未知原生工具：$tool", "unknown tool: $tool")
         }
-    }
-
-    /**
-     * 打开应用内 WebView：把目标网址写进 detail（webview_url=...），
-     * 由 AgentLoop 解析成 WebViewRequested 事件通知 UI 真正打开面板。
-     */
-    private fun webViewTool(args: JSONObject): ToolOutcome {
-        val raw = args.optString("url").trim()
-        if (raw.isBlank()) return ToolOutcome(false, t("缺少网址"), "url is required")
-        val url = if (raw.startsWith("http://", true) || raw.startsWith("https://", true))
-            raw else "https://$raw"
-        return ToolOutcome(true, t("已在应用内打开网页"), "webview_url=$url")
     }
 
     /** 路径白名单：项目根 + App filesDir；阻断 ../ 穿越。 */

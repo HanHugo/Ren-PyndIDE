@@ -208,8 +208,6 @@ fun AiAssistantPanel(
     var tableDownload by remember { mutableStateOf<Pair<String, String>?>(null) } // content to fileName
     // 长文本全文查看：title + 完整正文（AI/用户消息截断后点「全文」打开）
     var fullscreenText by remember { mutableStateOf<Pair<String, String>?>(null) }
-    // 应用内浏览器：AI 通过 ide_webview 打开，用户也可从工具栏按钮自己打开
-    var webViewTarget by remember { mutableStateOf<String?>(null) }
     val saveTableLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/*")
     ) { uri ->
@@ -537,9 +535,6 @@ fun AiAssistantPanel(
                             revealCardRequest++
                         }
                     }
-                    is AgentLoop.AgentEvent.WebViewRequested -> {
-                        webViewTarget = ev.url
-                    }
                     is AgentLoop.AgentEvent.Steered -> {
                         messages.add(ChatMessage(ChatKind.USER, ev.text))
                     }
@@ -711,9 +706,6 @@ fun AiAssistantPanel(
                         color = if (configured) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                         maxLines = 1,
                     )
-                }
-                IconButton(onClick = { webViewTarget = "https://www.bing.com" }) {
-                    Icon(Icons.Filled.Public, t("应用内浏览器"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = { showSearch = !showSearch }) {
                     Icon(Icons.Filled.Search, t("搜索聊天记录"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1251,25 +1243,17 @@ fun AiAssistantPanel(
                 text = { Text(url) },
                 confirmButton = {
                     TextButton(onClick = {
-                        webViewTarget = url
+                        runCatching {
+                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                        }
                         linkTarget = null
-                    }) { Text(t("应用内打开")) }
+                    }) { Text(t("用浏览器打开")) }
                 },
                 dismissButton = {
-                    Row {
-                        TextButton(onClick = {
-                            runCatching {
-                                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW,
-                                    android.net.Uri.parse(url))
-                                context.startActivity(intent)
-                            }
-                            linkTarget = null
-                        }) { Text(t("外部打开")) }
-                        TextButton(onClick = {
-                            clipboard.setText(AnnotatedString(url))
-                            linkTarget = null
-                        }) { Text(t("复制")) }
-                    }
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(url))
+                        linkTarget = null
+                    }) { Text(t("复制链接")) }
                 },
             )
         }
@@ -1397,10 +1381,6 @@ fun AiAssistantPanel(
             )
         }
 
-        // ── 应用内浏览器：AI ide_webview 打开 / 用户手动打开 ──
-        webViewTarget?.let { url ->
-            WebViewPanel(initialUrl = url, onDismiss = { webViewTarget = null })
-        }
     }
 }
 

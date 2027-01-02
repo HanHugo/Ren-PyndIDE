@@ -44,6 +44,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -77,6 +78,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.renpy.mobile.ui.theme.JetBrainsMono
 import com.renpy.mobile.ui.theme.SyntaxDark
 import com.renpy.mobile.ui.theme.SyntaxLight
@@ -91,7 +94,7 @@ const val EDITOR_MIN_FONT_SP = 6f
 const val EDITOR_MAX_FONT_SP = 72f
 const val EDITOR_DEFAULT_FONT_SP = 13f
 /** 分块加载：每块行数。超过该文件行数的文件不会一次性读入内存。 */
-const val EDITOR_CHUNK_LINES = 200
+const val EDITOR_CHUNK_LINES = 500
 
 /**
  * 代码编辑区（真实可编辑 + 可缩放，性能版）：
@@ -185,11 +188,29 @@ fun CodeEditor(
     // 高亮结果缓存：必须基于 fieldValue.text（实际喂给 BasicTextField 的文本），
     // 保证 TransformedText 与原文本永远等长，避免 OffsetMapping.Identity 在切文件时越界崩溃。
     // 只在文本或主题变化时重新扫描，缩放不触发。
-    val highlighted = remember(fieldValue.text, darkTheme, syntaxPalette) {
-        SyntaxHighlight.highlight(fieldValue.text, darkTheme, currentLine = 0, override = syntaxPalette)
+    val isLargeBuffer = fieldValue.text.length > 60_000
+    val highlighted by produceState<AnnotatedString>(
+        initialValue = AnnotatedString(fieldValue.text),
+        fieldValue.text, darkTheme, syntaxPalette, isLargeBuffer,
+    ) {
+        val snapshot = fieldValue.text
+        if (isLargeBuffer) {
+            // 大缓冲：防抖 120ms + 后台线程跑正则高亮，打字主线程零扫描；未高亮帧用等长纯文本保证光标映射安全
+            delay(120)
+            val computed = withContext(Dispatchers.Default) {
+                SyntaxHighlight.highlight(snapshot, darkTheme, currentLine = 0, override = syntaxPalette)
+            }
+            if (snapshot == fieldValue.text) value = computed
+        } else {
+            value = SyntaxHighlight.highlight(snapshot, darkTheme, currentLine = 0, override = syntaxPalette)
+        }
     }
-    val syntaxTransformation = remember(highlighted) {
-        VisualTransformation { TransformedText(highlighted, OffsetMapping.Identity) }
+    // 等长硬保证：异步高亮尚未追上新文本的那一帧，立即回退为当前文本等长纯高亮，
+    // 杜绝 BasicTextField 的 value 与 TransformedText 长度不一致触发 OffsetMapping 越界。
+    val safeHighlighted = if (highlighted.length == fieldValue.text.length) highlighted
+        else AnnotatedString(fieldValue.text)
+    val syntaxTransformation = remember(safeHighlighted) {
+        VisualTransformation { TransformedText(safeHighlighted, OffsetMapping.Identity) }
     }
 
     val textStyle = remember(fontSizeSp, lineHeightSp, plainColor) {

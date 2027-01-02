@@ -3,6 +3,17 @@ package com.renpy.mobile.ui
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+import com.renpy.mobile.ui.EDITOR_CHUNK_LINES
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -198,14 +209,34 @@ fun EditorScreen(
         val bytes = f.readBytes()
         val decoded = ProjectFileStore.decode(bytes)
         val hash = ProjectFileStore.sha256Hex(bytes)
-        CodeTab(
-            node.name, decoded.text, node.path, kind = kind,
-            totalLines = -1, loadedLines = -1, baseHash = hash,
-        ) to decoded.sourceEncoding
+        val text = decoded.text
+        val totalLines = text.count { it == '\n' } + 1
+        if (totalLines > EDITOR_CHUNK_LINES) {
+            val (head, tail) = splitHeadLines(text, EDITOR_CHUNK_LINES)
+            CodeTab(
+                node.name, head, node.path, kind = kind,
+                totalLines = totalLines, loadedLines = EDITOR_CHUNK_LINES, baseHash = hash,
+                pendingTail = tail,
+            ) to decoded.sourceEncoding
+        } else {
+            CodeTab(
+                node.name, text, node.path, kind = kind,
+                totalLines = -1, loadedLines = -1, baseHash = hash,
+            ) to decoded.sourceEncoding
+        }
     }
 
-    // 兼容保留回调：标签一律全量加载（hasMoreLines=false），不再分块拼接内存缓冲
-    fun loadMore(tab: CodeTab) { /* no-op: 全文已在 IO 线程一次性载入 */ }
+    /** 懒加载：只把内存中未加载尾部的下一屏行块拼进编辑区，不重读磁盘、不打乱光标。 */
+    fun loadMore(tab: CodeTab) {
+        val i = tabs.indexOfFirst { it.path == tab.path }
+        if (i < 0) return
+        val cur = tabs[i]
+        if (!cur.hasMoreLines || cur.pendingTail.isEmpty()) return
+        val (nextPart, restTail) = splitHeadLines(cur.pendingTail, EDITOR_CHUNK_LINES)
+        val merged = cur.content + nextPart
+        val newLoaded = if (restTail.isEmpty()) cur.totalLines else (cur.loadedLines + nextPart.count { it == '\n' }).coerceAtMost(cur.totalLines)
+        tabs[i] = cur.copy(content = merged, pendingTail = restTail, loadedLines = newLoaded)
+    }
 
     // 打开文件（去重）：已在标签中则切换；新打开在 IO 协程异步读取，失败只提示日志、不建空白标签。
     fun openFile(node: FileNode) {
@@ -301,7 +332,7 @@ fun EditorScreen(
         val file = File(tab.path)
         val outcome = withContext(Dispatchers.IO) {
             if (force) snapshots.snapshot(listOf(file))
-            fileStore.writeUtf8(file, tab.content, expectedHash = if (force) null else tab.baseHash)
+            fileStore.writeUtf8(file, tab.content + tab.pendingTail, expectedHash = if (force) null else tab.baseHash)
         }
         // 以下回写 Compose 状态与日志在主线程执行
         return when (val w = outcome) {
@@ -744,11 +775,11 @@ fun EditorScreen(
                                 Text(t("从左侧项目树打开一个文件"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                    }
 
-                    // 日志面板只在代码类文件显示，媒体查看器不叠加
+                    // 日志面板只在代码类文件显示，媒体查看器不叠加（真悬浮叠加在代码区底部，不占布局高度）
                     if (currentTab == null || currentTab.kind == FileKind.TEXT || currentTab.kind == FileKind.UNKNOWN) {
                         LogPanel(
+                            modifier = Modifier.align(Alignment.BottomCenter).zIndex(6f),
                             logs = if (logs.isEmpty()) defaultLogs() else logs,
                             compiling = compiling,
                             compileDone = compileDone,
@@ -772,12 +803,22 @@ fun EditorScreen(
                             },
                         )
                     }
+                    }
                 }
             }
 
-            // 可视化编辑器：节点图全屏覆盖，关闭后刷新文件树（导出产物出现）
-            if (showVisualEditor) {
-                Box(modifier = Modifier.fillMaxSize().zIndex(10f)) {
+            // 可视化编辑器：带打开/退出过渡动画的全屏覆盖层（Surface 保证不透明背景，退出动画期间内容保持组合）
+            AnimatedVisibility(
+                visible = showVisualEditor,
+                modifier = Modifier.zIndex(10f),
+                enter = fadeIn(animationSpec = tween(260)) +
+                    slideInVertically(animationSpec = spring(dampingRatio = 0.92f, stiffness = Spring.StiffnessMediumLow)) { it / 7 } +
+                    scaleIn(initialScale = 0.965f, animationSpec = tween(260)),
+                exit = fadeOut(animationSpec = tween(180)) +
+                    slideOutVertically(animationSpec = tween(200)) { it / 10 } +
+                    scaleOut(targetScale = 0.975f, animationSpec = tween(180)),
+            ) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     com.renpy.mobile.ui.visual.VisualEditorScreen(
                         project = project,
                         onClose = {
@@ -868,3 +909,15 @@ private fun flattenFiles(nodes: List<FileNode>): List<FileNode> = buildList {
 private fun defaultLogs() = listOf(
     LogEntry(LogLevel.INFO, t("现在"), t("项目已加载，可以开始编辑")),
 )
+
+/** 按行边界切出前 maxLines 行，保证 head + tail 与原字符串逐字节相等。 */
+internal fun splitHeadLines(text: String, maxLines: Int): Pair<String, String> {
+    require(maxLines > 0)
+    var from = 0
+    repeat(maxLines) {
+        val idx = text.indexOf('\n', from)
+        if (idx < 0) return text to ""
+        from = idx + 1
+    }
+    return text.substring(0, from) to text.substring(from)
+}

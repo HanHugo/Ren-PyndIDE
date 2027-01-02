@@ -360,13 +360,18 @@ fun NodeGraphCanvas(
                     gx += step
                 }
             }
-            // 边：竖向贝塞尔，控制点沿 y 方向
+            // 边（视口裁剪：完全在屏幕外的连线不绘制，选中边始终绘制）
+            val cullPadPx = 420f * pxPerDp
             for (edge in graph.edges) {
                 val from = graph.nodeById(edge.fromNodeId) ?: continue
                 val to = graph.nodeById(edge.toNodeId) ?: continue
                 val start = worldToScreen(outputPortWorld(from, edge.port))
                 val end = worldToScreen(inputPortWorld(to))
                 val isEdgeSelected = edge.id == selectedEdgeId
+                if (!isEdgeSelected && canvasSize != IntSize.Zero &&
+                    (maxOf(start.x, end.x) < -cullPadPx || minOf(start.x, end.x) > canvasSize.width + cullPadPx ||
+                     maxOf(start.y, end.y) < -cullPadPx || minOf(start.y, end.y) > canvasSize.height + cullPadPx)
+                ) continue
                 val highlighted = isEdgeSelected || edge.fromNodeId == selectedNodeId || edge.toNodeId == selectedNodeId
                 val color = when {
                     isEdgeSelected -> edgeSelectedColor
@@ -451,7 +456,22 @@ fun NodeGraphCanvas(
         // 节点卡片层：onMoveNodeStart 仅在手势开始时触发一次，避免选中态变化打断拖拽
         val activeDropTargetId = linkingFrom?.let { snapTargetFor(it, linkingWorld)?.id }
         val activeDropSourceId = linkingTo?.let { tid -> sourcePortHitFor(tid, linkingWorld)?.first }
+        val portsBySource: Map<String, Set<String>> = remember(graph.edges) {
+            val m = HashMap<String, MutableSet<String>>()
+            for (e in graph.edges) m.getOrPut(e.fromNodeId) { HashSet() }.add(e.port)
+            m
+        }
+        // 视口剔除懒加载：屏外（含 220dp 预取缓冲外）节点卡完全不组合，拖入视口再创建，百节点图也流畅
+        val marginW = 220f
+        val tlW = if (canvasSize == IntSize.Zero) Offset.Zero else screenToWorld(Offset.Zero)
+        val brW = if (canvasSize == IntSize.Zero) Offset(10000f, 10000f)
+            else screenToWorld(Offset(canvasSize.width.toFloat(), canvasSize.height.toFloat()))
+        val vl = tlW.x - marginW; val vt = tlW.y - marginW
+        val vr = brW.x + marginW; val vb = brW.y + marginW
         for (node in graph.nodes) {
+            val topZone = if (node.type != VisualNodeType.START) TOP_PORT_ZONE_DP else 0f
+            val nh = nodeHeight(node) + PORT_HANDLE_H + topZone
+            if (node.x + NODE_W < vl || node.x > vr || (node.y + nh) < vt || node.y > vb) continue
             val screenPos = worldToScreen(Offset(node.x.toFloat(), node.y.toFloat()))
             val nodeId = node.id
             val topExtraDp = if (node.type != VisualNodeType.START) TOP_PORT_ZONE_DP else 0f
@@ -460,7 +480,7 @@ fun NodeGraphCanvas(
                 characters = characters,
                 simpleSummary = simpleSummaries,
                 selected = node.id == selectedNodeId || node.id == activeDropTargetId || node.id == activeDropSourceId,
-                connectedPorts = graph.edges.filter { it.fromNodeId == node.id }.map { it.port }.toSet(),
+                connectedPorts = portsBySource[node.id].orEmpty(),
                 modifier = Modifier
                     .offset {
                         IntOffset(

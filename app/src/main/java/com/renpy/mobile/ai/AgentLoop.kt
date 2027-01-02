@@ -84,8 +84,6 @@ class AgentLoop(
             /** true = 用户主动要卡片（ide_game_card），即使已有同卡片也要刷新显示；false = 打包成功附带。 */
             val force: Boolean = false,
         ) : AgentEvent
-        /** AI 请求在应用内打开可交互网页面板（ide_webview）。 */
-        data class WebViewRequested(val url: String) : AgentEvent
         data class Done(val summary: String, val changedFiles: List<String>) : AgentEvent
         /** [kind] 供 UI 判断是否给出「去配置」等操作入口（401/额度/UA 拒绝）。 */
         data class Error(
@@ -175,8 +173,7 @@ class AgentLoop(
   · ide_game_card：主动给用户展示游戏卡片（图标+名称+版本+包名+安装/分享按钮）。用户问「游戏叫什么/包名多少/给我卡片/打包了吗」或你想展示成果时，直接调用它——调用后 App 会自动弹出卡片，不要在正文里复述卡片内容（复述是多余的）。会读取当前构建配置与已打包 APK；未打包也显示名称/版本/包名但无安装按钮。
   · ide_draw_image：用代码画图生成 PNG——html 模式（默认、最推荐）写完整 HTML+CSS 用 WebView 渲染，可画渐变/阴影/圆角/排版/表格/SVG，表现力最强；pix 模式用渐变背景+几何图形+文字指令（无需依赖最稳）；code 模式写 Python+Pillow 经 Termux 执行。用户要背景图/标题图/海报/立绘底图时，用 html 模式写 HTML 生成，再用 ide_set_build_config 设为图标或写进 rpy 引用。
   · ide_generate_audio：生成音频——synth 模式用音符序列合成 BGM/音效（无需依赖），tts 模式用开源 espeak-ng/Piper 把文字转语音做角色配音（需设备装 TTS）。用户要音乐/音效/配音时用，生成后在 rpy 里引用。
-  · ide_browse / ide_web_search：联网能力——ide_web_search 搜关键词拿标题/链接/摘要，ide_browse 打开具体网址读正文。用户问最新资料/官方文档/不确定的事实时，先联网搜索查证再回答，不要凭记忆编造；查到 Ren'Py 官方文档可给出准确用法。
-  · ide_webview：在 App 内打开真正可交互的浏览器窗口加载网址，用户能亲自点击/登录/填表/滚动、也能自己改地址，适合「打开网页给我看/用浏览器打开这个链接/让我自己操作」。只需读取正文内容用 ide_browse，需要用户亲自操作时用 ide_webview。
+  · ide_web_search / ide_browse：联网能力（纯后台静默抓取，不打开任何浏览器窗口）——ide_web_search 搜关键词拿标题/链接/摘要，ide_browse 直接读取网页正文文本。用户问最新资料/官方文档/不确定的事实时，先联网搜索查证再回答；需要用户亲自浏览网页时把链接写在回复里（用户点击会用系统浏览器打开），不要试图打开应用内浏览器。
   · ide_game_debug_info / ide_game_debug_write：【免重打包热修调试专用】debug 模式打包的游戏内置 DebugGameProvider，暴露其私有 game 目录。用户要你「不重新打包就修 bug / 直接改已安装游戏的脚本 / 热更新」时：先 ide_game_debug_info 确认 debugMode=true，再用 ide_game_debug_write(path, content) 把 .rpy 直接写进游戏私有 game 目录，游戏下次启动即生效。若 debugMode=false，先提示用户：需 ide_set_build_config(build_mode="debug") 后 ide_build_apk 重新打包安装一次（普通 release 游戏没有这个能力）。
   · ide_visual_info / ide_visual_gen / ide_visual_parse：【节点式可视化脚本能力，基于 NeMoWister 开源内核 MIT】ide_visual_gen 用「场景→节点」结构生成 .rpy（自带角色定义/场景/对白/菜单/跳转/背景/立绘/音乐），比手写更不易错，用户说「用节点/可视化方式写剧情、快速搭剧情骨架」时优先用它；节点 type 可用值先 ide_visual_info 查（也支持中文别名：对白/旁白/背景/立绘/音乐/音效/标签/跳转/菜单/暂停/返回/注释）。ide_visual_parse 把现有 .rpy 解析成节点 JSON（含识别率、未识别行、缺失资源），用于理解脚本结构/统计节点。生成后 ide_compile 验证。
   · ide_preview_game：【真实游戏画面预览】用户说「预览游戏/跑起来看看/给我看画面/看效果」时用——它会先自动编译，再在独立进程里用真正的 Ren'Py 引擎把游戏跑起来，弹出可交互的游戏窗口（能点击/选择/看动画转场，100% 真实画面，不是示意图）。写完或改完脚本想验证效果时主动调用它，不要只说「你可以点运行按钮」。仅 arm64 且已装 SDK 时可用；窗口关闭即结束预览。
@@ -727,12 +724,6 @@ class AgentLoop(
             diffOut = res.diffText
             if (emitEvents) onEvent(AgentEvent.ToolDone(tc.name, res.summary, res.changed, res.added, res.removed, res.diffText, res.ok, tc.id))
             res.changed?.let { changedFiles += it }
-            if (res.ok && tc.name == AiNativeTools.WEB_VIEW) {
-                val webUrl = res.detail.lineSequence()
-                    .firstOrNull { it.startsWith("webview_url=") }
-                    ?.removePrefix("webview_url=")?.trim().orEmpty()
-                if (webUrl.isNotBlank()) onEvent(AgentEvent.WebViewRequested(webUrl))
-            }
             if (res.ok && (tc.name == AiNativeTools.BUILD_APK || tc.name == AiNativeTools.GAME_CARD)) {
                 fun detailVal(key: String): String = res.detail.lineSequence()
                     .firstOrNull { it.startsWith("$key=") }?.removePrefix("$key=")?.trim() ?: ""
