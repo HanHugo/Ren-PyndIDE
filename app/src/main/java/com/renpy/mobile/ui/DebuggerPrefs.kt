@@ -143,7 +143,7 @@ object DebuggerPrefs {
     fun fabSize(ctx: Context): DbgFabSize =
         DbgFabSize.entries.getOrElse(mi(ctx, K_FAB_SIZE, 1)) { DbgFabSize.NORMAL }
     fun idleHide(ctx: Context): DbgIdleHide =
-        DbgIdleHide.entries.getOrElse(mi(ctx, K_IDLE_HIDE, 1)) { DbgIdleHide.S4 }
+        DbgIdleHide.entries.getOrElse(mi(ctx, K_IDLE_HIDE, 3)) { DbgIdleHide.NEVER }
     fun fontScale(ctx: Context): DbgFontScale =
         DbgFontScale.entries.getOrElse(mi(ctx, K_FONT_SCALE, 1)) { DbgFontScale.NORMAL }
     fun panelSize(ctx: Context): DbgPanelSize =

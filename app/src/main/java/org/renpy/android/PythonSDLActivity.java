@@ -36,6 +36,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *       .putExtra("debug_enabled", true)   // 可选：挂载调试器
  */
 public class PythonSDLActivity extends SDLActivity {
+    private PreviewDebugger previewDebugger;
 
     private static final String TAG = "RenPyPreview";
 
@@ -360,7 +361,8 @@ public class PythonSDLActivity extends SDLActivity {
         boolean debugEnabled = i != null && i.getBooleanExtra("debug_enabled", false);
         if (debugEnabled) {
             try {
-                new PreviewDebugger(this, logger).attach();
+                previewDebugger = new PreviewDebugger(this, logger);
+                previewDebugger.attach();
                 logger.log("I", TAG, "调试器已启用");
             } catch (Throwable t) {
                 logger.log("E", TAG, "调试器挂载失败: " + t.getMessage());
@@ -386,6 +388,18 @@ public class PythonSDLActivity extends SDLActivity {
         if (isFinishing()) {
             try { android.os.Process.killProcess(android.os.Process.myPid()); } catch (Throwable ignored) { }
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (previewDebugger != null) previewDebugger.bringToFront();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && previewDebugger != null) previewDebugger.bringToFront();
     }
 
     /**

@@ -105,6 +105,25 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Icon
+import androidx.compose.animation.Crossfade
 
 /**
  * 预览进程调试器宿主（数据 + 动作层）。UI 由同文件的 Compose 函数绘制。
@@ -156,6 +175,13 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
     // ── UI 状态（Compose 观察）──
     var logTick by mutableLongStateOf(0L)
         private set
+
+    @Volatile private var overlayView: android.view.View? = null
+
+    fun bringToFront() {
+        val v = overlayView ?: return
+        v.post { runCatching { v.bringToFront() } }
+    }
 
     private var vsyncLastNs = 0L
     private var vsyncFrames = 0
@@ -237,8 +263,13 @@ class PreviewDebugger(private val activity: Activity, private val logger: Previe
                 }
             }
         }
+        overlayView = cv
         activity.addContentView(cv, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        // SDL/Ren'Py 后续初始化 Surface 可能改变子 View 顺序，分阶段把调试器拉回顶层
+        cv.postDelayed({ bringToFront() }, 600L)
+        cv.postDelayed({ bringToFront() }, 2000L)
+        cv.postDelayed({ bringToFront() }, 5000L)
 
         // 挂载完成后推进到 STARTED/RESUMED，激活 Compose 协程与动画
         lifecycleOwner.handle(Lifecycle.Event.ON_START)
@@ -486,289 +517,178 @@ private val TABS = listOf(
 @Composable
 private fun DebuggerRoot(dbg: PreviewDebugger) {
     val cfg = LocalConfiguration.current
-    val density = LocalDensity.current
     val screenW = cfg.screenWidthDp.dp
     val screenH = cfg.screenHeightDp.dp
-    val fabSize = dbg.fabSizeDp.dp
-    // 悬浮球 offset 用 px，统一在此转换，避免 dp/px 混用导致位置偏移
-    val fabPx = with(density) { fabSize.toPx().roundToInt() }
-    val marginPx = with(density) { 10.dp.toPx().roundToInt() }
-    val maxFabX = with(density) { (screenW - fabSize).toPx().roundToInt() }
-    val maxFabY = with(density) { (screenH - fabSize).toPx().roundToInt() }
-    val screenMidPx = maxFabX / 2
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-
-    // ── 动效档位：跟随主 App 的动效设置（0 跟随系统 1 完整 2 减少；速度 0 快 1 标准 2 慢）──
-    val reduceMotion = when (dbg.appMotionLevel) {
-        2 -> true
-        1 -> false
-        else -> try {
-            android.provider.Settings.Global.getFloat(
-                context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
-            ) == 0f
-        } catch (_: Throwable) { false }
-    }
-    // 弹簧刚度按速度档：快=高刚度、标准=中、慢=低；减少动效时用 snap（无动画）
-    val snapSpec = spring<Float>(Spring.DampingRatioNoBouncy, Spring.StiffnessHigh)
-    val bounceSpec = if (reduceMotion) snapSpec else when (dbg.appMotionSpeed) {
-        0 -> spring<Float>(Spring.DampingRatioMediumBouncy, Spring.StiffnessHigh)
-        2 -> spring<Float>(Spring.DampingRatioLowBouncy, Spring.StiffnessVeryLow)
-        else -> spring<Float>(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)
-    }
-
-    // 悬浮球位置：Animatable 承载 X/Y，拖动 snapTo、松手 animateTo 弹簧贴边（单位 px）
-    val startX = maxFabX - marginPx
-    val startY = with(density) { 56.dp.toPx().roundToInt() }
-    val fabX = remember { Animatable(startX.toFloat()) }
-    val fabY = remember { Animatable(startY.toFloat()) }
     var panelShown by remember { mutableStateOf(false) }
-    var dimmed by remember { mutableStateOf(false) }
-    var interacting by remember { mutableLongStateOf(0L) }
-
-    // 贴边目标 X：靠近左半屏贴左、右半屏贴右；Y 约束在可视范围
-    fun snapTargetX(x: Float): Float = if (x < screenMidPx) marginPx.toFloat() else (maxFabX - marginPx).toFloat()
-
-    // 悬浮球透明度：闲置半透明动画，触摸恢复
-    val dimAnim = remember { Animatable(1f) }
-    LaunchedEffect(dimmed) {
-        dimAnim.animateTo(if (dimmed) 0.35f else 1f, snapSpec)
-    }
-
-    // 闲置自动贴边 + 半透明（面板打开时不隐藏）——用弹簧滑动而非瞬移
-    LaunchedEffect(interacting, panelShown) {
-        if (dbg.idleHideMs > 0 && !panelShown) {
-            kotlinx.coroutines.delay(dbg.idleHideMs)
-            fabX.animateTo(snapTargetX(fabX.value), bounceSpec)
-            dimmed = true
-        }
-    }
-
-
-    // 根 Box 不设置任何 clickable/pointerInput → 空白区域事件穿透到游戏
-    Box(Modifier.fillMaxSize()) {
-        // ── 悬浮球：无呼吸、无光环；自定义图标时图片铺满球本身，不套娃 ──
-        val customBmp = remember(dbg.iconPath) {
-            if (dbg.iconPath.isNotEmpty()) try {
-                android.graphics.BitmapFactory.decodeFile(dbg.iconPath)?.asImageBitmap()
-            } catch (_: Throwable) { null } else null
-        }
-        Box(
-            modifier = Modifier
-                .offset { IntOffset(fabX.value.roundToInt(), fabY.value.roundToInt()) }
-                .size(fabSize)
-                .alpha(dimAnim.value)
-                .clip(CircleShape)
-                .background(if (customBmp != null) Color.Transparent else MaterialTheme.colorScheme.primary)
-                .pointerInput(Unit) {
-                    detectDragGestures(
-                        onDragStart = { dimmed = false; interacting = System.currentTimeMillis() },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            // 拖动即时跟手：snapTo，不做动画
-                            coroutineScope.launch {
-                                fabX.snapTo((fabX.value + amount.x).coerceIn(0f, maxFabX.toFloat()))
-                                fabY.snapTo((fabY.value + amount.y).coerceIn(0f, maxFabY.toFloat()))
-                            }
-                            interacting = System.currentTimeMillis()
-                        },
-                        onDragEnd = {
-                            // 松手弹簧滑到边缘，不再瞬移；Y 也夹回可视区
-                            coroutineScope.launch {
-                                fabX.animateTo(snapTargetX(fabX.value), bounceSpec)
-                                fabY.animateTo(fabY.value.coerceIn(0f, maxFabY.toFloat()), bounceSpec)
-                            }
-                            interacting = System.currentTimeMillis()
-                        },
-                    )
-                }
-                .clickable {
-                    // 点悬浮球切换：开→关、关→开
-                    dimmed = false
-                    interacting = System.currentTimeMillis()
-                    panelShown = !panelShown
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            if (customBmp != null) {
-                // 图片已是自动裁好的正方形，铺满球本身；不额外套圆/方框
-                Image(
-                    bitmap = customBmp,
-                    contentDescription = null,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Text(
-                    text = when (dbg.fabIconOrdinal) { 1 -> ">_"; 2 -> "★"; 3 -> "●"; else -> "✦" },
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    fontSize = (20 * dbg.fontFactor).sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        }
-
-        // ── 面板：屏幕居中 + 稳定尺寸；进出动效跟随 App 动效设置 ──
-        val panelSpring = if (reduceMotion) spring<Float>(Spring.DampingRatioNoBouncy, Spring.StiffnessHigh)
-                          else spring<Float>(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)
-        AnimatedVisibility(
-            visible = panelShown,
-            enter = fadeIn(panelSpring) + scaleIn(panelSpring, initialScale = 0.88f),
-            exit = fadeOut(panelSpring) + scaleOut(panelSpring, targetScale = 0.92f),
-        ) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                DebuggerPanel(
-                    dbg = dbg,
-                    screenW = screenW,
-                    screenH = screenH,
-                    onClose = { panelShown = false; interacting = System.currentTimeMillis() },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun DebuggerPanel(
-    dbg: PreviewDebugger,
-    screenW: androidx.compose.ui.unit.Dp,
-    screenH: androidx.compose.ui.unit.Dp,
-    onClose: () -> Unit,
-) {
-    // 面板尺寸按「面板大小」档位：偏小 / 标准 / 超大；不再强制正方形。
-    // 横屏下屏幕高度是短边，标准档让高度尽量占满，宽度取一个舒适上限；绝不超屏。
-    val availW = (screenW - 24.dp).coerceAtLeast(240.dp)
-    val availH = (screenH - 24.dp).coerceAtLeast(220.dp)
-    val (capW, capH) = when (dbg.panelSizeOrdinal) {
-        0 -> 460.dp to 380.dp      // 偏小
-        2 -> 900.dp to 720.dp      // 超大
-        else -> 680.dp to 560.dp   // 标准
-    }
-    val panelW = minOf(capW, availW)
-    val panelH = minOf(capH, availH)
-
     var tab by remember { mutableIntStateOf(0) }
     var logVersion by remember { mutableIntStateOf(0) }
     var logFilter by remember { mutableIntStateOf(0) }
 
-    // 实时日志刷新
-    LaunchedEffect(tab, logVersion) {
-        while (true) {
-            kotlinx.coroutines.delay(500)
-            if (tab == 0) logVersion++
-        }
+    LaunchedEffect(logVersion, tab, panelShown) {
+        kotlinx.coroutines.delay(if (panelShown && tab == 0) 500L else 1200L)
+        logVersion++
     }
 
-    // 背景 alpha 现在真正生效：把用户设的百分比作用到面板底色。
-    val bgAlphaFrac = (dbg.bgAlpha / 100f).coerceIn(0.2f, 1f)
-    val panelBg = when (dbg.panelBgOrdinal) {
-        0 -> MaterialTheme.colorScheme.surface.copy(alpha = bgAlphaFrac)
-        2 -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = (bgAlphaFrac * 0.6f).coerceIn(0.2f, 1f))
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = bgAlphaFrac)
-    }
+    val lines = remember(logVersion) { dbg.snapshotLog() }
+    val errCount = remember(logVersion) { lines.count { " E " in it || it.contains("错误") } }
 
-    Surface(
-        modifier = Modifier
-            .size(panelW, panelH)
-            .clickable(interactionSource = null, indication = null) { /* 拦截，避免点到游戏 */ },
-        shape = RoundedCornerShape(18.dp),
-        color = panelBg,
-        tonalElevation = 2.dp,
-        shadowElevation = 12.dp,
-    ) {
-        // 自定义背景图真正生效：解码 bgPath 铺在面板最底层，上面再叠内容。
-        Box(Modifier.fillMaxSize()) {
-        val customBg = remember(dbg.bgPath) {
-            if (dbg.bgPath.isNotEmpty()) try {
-                android.graphics.BitmapFactory.decodeFile(dbg.bgPath)?.asImageBitmap()
-            } catch (_: Throwable) { null } else null
-        }
-        if (customBg != null) {
-            Image(
-                bitmap = customBg,
-                contentDescription = null,
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().alpha(bgAlphaFrac),
-            )
-        }
-
-        // 无顶栏：左可滚动分类栏 + 右内容区
-        Row(Modifier.fillMaxSize()) {
-            // 左：可滚动分类栏（Navigation Rail 风格，尺寸压缩）
-            Column(
-                modifier = Modifier
-                    .width(56.dp)
-                    .fillMaxHeight()
-                    .verticalScroll(rememberScrollState())
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Top,
-            ) {
-                Spacer(Modifier.height(5.dp))
-                // 顶部：收起面板按钮（默认软件图标，可自定义）；图片直接铺满按钮，不套娃
-                val custom = dbg.collapseIconPath
-                val collapseBmp = remember(custom) {
-                    if (custom.isNotEmpty()) try {
-                        android.graphics.BitmapFactory.decodeFile(custom)?.asImageBitmap()
-                    } catch (_: Throwable) { null } else null
-                }
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable { onClose() },
-                    contentAlignment = Alignment.Center,
+    // 右下角独立悬浮调试窗口：与底部构建条分开，不遮满整屏；根 Box 不消费触摸，空白处事件穿透游戏
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+        // 收起态：右下角紧凑胶囊小钮（不自动变淡、不滑出屏幕，始终一眼能看到）
+        AnimatedVisibility(
+            visible = !panelShown,
+            enter = fadeIn(tween(160)) + scaleIn(tween(200), initialScale = 0.85f),
+            exit = fadeOut(tween(120)) + scaleOut(tween(150), targetScale = 0.85f),
+        ) {
+            Box(modifier = Modifier.padding(end = 14.dp, bottom = 14.dp)) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    shadowElevation = 8.dp,
+                    modifier = Modifier.clickable { panelShown = true },
                 ) {
-                    if (collapseBmp != null) {
-                        Image(bitmap = collapseBmp, contentDescription = "收起面板",
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize())
-                    } else {
-                        Image(
-                            painter = painterResource(com.renpy.mobile.R.mipmap.ic_launcher),
-                            contentDescription = "收起面板",
-                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier.size(8.dp).clip(CircleShape).background(
+                                if (errCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            ),
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = if (errCount > 0) "调试 · $errCount 错" else "调试",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
                 }
-                Spacer(Modifier.height(5.dp))
-                TABS.forEachIndexed { idx, item ->
-                    val selected = tab == idx
-                    val indicator = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-                    val fg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(indicator)
-                            .clickable { tab = idx }
-                            .padding(vertical = 7.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(item.glyph, fontSize = (16 * dbg.fontFactor).sp, color = fg, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(1.dp))
-                        Text(item.label, fontSize = (9 * dbg.fontFactor).sp, color = fg)
-                    }
-                }
-                Spacer(Modifier.height(5.dp))
             }
+        }
 
-            // 右：内容区（固定权重，随 tab 切换，带淡入淡出）
-            Box(Modifier.fillMaxSize().weight(1f)) {
-                androidx.compose.animation.Crossfade(targetState = tab, label = "dbg-tab") { t ->
-                    when (t) {
-                        0 -> LogPane(dbg, logVersion, logFilter) { logFilter = it; logVersion++ }
-                        1 -> DiagPane(dbg)
-                        2 -> PerfPane(dbg)
-                        3 -> ControlPane(dbg)
-                        4 -> ConsolePane(dbg)
+        // 展开态：右下角浮起卡片窗口（宽 300~580dp，高不超过屏幕-56dp），左侧游戏画面仍可看可操作
+        AnimatedVisibility(
+            visible = panelShown,
+            enter = fadeIn(tween(180)) + scaleIn(tween(220), initialScale = 0.94f) + slideInVertically(tween(220)) { it / 12 },
+            exit = fadeOut(tween(130)) + scaleOut(tween(160), targetScale = 0.96f),
+        ) {
+            val panelW = minOf(screenW - 24.dp, (screenW * 0.68f).coerceIn(290.dp, 580.dp)).coerceAtLeast(260.dp)
+            val panelH = (screenH - 56.dp).coerceIn(180.dp, 480.dp)
+            Box(modifier = Modifier.padding(end = 12.dp, bottom = 12.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .width(panelW.coerceAtMost(screenW - 24.dp))
+                        .height(panelH)
+                        .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null) { },
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                    shadowElevation = 14.dp,
+                ) {
+                    Box(Modifier.fillMaxSize()) {
+                        // 保留自定义背景图能力（用户未设置则纯色卡片）
+                        val customBg = remember(dbg.bgPath) {
+                            if (dbg.bgPath.isNotEmpty()) try {
+                                android.graphics.BitmapFactory.decodeFile(dbg.bgPath)?.asImageBitmap()
+                            } catch (_: Throwable) { null } else null
+                        }
+                        if (customBg != null) {
+                            Image(
+                                bitmap = customBg, contentDescription = null,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize().alpha((dbg.bgAlpha / 100f).coerceIn(0.15f, 0.8f)),
+                            )
+                        }
+                        Column(Modifier.fillMaxSize()) {
+                            // ── 调试器标题栏：名称 + 状态摘要 + 复制/分享日志 + 收起 ──
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "调试器",
+                                    fontSize = (14 * dbg.fontFactor).sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = if (errCount > 0) "${lines.size} 条 · $errCount 错" else "${lines.size} 条",
+                                    fontSize = (11 * dbg.fontFactor).sp,
+                                    color = if (errCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                                Spacer(Modifier.weight(1f))
+                                IconButton(onClick = { dbg.copyLog() }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Filled.ContentCopy, contentDescription = "复制日志",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                }
+                                IconButton(onClick = { dbg.shareLogs() }, modifier = Modifier.size(32.dp)) {
+                                    Icon(Icons.Filled.Share, contentDescription = "导出/分享日志",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                                }
+                                val collapseBmp = remember(dbg.collapseIconPath) {
+                                    if (dbg.collapseIconPath.isNotEmpty()) try {
+                                        android.graphics.BitmapFactory.decodeFile(dbg.collapseIconPath)?.asImageBitmap()
+                                    } catch (_: Throwable) { null } else null
+                                }
+                                IconButton(onClick = { panelShown = false }, modifier = Modifier.size(32.dp)) {
+                                    if (collapseBmp != null) {
+                                        Image(bitmap = collapseBmp, contentDescription = "收起",
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize().clip(CircleShape))
+                                    } else {
+                                        Icon(Icons.Filled.ExpandMore, contentDescription = "收起调试器",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            // ── 胶囊页签行 ──
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TABS.forEachIndexed { idx, item ->
+                                    val selected = tab == idx
+                                    Text(
+                                        text = item.label,
+                                        fontSize = (12 * dbg.fontFactor).sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow)
+                                            .clickable { tab = idx }
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                            // ── 内容区：weight(1f) 自适应剩余高度 + Crossfade ──
+                            Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                                Crossfade(targetState = tab, label = "dbg-tab") { t ->
+                                    when (t) {
+                                        0 -> LogPane(dbg, logVersion, logFilter) { logFilter = it; logVersion++ }
+                                        1 -> DiagPane(dbg)
+                                        2 -> PerfPane(dbg)
+                                        3 -> ControlPane(dbg)
+                                        4 -> ConsolePane(dbg)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        } // ← 自定义背景 Box 结束
     }
 }
 

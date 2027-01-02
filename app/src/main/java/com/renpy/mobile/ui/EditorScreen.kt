@@ -97,6 +97,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.renpy.mobile.core.project.TreeRefreshPolicy
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.IconButton
 
 /**
  * 编辑器主界面骨架（Expressive）+ 真实文件系统。
@@ -595,13 +603,36 @@ fun EditorScreen(
                         alpha = 1f - aiProgress
                         translationX = -aiProgress * offscreenPx
                     }) {
-                    Text(
-                        text = t("项目文件"),
-                        style = MaterialTheme.typography.titleMediumEmphasized,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-                    )
-                    HorizontalDivider()
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 2.dp,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier.size(8.dp).clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = t("项目文件"),
+                                style = MaterialTheme.typography.labelLargeEmphasized,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(onClick = { treeVersion++ }, modifier = Modifier.size(30.dp)) {
+                                Icon(
+                                    Icons.Filled.Refresh, contentDescription = t("刷新文件树"),
+                                    modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
                     Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
                         EnterBox(modifier = Modifier.fillMaxSize()) {
                         ProjectTree(
@@ -630,25 +661,28 @@ fun EditorScreen(
                 }
             }
 
-            // 底部导航：文件树 / AI 助手
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            // 底部导航：构建条同款悬浮胶囊分段切换器
+            Surface(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surface,
+                shadowElevation = 4.dp,
                 tonalElevation = 0.dp,
             ) {
-                NavigationBarItem(
-                    selected = sidePane == 0,
-                    onClick = { onSidePaneChange(0) },
-                    icon = { Icon(Icons.Filled.Folder, contentDescription = null) },
-                    label = { Text(t("文件树")) },
-                    alwaysShowLabel = true,
-                )
-                NavigationBarItem(
-                    selected = sidePane == 1,
-                    onClick = { onSidePaneChange(1) },
-                    icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null) },
-                    label = { Text(t("AI 助手")) },
-                    alwaysShowLabel = true,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SidebarCapsuleTab(
+                        label = t("文件树"), icon = Icons.Filled.Folder, selected = sidePane == 0,
+                        onClick = { onSidePaneChange(0) }, modifier = Modifier.weight(1f),
+                    )
+                    SidebarCapsuleTab(
+                        label = t("AI 助手"), icon = Icons.Filled.AutoAwesome, selected = sidePane == 1,
+                        onClick = { onSidePaneChange(1) }, modifier = Modifier.weight(1f),
+                    )
+                }
             }
         }
     }
@@ -904,7 +938,7 @@ fun EditorScreen(
         Row(modifier = Modifier.fillMaxSize()) {
             Surface(
                 modifier = Modifier.width(dualPaneWidth).fillMaxSize(),
-                shape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shadowElevation = 4.dp,
             ) {
@@ -920,7 +954,7 @@ fun EditorScreen(
             drawerContent = {
                 Surface(
                     modifier = Modifier.width(drawerWidth).fillMaxSize(),
-                    shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     shadowElevation = 8.dp,
                 ) {
@@ -975,4 +1009,36 @@ internal fun splitHeadLines(text: String, maxLines: Int): Pair<String, String> {
         from = idx + 1
     }
     return text.substring(0, from) to text.substring(from)
+}
+
+
+@Composable
+private fun SidebarCapsuleTab(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0f),
+        animationSpec = tween(220), label = "sidePillBg",
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(220), label = "sidePillFg",
+    )
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(bg)
+            .clickable(onClick = onClick)
+            .padding(vertical = 9.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelLarge, color = fg)
+    }
 }

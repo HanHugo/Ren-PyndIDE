@@ -202,13 +202,7 @@ fun ProjectTree(
                 },
                 label = { Text(if (pureMode) t("纯净模式") else t("全部文件"), style = MaterialTheme.typography.labelMedium) },
             )
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { onTreeChanged() }, modifier = Modifier.size(34.dp)) {
-                Icon(
-                    Icons.Filled.Refresh, contentDescription = t("刷新文件树"),
-                    modifier = Modifier.size(19.dp), tint = MaterialTheme.colorScheme.primary,
-                )
-            }
+
         }
 
         // ── 顶部操作栏（固定不随文件行横滚，自身可横滑） ──

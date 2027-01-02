@@ -109,6 +109,10 @@ object PreviewLauncher {
         if (!gameDir.isDirectory)
             return Result(false, t("预览失败：项目无 game 目录"), "$projectPath 不含 game/")
 
+        // 先终止并等待旧 :game 进程真正退出，再注入钩子/编译/启动新窗口，
+        // 避免旧进程尚未死透时 AMS 把新 Intent 发给旧实例或随后 onDestroy 杀掉新进程。
+        stopRunningGameProcess(context)
+
         var hookCompiledNote = ""
         if (debugEnabled) {
             val hookWritten = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -147,6 +151,7 @@ object PreviewLauncher {
         return try {
             val intent = android.content.Intent(context, Class.forName("org.renpy.android.PythonSDLActivity"))
             intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
             intent.putExtra("project_path", projectPath)
             intent.putExtra("sdk_path", sdkBase.absolutePath)
             intent.putExtra("debug_enabled", debugEnabled)
@@ -156,7 +161,6 @@ object PreviewLauncher {
             intent.putExtra("dbg_console", debugEnabled)
             intent.putExtra("dbg_control", debugEnabled)
             intent.putExtra("dbg_screenshot", debugEnabled)
-            stopRunningGameProcess(context)
             context.startActivity(intent)
             Result(true, t("游戏预览已启动"),
                 buildString {
@@ -164,7 +168,7 @@ object PreviewLauncher {
                     appendLine("项目：$projectPath")
                     appendLine("SDK：$sdkBase")
                     if (debugEnabled) {
-                        appendLine("调试器：已启用（右下角“调试”按钮展开面板）$hookCompiledNote")
+                        appendLine("调试器：已启用（底部胶囊条，点击或上滑展开日志与控制台）$hookCompiledNote")
                     } else {
                         appendLine("调试器：已关闭（纯净预览，残留调试钩子已清理）")
                     }
@@ -175,16 +179,23 @@ object PreviewLauncher {
         }
     }
 
-    /** 启动新预览前清理仍在后台（如按 Home 键未退出）的旧 :game 进程，确保全新 Python/SDL 状态。 */
-    private fun stopRunningGameProcess(context: Context) {
+    /** 启动新预览前清理旧 :game 进程并等待其退出（最多 2 秒），确保全新 Python/SDL 与干净调试器实例。 */
+    private suspend fun stopRunningGameProcess(context: Context) {
         runCatching {
             val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE) as? android.app.ActivityManager ?: return
             val selfPid = android.os.Process.myPid()
             val target = context.packageName + ":game"
-            for (p in am.runningAppProcesses.orEmpty()) {
+            val procs = am.runningAppProcesses.orEmpty()
+            for (p in procs) {
                 if (p.processName == target && p.pid != selfPid) {
                     runCatching { android.os.Process.killProcess(p.pid) }
                 }
+            }
+            val deadline = System.currentTimeMillis() + 2000L
+            while (System.currentTimeMillis() < deadline) {
+                val alive = am.runningAppProcesses.orEmpty().any { it.processName == target && it.pid != selfPid }
+                if (!alive) break
+                kotlinx.coroutines.delay(60L)
             }
         }
     }

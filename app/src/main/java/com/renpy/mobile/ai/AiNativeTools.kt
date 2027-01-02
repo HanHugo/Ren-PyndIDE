@@ -213,10 +213,9 @@ object AiNativeTools {
                 "path" to str(t("项目内 .rpy 相对路径，如 game/script.rpy")),
                 "text" to str(t("或直接传脚本文本（与 path 二选一）")),
             ), emptyList()),
-        fn(PREVIEW_GAME, t("【真实游戏画面预览】用真正的 Ren'Py 引擎在独立进程里跑起当前项目，把游戏画面显示在一个可交互窗口里（能点击、选择、看动画转场，是 100% 真实游戏画面，不是示意图）。写完/改完脚本想「预览游戏效果/跑起来看看/给我看画面」时用。会先自动编译项目（确保脚本生效），然后启动游戏窗口。用户可直接在窗口里操作游戏，关闭窗口即结束预览。窗口右下角有调试器面板（日志/诊断/截图/性能/控制台），出现黑屏或闪退时可展开查看。注意：仅 arm64 设备且已安装 Ren'Py SDK 时可用；首次启动稍慢。"),
+        fn(PREVIEW_GAME, t("【真实游戏画面预览】用真正的 Ren'Py 引擎在独立进程里跑起当前项目，把游戏画面显示在一个可交互窗口里（能点击、选择、看动画转场，是 100% 真实游戏画面，不是示意图）。写完/改完脚本想「预览游戏效果/跑起来看看/给我看画面」时用。会先自动编译项目（确保脚本生效），然后启动游戏窗口并默认挂载调试器胶囊条（底部悬浮，可展开日志/诊断/性能/控制台），出现黑屏或闪退时可展开查看。注意：仅 arm64 设备且已安装 Ren'Py SDK 时可用；首次启动稍慢。"),
             obj(
                 "skip_compile" to num(t("可选：1=跳过编译直接用上次编译结果（改了资源或想快速重开时用），默认 0=先编译")),
-                "debug" to num(t("可选：1=启用调试器面板（默认 1，含日志/诊断/控制台）；0=关闭调试器纯净预览")),
             ), emptyList()),
     )
 
@@ -868,7 +867,7 @@ object AiNativeTools {
                 "librenpython.so 只有 arm64-v8a，当前设备主 ABI=$abi。")
 
         val skip = args.optInt("skip_compile", 0) == 1
-        val debug = args.optInt("debug", 1) == 1
+        val debug = true // AI 预览始终挂载调试器，避免模型误传 debug=0 导致没有调试面板
 
         val r = com.renpy.mobile.engine.PreviewLauncher.launch(
             context = context,

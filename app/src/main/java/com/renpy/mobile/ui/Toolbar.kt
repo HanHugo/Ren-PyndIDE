@@ -41,6 +41,20 @@ import com.renpy.mobile.ui.theme.IdeShapes
 import com.renpy.mobile.i18n.t
 import androidx.compose.material.icons.filled.FindInPage
 import androidx.compose.material.icons.filled.Numbers
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.getValue
 
 /**
  * 顶部工具栏（Expressive）：
@@ -69,114 +83,138 @@ fun AppToolbar(
     building: Boolean = false,
     onSave: () -> Unit = {},
 ) {
-    TopAppBar(
-        title = {},
-        navigationIcon = {
-            IconButton(onClick = onToggleDrawer) {
-                Icon(
-                    imageVector = if (drawerOpen) Icons.AutoMirrored.Filled.MenuOpen else Icons.Filled.Menu,
-                    contentDescription = t("项目树"),
-                )
+    val wrenchBg by animateColorAsState(
+        targetValue = if (quickToolsOpen) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
+        animationSpec = tween(200), label = "wrenchBg",
+    )
+    val runBg by animateColorAsState(
+        targetValue = if (compiling) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primary,
+        animationSpec = tween(200), label = "runCapsuleBg",
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // 左侧独立胶囊：侧栏开关
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shadowElevation = 2.dp,
+                tonalElevation = 0.dp,
+            ) {
+                IconButton(onClick = onToggleDrawer, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = if (drawerOpen) Icons.AutoMirrored.Filled.MenuOpen else Icons.Filled.Menu,
+                        contentDescription = t("项目树"),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
-        },
-        actions = {
-            // 手册：打开应用内离线手册
-            IconButton(onClick = onOpenManual) {
-                Icon(
-                    Icons.Filled.MenuBook,
-                    contentDescription = t("手册"),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // 可视化编辑器：节点图编剧本
-            IconButton(onClick = onOpenVisualEditor) {
-                Icon(
-                    Icons.Filled.AccountTree,
-                    contentDescription = t("可视化编辑器"),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // 扳手：锚定一个竖向弹出菜单，展开时高亮
-            Box {
-                IconButton(onClick = onToggleQuickTools) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (quickToolsOpen) MaterialTheme.colorScheme.secondaryContainer
-                                else androidx.compose.ui.graphics.Color.Transparent,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Filled.Build,
-                            contentDescription = if (quickToolsOpen) t("收起快捷栏") else t("展开快捷栏"),
-                            tint = if (quickToolsOpen) MaterialTheme.colorScheme.onSecondaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+            Spacer(Modifier.width(8.dp))
+            // 右侧工具胶囊组：内嵌「运行/停止」主色胶囊按钮
+            Surface(
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(50),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shadowElevation = 2.dp,
+                tonalElevation = 0.dp,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    IconButton(onClick = onOpenManual, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Filled.MenuBook, contentDescription = t("手册"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                    }
+                    IconButton(onClick = onOpenVisualEditor, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Filled.AccountTree, contentDescription = t("可视化编辑器"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                    }
+                    Box {
+                        IconButton(onClick = onToggleQuickTools, modifier = Modifier.size(34.dp)) {
+                            Box(
+                                modifier = Modifier.size(30.dp).clip(CircleShape).background(wrenchBg),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    Icons.Filled.Build,
+                                    contentDescription = if (quickToolsOpen) t("收起快捷栏") else t("展开快捷栏"),
+                                    tint = if (quickToolsOpen) MaterialTheme.colorScheme.onSecondaryContainer
+                                           else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        QuickToolsMenu(
+                            expanded = quickToolsOpen,
+                            onDismiss = onToggleQuickTools,
+                            onZoomIn = onZoomIn,
+                            onZoomOut = onZoomOut,
+                            onResetFont = onResetFont,
+                            onOpenExtensions = onOpenExtensions,
+                            onOpenFind = onOpenFind,
+                            onOpenGoToLine = onOpenGoToLine,
                         )
                     }
-                }
-                QuickToolsMenu(
-                    expanded = quickToolsOpen,
-                    onDismiss = onToggleQuickTools,
-                    onZoomIn = onZoomIn,
-                    onZoomOut = onZoomOut,
-                    onResetFont = onResetFont,
-                    onOpenExtensions = onOpenExtensions,
-                    onOpenFind = onOpenFind,
-                    onOpenGoToLine = onOpenGoToLine,
-                )
-            }
-            // 打包：把游戏打成 Android APK
-            IconButton(onClick = onBuild, enabled = !building && !compiling) {
-                if (building) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Icon(
-                        Icons.Filled.Android,
-                        contentDescription = t("打包 APK"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Spacer(Modifier.width(4.dp))
-            // 保存：写回当前文件
-            IconButton(onClick = onSave) {
-                Icon(
-                    Icons.Filled.Save,
-                    contentDescription = t("保存"),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // 运行/编译：无背景 CTA；编译中变成「停止」按钮，点击可取消编译
-            IconButton(onClick = if (compiling) onCancelCompile else onRun) {
-                if (compiling) {
-                    Icon(
-                        Icons.Filled.Stop,
-                        contentDescription = t("取消编译"),
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(24.dp),
-                    )
-                } else {
-                    Icon(
-                        Icons.Filled.PlayArrow,
-                        contentDescription = t("运行"),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(26.dp),
-                    )
+                    IconButton(onClick = onBuild, enabled = !building && !compiling, modifier = Modifier.size(34.dp)) {
+                        if (building) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp), strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            Icon(Icons.Filled.Android, contentDescription = t("打包 APK"),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                    IconButton(onClick = onSave, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Filled.Save, contentDescription = t("保存"),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = runBg,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { if (compiling) onCancelCompile() else onRun() },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Crossfade(targetState = compiling, label = "runIcon") { isComp ->
+                                if (isComp) {
+                                    Icon(Icons.Filled.Stop, contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer, modifier = Modifier.size(14.dp))
+                                } else {
+                                    Icon(Icons.Filled.PlayArrow, contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = if (compiling) t("停止") else t("运行"),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (compiling) MaterialTheme.colorScheme.onErrorContainer
+                                        else MaterialTheme.colorScheme.onPrimary,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
                 }
             }
-            Spacer(Modifier.width(6.dp))
-        },
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-    )
+        }
+    }
 }
 
 /** 扳手锚定的竖向快捷菜单：手册、扩展、真实查找替换 / 跳行 / 字号缩放。 */
