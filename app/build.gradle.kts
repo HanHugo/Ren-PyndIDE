@@ -69,7 +69,8 @@ android {
             }
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             if (hasUnifiedKey) {
                 signingConfig = signingConfigs.getByName("unified")
             }
@@ -92,12 +93,6 @@ android {
 
     buildFeatures {
         compose = true
-    }
-
-    // 内置的 Termux bootstrap 已是 zip，禁止 aapt 二次压缩，
-    // 保证运行时能直接按流式从 assets 读取并解压。
-    androidResources {
-        noCompress += "termux-bootstrap-aarch64.zip"
     }
 
     // 内置引擎桥接用 dlopen(nativeLibraryDir/librenpython.so) 加载 38MB 引擎库，

@@ -250,9 +250,8 @@ object ApkBuilder {
             // 提取的元数据（架构无关的文本 + 纯 Java jar）解出来，驱动脚本覆盖到 android-36。
             val platformMeta = File(work, "android-platform-meta.tar")
             try {
-                context.assets.open("android-platform-meta.tar").use { input ->
-                    platformMeta.outputStream().use { out -> input.copyTo(out) }
-                }
+                val cachedMeta = RemoteBundles.ensureAvailable(context, RemoteBundles.PLATFORM_META_TAR)
+                cachedMeta.copyTo(platformMeta, overwrite = true)
                 onLog(t("已就绪 Android platform 元数据（{0} KB）", platformMeta.length() / 1024))
             } catch (e: Exception) {
                 onLog(t("警告：platform 元数据读取失败（{0}）", e.message ?: ""))
@@ -265,9 +264,8 @@ object ApkBuilder {
             // 真实路径骨架（纯 Java jar 用真品，x86_64 大二进制用占位——只要求 exists）。
             val buildToolsSkeleton = File(work, "android-buildtools-35.tar")
             try {
-                context.assets.open("android-buildtools-35.tar").use { input ->
-                    buildToolsSkeleton.outputStream().use { out -> input.copyTo(out) }
-                }
+                val cachedBt = RemoteBundles.ensureAvailable(context, RemoteBundles.BUILD_TOOLS_TAR)
+                cachedBt.copyTo(buildToolsSkeleton, overwrite = true)
                 onLog(t("已就绪 build-tools 骨架（{0} KB）", buildToolsSkeleton.length() / 1024))
             } catch (e: Exception) {
                 onLog(t("警告：build-tools 骨架读取失败（{0}）", e.message ?: ""))
@@ -279,9 +277,18 @@ object ApkBuilder {
             // 这里内置一份完整副本（API 36），驱动脚本校验设备端 jar 损坏时直接覆盖，彻底离线自愈。
             val androidJarAsset = File(work, "android-api-36.jar")
             try {
-                context.assets.open("android-api-36.jar").use { input ->
-                    androidJarAsset.outputStream().use { out -> input.copyTo(out) }
+                val wasCached = RemoteBundles.isCached(context, RemoteBundles.ANDROID_JAR)
+                var lastPctLog = -1
+                val cachedJar = RemoteBundles.ensureAvailable(context, RemoteBundles.ANDROID_JAR) { d, total, _ ->
+                    if (!wasCached && total > 0L) {
+                        val pct = (d * 100L / total).toInt()
+                        if (pct / 10 != lastPctLog) {
+                            lastPctLog = pct / 10
+                            onLog(t("下载 Android API 36 桩（首次）：{0}%", pct))
+                        }
+                    }
                 }
+                cachedJar.copyTo(androidJarAsset, overwrite = true)
                 onLog(t("已就绪 Android API 36 桩（{0} KB）", androidJarAsset.length() / 1024))
             } catch (e: Exception) {
                 onLog(t("警告：内置 android.jar 读取失败（{0}）", e.message ?: ""))

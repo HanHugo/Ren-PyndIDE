@@ -306,7 +306,7 @@ private fun BootstrapInstallPanel(
                 )
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "释放内置环境 ${(pct * 100).toInt()}%  ·  ${formatSize(state.downloaded)} / ${formatSize(state.total)}",
+                    "下载运行环境 ${(pct * 100).toInt()}%  ·  ${formatSize(state.downloaded)} / ${formatSize(state.total)}",
                     color = TermText,
                     style = MaterialTheme.typography.bodySmall,
                 )

@@ -40,13 +40,10 @@ object TermuxBootstrap {
     /** 是否正在安装中（UI 据此禁用按钮，做重复点击防护）。 */
     val installing: StateFlow<Boolean> = _installing
 
-    // 官方 bootstrap release（apt.android-7 变体，适配 Android 7+）。
+    // 项目定制修改版 bootstrap 的仓库镜像下载地址（与 APK 原本内置文件逐字节一致）
     const val BOOTSTRAP_URL =
-        "https://github.com/termux/termux-packages/releases/download/" +
-            "bootstrap-2026.11.15-r1%2Bapt.android-7/bootstrap-aarch64.zip"
-
-    /** 内置在 APK assets 里的 bootstrap zip（免联网下载）。 */
-    private const val ASSET_ZIP = "termux-bootstrap-aarch64.zip"
+        "https://github.com/HanHugo/Ren-PyndIDE/releases/download/" +
+            "bundled-runtime-v1/termux-bootstrap-aarch64.zip"
 
     sealed interface Phase {
         data object Idle : Phase
@@ -114,29 +111,22 @@ object TermuxBootstrap {
             return@withContext true
         }
         try {
-            val zipFile = File(context.cacheDir, ASSET_ZIP)
-            // 1) 准备 zip：优先从 APK 内置的 assets 复制（免联网，秒级）；
-            //    仅当内置资源缺失/损坏时才回退到联网断点续传。
-            val fromAssets = try {
-                copyBuiltinZip(context, zipFile)
-            } catch (e: Exception) {
-                Log.w(TAG, "内置 bootstrap 不可用，回退联网下载: ${e.message}")
-                false
+            val zipFile = com.renpy.mobile.engine.RemoteBundles.ensureAvailable(
+                context,
+                com.renpy.mobile.engine.RemoteBundles.TERMUX_BOOTSTRAP,
+            ) { d, t, speed ->
+                update(Phase.Downloading(d, t, speed))
             }
-            if (!fromAssets) {
-                try {
-                    download(BOOTSTRAP_URL, zipFile)
-                } catch (e: Exception) {
-                    throw java.io.IOException("下载失败: ${e.message}", e)
-                }
-            }
-            // 2) 校验（zip 完整性）；失败则删除残包，下次从头下载
+            // 校验（zip 完整性）；云端镜像经 SHA-256 校验，此处再查 zip 结构与 SYMLINKS
             update(Phase.Verifying)
             try {
                 verifyZip(zipFile)
             } catch (e: Exception) {
-                Log.w(TAG, "zip 校验失败，删除残包以便重下: ${e.message}")
-                zipFile.delete()
+                Log.w(TAG, "bootstrap zip 结构校验失败，清除缓存下次重下: ${e.message}")
+                com.renpy.mobile.engine.RemoteBundles.invalidate(
+                    context,
+                    com.renpy.mobile.engine.RemoteBundles.TERMUX_BOOTSTRAP,
+                )
                 throw java.io.IOException("校验失败: ${e.message}", e)
             }
             // 3) 解压到 staging（含符号链接、权限），成功后原子改名
@@ -157,136 +147,6 @@ object TermuxBootstrap {
             update(Phase.Failed(e.message ?: t("未知错误")))
             false
         }
-    }
-
-    /**
-     * 从 APK 内置 assets 复制 bootstrap zip 到 [dest]（免联网）。
-     * 若 [dest] 已是完整内置包则直接复用。返回是否成功。
-     */
-    private suspend fun copyBuiltinZip(context: Context, dest: File): Boolean = withContext(Dispatchers.IO) {
-        val assetSize = try {
-            context.assets.openFd(ASSET_ZIP).length
-        } catch (e: Exception) {
-            // openFd 对 compressed 资源可能失败，退回粗估
-            -1L
-        }
-        // 若目标文件大小与内置包一致，直接复用（避免重复拷贝）
-        if (dest.exists() && assetSize > 0 && dest.length() == assetSize) {
-            update(Phase.Downloading(assetSize, assetSize, 0))
-            return@withContext true
-        }
-        val buf = ByteArray(256 * 1024)
-        var copied = 0L
-        var lastUpdate = 0L
-        context.assets.open(ASSET_ZIP).use { input ->
-            FileOutputStream(dest).use { out ->
-                while (true) {
-                    val n = input.read(buf)
-                    if (n <= 0) break
-                    out.write(buf, 0, n)
-                    copied += n
-                    val now = System.currentTimeMillis()
-                    if (now - lastUpdate >= 60) {
-                        update(Phase.Downloading(copied, assetSize, 0))
-                        lastUpdate = now
-                    }
-                }
-            }
-        }
-        update(Phase.Downloading(copied, assetSize, 0))
-        if (copied <= 0) throw java.io.IOException(t("内置 bootstrap 为空"))
-        if (assetSize > 0 && copied != assetSize) {
-            dest.delete()
-            throw java.io.IOException("内置 bootstrap 大小不符: $copied/$assetSize")
-        }
-        true
-    }
-
-    /** 断点续传下载到 zipFile。网络中断会自动重试续传，最多 [MAX_DOWNLOAD_ATTEMPTS] 轮。 */
-    private suspend fun download(urlStr: String, dest: File) {
-        var total = 0L
-        var attempts = 0
-        var lastResume = -1L // 检测「这一轮一点进度都没有」，避免卡死
-        long@ while (attempts < MAX_DOWNLOAD_ATTEMPTS) {
-            attempts++
-            var resume = if (dest.exists()) dest.length() else 0L
-            if (resume == lastResume) {
-                // 上一轮没能往前推进，删掉重来（可能本地文件已损坏）
-                dest.delete()
-                resume = 0
-            }
-            lastResume = resume
-            var conn: HttpURLConnection? = null
-            var raf: java.io.RandomAccessFile? = null
-            var streamBroken = false
-            try {
-                conn = URL(urlStr).openConnection() as HttpURLConnection
-                conn.connectTimeout = 30_000
-                conn.readTimeout = 30_000
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (RenPyndIDE)")
-                if (resume > 0) conn.setRequestProperty("Range", "bytes=$resume-")
-                conn.connect()
-                val code = conn.responseCode
-                if (code !in 200..299 && code != 416) {
-                    throw java.io.IOException("HTTP $code")
-                }
-                if (code == 416) {
-                    // Range 越界：文件已完整，交给校验
-                    conn.disconnect()
-                    return
-                }
-                val len = conn.contentLengthLong
-                val partial = code == 206
-                total = if (partial) resume + len else len
-                raf = java.io.RandomAccessFile(dest, "rw")
-                if (partial) raf.seek(resume) else { raf.setLength(0); resume = 0 }
-                var downloaded = resume
-                val buf = ByteArray(64 * 1024)
-                var lastTime = System.currentTimeMillis()
-                var lastBytes = downloaded
-                conn.inputStream.use { input ->
-                    while (true) {
-                        val n = try {
-                            input.read(buf)
-                        } catch (e: java.io.IOException) {
-                            // 网络在传输中途被掐断（Stream closed / connection reset 等）。
-                            // 不冒泡异常，当作本轮中断；已写入的部分会被下一轮续传接管。
-                            Log.w(TAG, "download stream interrupted at $downloaded: ${e.message}")
-                            streamBroken = true
-                            break
-                        }
-                        if (n <= 0) break
-                        raf.write(buf, 0, n)
-                        downloaded += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastTime >= 500 && total > 0) {
-                            val speed = ((downloaded - lastBytes) * 1000L) / (now - lastTime)
-                            update(Phase.Downloading(downloaded, total, speed))
-                            lastBytes = downloaded
-                            lastTime = now
-                        }
-                    }
-                }
-                raf.close()
-                conn.disconnect()
-                update(Phase.Downloading(downloaded, total, 0))
-                if (!streamBroken && (total <= 0 || downloaded >= total)) {
-                    return // 下载完成
-                }
-                // 没下完或中途断流 → 进入下一轮续传
-            } catch (e: CancellationException) {
-                try { raf?.close() } catch (_: Exception) {}
-                conn?.disconnect()
-                throw e
-            } catch (e: java.io.IOException) {
-                Log.w(TAG, "download attempt $attempts failed: ${e.message}")
-                if (attempts >= MAX_DOWNLOAD_ATTEMPTS) throw e
-            } finally {
-                try { raf?.close() } catch (_: Exception) {}
-                try { conn?.disconnect() } catch (_: Exception) {}
-            }
-        }
-        throw java.io.IOException("下载失败：连续 $MAX_DOWNLOAD_ATTEMPTS 次网络中断，请检查网络后重试")
     }
 
     /** 校验 zip 完整性（遍历一次中央目录/条目）。 */
