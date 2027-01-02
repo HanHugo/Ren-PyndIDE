@@ -2,9 +2,9 @@ package com.renpy.mobile.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FiniteAnimationSpec
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,7 +12,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -24,11 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -54,7 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import com.renpy.mobile.ui.theme.IdeSemanticColors
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -68,14 +62,14 @@ import androidx.compose.ui.unit.sp
 import com.renpy.mobile.model.LogEntry
 import com.renpy.mobile.model.LogLevel
 import com.renpy.mobile.i18n.t
+import com.renpy.mobile.ui.theme.IdeSemanticColors
 import com.renpy.mobile.ui.theme.roundedShape
 
 /**
- * 底部构建日志（Expressive 重构版）：
- * - 收起态是一条贴底胶囊：状态点 + 标题 + 错误/警告计数 + 条数 + 展开箭头；
- * - 展开态是抽屉：拖拽把手 + 复制/清空操作 + 分级日志列表；
- * - 日志分级：过程信息淡色小字，错误用等宽字体 + 浅红底 + 图标，可点击跳转源码；
- * - 高度最高半屏，形状/高度过渡走 motionScheme，兼容 Reduce Motion。
+ * 底部构建日志悬浮条：
+ * - 宽度、圆角共用同一个无过冲（NoBouncy）0..1 形变进度插值，宽度始终夹在 [minW, fullW]，绝不产生负约束崩溃；
+ * - 展开区内部只有一个 Column 根节点，进度/操作按钮行/日志列表垂直排布，绝不重叠；
+ * - 编译期间列表本身不做逐帧尺寸动画，仅用户点击/滑动触发展开收起过渡。
  */
 @Composable
 fun LogPanel(
@@ -94,16 +88,21 @@ fun LogPanel(
 
     val spatial: FiniteAnimationSpec<IntSize> = MaterialTheme.motionScheme.defaultSpatialSpec()
     val effects: FiniteAnimationSpec<Float> = MaterialTheme.motionScheme.defaultEffectsSpec()
+    // 形变进度统一驱动宽度与圆角：NoBouncy 弹簧保证数值平滑无回弹越界
+    val morph by animateFloatAsState(
+        targetValue = if (expanded) 1f else 0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "logMorph",
+    )
+    val safeMorph = morph.coerceIn(0f, 1f)
     val arrowRot by animateFloatAsState(
         targetValue = if (expanded) 0f else 180f,
-        animationSpec = tween(220),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium),
         label = "logArrowRot",
     )
 
     val errors = logs.count { it.level == LogLevel.ERROR }
     val warnings = logs.count { it.level == LogLevel.WARNING }
-    // 编译进行中不能判定成功/失败：此时 errors 天然为 0，旧逻辑会把"构建成功"
-    // 提前显示出来，让用户误以为编译已完成却卡在 0%。只有编译结束后才下定论。
     val buildOk = !compiling && errors == 0
     val buildLabel = if (compiling) t("构建中…") else if (buildOk) t("构建成功") else t("构建失败")
     val statusColor = when {
@@ -115,45 +114,38 @@ fun LogPanel(
     val pillBg = Color(0xFFFFFFFF)
     val pillText = Color(0xFF181A1F)
     val pillSub = Color(0xFF5B6270)
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 14.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        // 宽度与圆角半径共用同一个弹性空间曲线连续插值：胶囊(100dp圆角/窄宽) ↔ 面板(24dp圆角/满宽) 平滑变形，
-        // 不再出现 CircleShape 与 RoundedCornerShape 切换、wrapContent 与 fillMaxWidth 跳变的硬切帧。
-        val barWidth by animateDpAsState(
-            targetValue = if (expanded) maxWidth else 232.dp.coerceAtMost(maxWidth),
-            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-            label = "logBarWidthMorph",
-        )
-        val corner by animateDpAsState(
-            targetValue = if (expanded) 24.dp else 100.dp,
-            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-            label = "logCornerMorph",
-        )
+        val fullW = maxWidth
+        val minW = 208.dp.coerceAtMost(fullW)
+        val barWidth = (minW + (fullW - minW) * safeMorph).coerceIn(minW, fullW)
+        val corner = 100.dp + (22.dp - 100.dp) * safeMorph
+
         Surface(
             modifier = Modifier.width(barWidth),
             shape = RoundedCornerShape(corner),
             color = pillBg,
-            shadowElevation = 14.dp,
+            shadowElevation = 12.dp,
             tonalElevation = 0.dp,
         ) {
-            Column {
-
-                // ── 胶囊状态行：点击切换 + 上滑拉出 / 下滑收起 ──
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // ── 胶囊标题行：点击切换展开/收起，支持上下滑手势 ──
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { expanded = !expanded }
                         .pointerInput(Unit) {
                             detectVerticalDragGestures { _, dragAmount ->
-                                if (dragAmount < -6f) expanded = true
-                                else if (dragAmount > 6f) expanded = false
+                                if (dragAmount < -8f) expanded = true
+                                else if (dragAmount > 8f) expanded = false
                             }
                         }
-                        .padding(horizontal = if (expanded) 16.dp else 14.dp, vertical = if (expanded) 11.dp else 9.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
@@ -162,35 +154,37 @@ fun LogPanel(
                             .clip(CircleShape)
                             .background(statusColor),
                     )
-                    Spacer(Modifier.width(10.dp))
+                    Spacer(Modifier.width(9.dp))
                     Text(
                         buildLabel,
                         style = MaterialTheme.typography.labelLargeEmphasized,
                         color = pillText,
+                        maxLines = 1,
                     )
-                    Spacer(Modifier.width(12.dp))
-                    if (errors > 0) CountBadge(errors, t("错误"), MaterialTheme.colorScheme.error)
-                    if (warnings > 0) {
-                        Spacer(Modifier.width(6.dp))
-                        CountBadge(warnings, t("警告"), IdeSemanticColors.warning)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    if (compiling && !expanded) {
+                    if (errors > 0 || warnings > 0) {
                         Spacer(Modifier.width(8.dp))
+                        if (errors > 0) {
+                            Text("$errors 错", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 1)
+                        }
+                        if (errors > 0 && warnings > 0) Spacer(Modifier.width(4.dp))
+                        if (warnings > 0) {
+                            Text("$warnings 警", style = MaterialTheme.typography.labelSmall, color = IdeSemanticColors.warning, maxLines = 1)
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.width(6.dp))
+                    if (compiling && !expanded) {
                         LinearProgressIndicator(
                             progress = { if (compileTotal > 0) (compileDone.toFloat() / compileTotal).coerceIn(0f, 1f) else 0.3f },
-                            modifier = Modifier.width(44.dp).height(3.dp).clip(RoundedCornerShape(50)),
-                            color = Color(0xFF2563EB),
+                            modifier = Modifier.width(36.dp).height(3.dp).clip(RoundedCornerShape(50)),
+                            color = MaterialTheme.colorScheme.primary,
                             trackColor = Color(0xFFE6E8EC),
                         )
+                        Spacer(Modifier.width(8.dp))
+                    } else {
+                        Text("${logs.size} 条", style = MaterialTheme.typography.labelSmall, color = pillSub, maxLines = 1)
+                        Spacer(Modifier.width(8.dp))
                     }
-                    Text(
-                        "${logs.size} 条",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = pillSub,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Spacer(Modifier.width(4.dp))
                     Icon(
                         Icons.Filled.ExpandLess,
                         contentDescription = if (expanded) t("收起日志") else t("展开日志"),
@@ -201,136 +195,106 @@ fun LogPanel(
                     )
                 }
 
-                // ── 编译进度（编译中显示；收起态也可见，无需展开日志）──
-                // 刻意不用 AnimatedVisibility/高度动画：编译期间每 600ms 更新一次，
-                // 反复触发布局重测与帧提交曾在 Mali GPU 上触发 RenderThread fence abort。
-                // 进度区用静态 if + 确定性进度条，无任何 spring/高度动画。
+                // ── 展开内容：严格一个 Column 子节点 ──
                 AnimatedVisibility(
                     visible = expanded,
                     enter = expandVertically(animationSpec = spatial) + fadeIn(animationSpec = effects),
                     exit = shrinkVertically(animationSpec = spatial) + fadeOut(animationSpec = effects),
                 ) {
-                    Column(Modifier.fillMaxWidth()) {
-                if (compiling) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 2.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = compilePhase.ifBlank { t("编译中…") },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = pillSub,
-                                maxLines = 1,
-                            )
-                            Spacer(Modifier.weight(1f))
-                            if (compileTotal > 0) {
-                                Text(
-                                    text = "${compileDone} / ${compileTotal}  ·  ${compileDone * 100 / compileTotal}%",
-                                    style = MaterialTheme.typography.labelMediumEmphasized,
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        if (compiling) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = compilePhase.ifBlank { t("编译中…") },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = pillSub,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (compileTotal > 0) "${compileDone}/${compileTotal} · ${compileDone * 100 / compileTotal}%" else t("准备中…"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                }
+                                if (compileFile.isNotBlank()) {
+                                    Text(
+                                        text = compileFile,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = pillSub,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
+                                    )
+                                }
+                                val progress = if (compileTotal > 0) (compileDone.toFloat() / compileTotal).coerceIn(0f, 1f) else 0f
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(50)),
                                     color = MaterialTheme.colorScheme.primary,
-                                )
-                            } else {
-                                Text(
-                                    text = t("准备中…"),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = Color(0xFFE6E8EC),
                                 )
                             }
                         }
-                        if (compileFile.isNotBlank()) {
+
+                        // 操作行：左复制/清空按钮，右收起提示；与下方日志列表严格分行
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    val text = logs.joinToString("\n") { "[${it.time}] ${it.message}" }
+                                    clipboard.setText(AnnotatedString(text))
+                                },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    Icons.Filled.ContentCopy, contentDescription = t("复制全部日志"),
+                                    modifier = Modifier.size(17.dp), tint = pillSub,
+                                )
+                            }
+                            IconButton(onClick = onClear, modifier = Modifier.size(34.dp)) {
+                                Icon(
+                                    Icons.Filled.DeleteSweep, contentDescription = t("清空日志"),
+                                    modifier = Modifier.size(17.dp), tint = pillSub,
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
                             Text(
-                                text = compileFile,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontFamily = FontFamily.Monospace,
+                                t("下滑收起"),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = pillSub,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                        }
-                        val progress = if (compileTotal > 0)
-                            (compileDone.toFloat() / compileTotal).coerceIn(0f, 1f) else 0f
-                        if (compileTotal > 0) {
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(50)),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.primaryContainer,
-                            )
-                        } else {
-                            LinearProgressIndicator(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(RoundedCornerShape(50)),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.padding(end = 8.dp),
                             )
                         }
-                    }
-                }
 
-                // ── 展开的汇总操作行 ──
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(
-                            onClick = {
-                                val text = logs.joinToString("\n") { "[${it.time}] ${it.message}" }
-                                clipboard.setText(AnnotatedString(text))
-                            },
-                            modifier = Modifier.size(34.dp),
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 300.dp)
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
                         ) {
-                            Icon(
-                                Icons.Filled.ContentCopy, contentDescription = t("复制全部日志"),
-                                modifier = Modifier.size(17.dp),
-                                tint = pillSub,
-                            )
+                            items(count = logs.size) { idx -> LogRow(logs[idx], onLocate) }
+                            item { Spacer(Modifier.height(6.dp)) }
                         }
-                        IconButton(
-                            onClick = onClear,
-                            modifier = Modifier.size(34.dp),
-                        ) {
-                            Icon(
-                                Icons.Filled.DeleteSweep, contentDescription = t("清空日志"),
-                                modifier = Modifier.size(17.dp),
-                                tint = pillSub,
-                            )
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            t("下滑收起"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = pillSub,
-                        )
-                    }
-                }
-
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp)
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
-                    ) {
-                        // 稳定 key（日志只追加/全清，索引即可）；避免新增日志时全量重测导致 RenderThread 压力
-                        items(count = logs.size, key = { it }) { idx ->
-                            LogRow(logs[idx], onLocate)
-                        }
-                        item { Spacer(Modifier.height(6.dp)) }
-                    }
                     }
                 }
             }
         }
     }
+}
 
 /** 单条日志：ERROR 用等宽块 + 浅红底 + 图标，可点击跳转；其他级别用紧凑行。 */
 @Composable
@@ -404,6 +368,7 @@ private fun LogRow(log: LogEntry, onLocate: (LogEntry) -> Unit) {
                 color = if (log.level == LogLevel.INFO) MaterialTheme.colorScheme.onSurface else logColor(log.level),
                 maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
         }
     }

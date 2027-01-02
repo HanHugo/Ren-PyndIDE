@@ -7,8 +7,6 @@ import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -196,12 +194,6 @@ fun ProjectTree(
                 },
                 label = { Text(if (pureMode) t("纯净文件树 · 已开启") else t("纯净文件树 · 已关闭"), style = MaterialTheme.typography.labelMedium) },
             )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                if (pureMode) t("隐藏 IDE 配置与备份") else t("显示全部目录（含配置）"),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
 
         // ── 顶部操作栏（固定不随文件行横滚，自身可横滑） ──
@@ -349,12 +341,6 @@ private fun FileTreeActions(
 ) {
     val actionScroll = rememberScrollState()
     val reduced = reduceMotion(LocalContext.current)
-    // 还能继续向右滑时显示渐隐边缘 + 摆动箭头，明确告诉用户这一行可以滑动
-    val canScrollMore by remember {
-        derivedStateOf {
-            actionScroll.maxValue > 0 && actionScroll.value < actionScroll.maxValue - 4f
-        }
-    }
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -383,54 +369,6 @@ private fun FileTreeActions(
                     MaterialTheme.colorScheme.tertiary, onImportAudio)
             }
 
-            // ── 可滑动提示：右侧渐隐遮罩 + 左右摆动的箭头 ──
-            androidx.compose.animation.AnimatedVisibility(
-                visible = canScrollMore,
-                enter = androidx.compose.animation.fadeIn(
-                    MaterialTheme.motionScheme.defaultEffectsSpec(),
-                ),
-                exit = androidx.compose.animation.fadeOut(
-                    MaterialTheme.motionScheme.fastEffectsSpec(),
-                ),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd),
-            ) {
-                val infinite = rememberInfiniteTransition(label = "scrollHint")
-                // Reduce Motion 时固定为静态位置，箭头仍可见提示可滑动，但不做循环位移
-                val dx by infinite.animateFloat(
-                    initialValue = 0f,
-                    targetValue = if (reduced) 0f else 8f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(900),
-                        repeatMode = RepeatMode.Reverse,
-                    ),
-                    label = "scrollHintDx",
-                )
-                Box(
-                    modifier = Modifier
-                        .height(84.dp)
-                        .width(52.dp)
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    MaterialTheme.colorScheme.surfaceContainerLow,
-                                    MaterialTheme.colorScheme.surfaceContainerLow,
-                                ),
-                            ),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Filled.ChevronRight,
-                        contentDescription = t("向右滑动查看更多"),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .offset(x = dx.dp),
-                    )
-                }
-            }
         }
     }
 

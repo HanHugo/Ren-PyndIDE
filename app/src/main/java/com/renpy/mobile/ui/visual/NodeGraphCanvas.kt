@@ -45,7 +45,9 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.ui.zIndex
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -170,6 +172,15 @@ fun NodeGraphCanvas(
     var scale by remember(graph.id) { mutableFloatStateOf(0.85f) }
     var pan by remember(graph.id) { mutableStateOf(Offset(24f, 24f)) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    val onSelectNodeSt = rememberUpdatedState(onSelectNode)
+    val onOpenInspectorSt = rememberUpdatedState(onOpenInspector)
+    val onMoveNodeStartSt = rememberUpdatedState(onMoveNodeStart)
+    val onMoveNodeSt = rememberUpdatedState(onMoveNode)
+    val onMoveNodeEndSt = rememberUpdatedState(onMoveNodeEnd)
+    val onConnectSt = rememberUpdatedState(onConnect)
+    val onDisconnectPortSt = rememberUpdatedState(onDisconnectPort)
+    val onConnectDroppedToBlankSt = rememberUpdatedState(onConnectDroppedToBlank)
+    val onViewportCenterSt = rememberUpdatedState(onViewportCenterChanged)
 
     // 连线拖拽中的临时状态：起点节点/端口 + 当前世界坐标
     var linkingFrom by remember { mutableStateOf<String?>(null) }
@@ -194,7 +205,7 @@ fun NodeGraphCanvas(
         if (canvasSize == IntSize.Zero) return
         val center = screenToWorld(Offset(canvasSize.width / 2f, canvasSize.height / 2f))
         // 新节点以卡片左上角对齐视口中心偏左上，整卡可见
-        onViewportCenterChanged(
+        onViewportCenterSt.value(
             (center.x - NODE_W / 2f).toDouble(),
             (center.y - NODE_H / 2f).toDouble(),
         )
@@ -328,39 +339,70 @@ fun NodeGraphCanvas(
 
     Box(
         modifier = modifier
-            .clipToBounds() // 防止平移/缩放时卡片画到画布外、盖住标题栏与状态栏
+            .clipToBounds() // 防止平移/缩放时卡片画到画布外
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .onSizeChanged { canvasSize = it; reportCenter() }
-            // 双指缩放与双指平移在 Initial 阶段统一拦截：卡片手势不会抢走其中一根手指造成跳变；
-            // 锚定公式 pan_new = cNew - (cOld - pan_old) * scaleRatio 保证双指中心下的画布内容不漂移。
+            // 多指缩放/平移：按 PointerId 配对（手指抬起/新增不会交换下标导致跳变），
+            // 超过触控阈值后才进入捏合并消费位移；纯单指事件完全不消费，绝不干扰卡片拖动和背景点按。
             .pointerInput(graph.id) {
                 awaitPointerEventScope {
-                    var prevA: Offset? = null
-                    var prevB: Offset? = null
+                    var sessionMulti = false
+                    var pinching = false
+                    var anchorCentroid: Offset? = null
+                    var prevPositions = HashMap<androidx.compose.ui.input.pointer.PointerId, Offset>()
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
                         val pressed = event.changes.filter { it.pressed }
+                        val curMap = HashMap<androidx.compose.ui.input.pointer.PointerId, Offset>(pressed.size)
+                        for (ch in pressed) curMap[ch.id] = ch.position
+
                         if (pressed.size >= 2) {
-                            val p1 = pressed[0].position
-                            val p2 = pressed[1].position
-                            val a0 = prevA; val b0 = prevB
-                            if (a0 != null && b0 != null) {
+                            if (!sessionMulti) { sessionMulti = true; anchorCentroid = null }
+                            val common = curMap.keys.filter { prevPositions.containsKey(it) }
+                            if (common.size >= 2) {
+                                var sx1 = 0f; var sy1 = 0f; var sx0 = 0f; var sy0 = 0f
+                                for (id in common) {
+                                    val p1 = curMap.getValue(id)
+                                    val p0 = prevPositions.getValue(id)
+                                    sx1 += p1.x; sy1 += p1.y
+                                    sx0 += p0.x; sy0 += p0.y
+                                }
+                                val n = common.size.toFloat()
+                                val cNew = Offset(sx1 / n, sy1 / n)
+                                val cOld = Offset(sx0 / n, sy0 / n)
+                                if (anchorCentroid == null) anchorCentroid = cNew
+                                val a1 = curMap.getValue(common[0]); val b1 = curMap.getValue(common[1])
+                                val a0 = prevPositions.getValue(common[0]); val b0 = prevPositions.getValue(common[1])
+                                val d1 = (b1 - a1).getDistance()
                                 val d0 = (b0 - a0).getDistance()
-                                val d1 = (p2 - p1).getDistance()
-                                val cOld = (a0 + b0) * 0.5f
-                                val cNew = (p1 + p2) * 0.5f
-                                val zoom = if (d0 > 1f) (d1 / d0).coerceIn(0.7f, 1.4f) else 1f
-                                val newScale = (scale * zoom).coerceIn(MIN_SCALE, MAX_SCALE)
-                                val ratio = if (scale > 0f) newScale / scale else 1f
-                                pan = cNew - (cOld - pan) * ratio
-                                scale = newScale
-                                reportCenter()
+                                val travel = (cNew - anchorCentroid!!).getDistance()
+                                val spreadDelta = kotlin.math.abs(d1 - d0)
+                                if (!pinching && (travel > 20f || spreadDelta > 20f)) pinching = true
+                                if (pinching) {
+                                    val zoom = if (d0 > 8f && d1 > 8f) (d1 / d0).coerceIn(0.85f, 1.18f) else 1f
+                                    val newScale = (scale * zoom).coerceIn(MIN_SCALE, MAX_SCALE)
+                                    val ratio = newScale / scale
+                                    pan = cNew - (cOld - pan) * ratio
+                                    scale = newScale
+                                    reportCenter()
+                                    for (ch in pressed) ch.consume()
+                                }
                             }
-                            prevA = p1; prevB = p2
-                            event.changes.forEach { if (it.pressed) it.consume() }
-                        } else {
-                            prevA = null; prevB = null
+                        } else if (sessionMulti) {
+                            if (pressed.size == 1 && pinching) {
+                                // 双指捏合后剩下一根手指：平滑衔接为单指平移，直到全部手指抬起
+                                val p = pressed[0]
+                                val old = prevPositions[p.id]
+                                if (old != null) {
+                                    pan += p.position - old
+                                    reportCenter()
+                                    p.consume()
+                                }
+                            } else if (pressed.isEmpty()) {
+                                sessionMulti = false; pinching = false; anchorCentroid = null
+                            }
                         }
+                        prevPositions = curMap
                     }
                 }
             },
@@ -491,7 +533,8 @@ fun NodeGraphCanvas(
             }
         }
 
-        // 节点卡片层：onMoveNodeStart 仅在手势开始时触发一次，避免选中态变化打断拖拽
+        // 节点卡片层：所有卡片放在同一个世界容器里，由外层 graphicsLayer 在绘制阶段统一平移/缩放。
+        // pan/scale 变化只触发图层矩阵更新和 Canvas 重绘，完全不触发卡片重组，画布与连线严格同帧对齐。
         val activeDropTargetId = linkingFrom?.let { snapTargetFor(it, linkingWorld)?.id }
         val activeDropSourceId = linkingTo?.let { tid -> sourcePortHitFor(tid, linkingWorld)?.first }
         val portsBySource: Map<String, Set<String>> = remember(graph.edges) {
@@ -499,10 +542,9 @@ fun NodeGraphCanvas(
             for (e in graph.edges) m.getOrPut(e.fromNodeId) { HashSet() }.add(e.port)
             m
         }
-        // 视口剔除懒加载：屏外（含 220dp 预取缓冲外）节点卡完全不组合，拖入视口再创建，百节点图也流畅
         val visibleNodeIds: Set<String> by remember(graph.nodes, pxPerDp) {
             derivedStateOf {
-                val marginW = 260f
+                val marginW = 300f
                 val tlW = if (canvasSize == IntSize.Zero) Offset(-5000f, -5000f) else screenToWorld(Offset.Zero)
                 val brW = if (canvasSize == IntSize.Zero) Offset(100000f, 100000f)
                     else screenToWorld(Offset(canvasSize.width.toFloat(), canvasSize.height.toFloat()))
@@ -517,89 +559,89 @@ fun NodeGraphCanvas(
                 ids
             }
         }
-        for (node in graph.nodes) {
-            if (node.id !in visibleNodeIds) continue
-            val nodeId = node.id
-            val topExtraDp = if (node.type != VisualNodeType.START) TOP_PORT_ZONE_DP else 0f
-            val placementModifier = remember(node.id, topExtraDp, pxPerDp) {
-                Modifier
-                    .offset {
-                        val sx = node.x.toFloat() * scale * pxPerDp + pan.x
-                        val sy = node.y.toFloat() * scale * pxPerDp + pan.y - topExtraDp * scale * pxPerDp
-                        IntOffset(sx.roundToInt(), sy.roundToInt())
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(1f)
+                .graphicsLayer {
+                    translationX = pan.x
+                    translationY = pan.y
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0f, 0f)
+                },
+        ) {
+            for (node in graph.nodes) {
+                if (node.id !in visibleNodeIds) continue
+                key(node.id) {
+                    val nodeId = node.id
+                    val topExtraDp = if (node.type != VisualNodeType.START) TOP_PORT_ZONE_DP else 0f
+                    val nx = node.x.toFloat()
+                    val ny = node.y.toFloat()
+                    val nodeMod = remember(nx, ny, topExtraDp) {
+                        Modifier.offset(x = nx.dp, y = (ny - topExtraDp).dp)
                     }
-                    .graphicsLayer {
-                        scaleX = scale; scaleY = scale
-                        transformOrigin = TransformOrigin(0f, 0f)
-                    }
+                    val isSel = nodeId == selectedNodeId || nodeId == activeDropTargetId || nodeId == activeDropSourceId
+                    NodeCard(
+                        node = node,
+                        characters = characters,
+                        simpleSummary = simpleSummaries,
+                        selected = isSel,
+                        connectedPorts = portsBySource[nodeId].orEmpty(),
+                        modifier = nodeMod,
+                        onTap = remember(nodeId) { { selectedEdgeId = null; onSelectNodeSt.value(nodeId) } },
+                        onDoubleTap = remember(nodeId) { { selectedEdgeId = null; onSelectNodeSt.value(nodeId); onOpenInspectorSt.value(nodeId) } },
+                        onDragStart = remember(nodeId) { { selectedEdgeId = null; onSelectNodeSt.value(nodeId); onMoveNodeStartSt.value(nodeId) } },
+                        onDragTo = remember(nodeId) { { wx, wy -> onMoveNodeSt.value(nodeId, wx, wy) } },
+                        onDragEnd = remember(nodeId) { { onMoveNodeEndSt.value(nodeId) } },
+                        onPortDragStart = remember(nodeId, node.y, node.x, node.type, node.menuChoices.size, node.note) { { port ->
+                            selectedEdgeId = null
+                            linkingFrom = nodeId
+                            linkingPort = port
+                            linkingWorld = outputPortWorld(node, port)
+                        } },
+                        onPortDragBy = remember(nodeId) { { dx, dy -> linkingWorld += Offset(dx / pxPerDp, dy / pxPerDp) } },
+                        onPortDragEnd = remember(nodeId) { {
+                            val snap = snapTargetFor(nodeId, linkingWorld)
+                            if (snap != null) {
+                                onConnectSt.value(nodeId, linkingPort, snap.id)
+                            } else {
+                                val cb = onConnectDroppedToBlankSt.value
+                                if (cb != null) {
+                                    val nNow = graph.nodeById(nodeId)
+                                    if (nNow != null) {
+                                        val origin = outputPortWorld(nNow, linkingPort)
+                                        val dist = kotlin.math.hypot(
+                                            (linkingWorld.x - origin.x).toDouble(),
+                                            (linkingWorld.y - origin.y).toDouble(),
+                                        )
+                                        if (dist > 80.0) cb(nodeId, linkingPort, linkingWorld.x, linkingWorld.y)
+                                    }
+                                }
+                            }
+                            linkingFrom = null
+                        } },
+                        onPortDragCancel = remember(nodeId) { { linkingFrom = null } },
+                        onPortLongPress = remember(nodeId) { { port -> selectedEdgeId = null; onDisconnectPortSt.value(nodeId, port) } },
+                        onTopDragStart = remember(nodeId) { {
+                            selectedEdgeId = null
+                            linkingFrom = null
+                            linkingTo = nodeId
+                            linkingWorld = inputPortWorld(node)
+                        } },
+                        onTopDragBy = remember(nodeId) { { dx, dy -> linkingWorld += Offset(dx / pxPerDp, dy / pxPerDp) } },
+                        onTopDragEnd = remember(nodeId) { {
+                            val tid = linkingTo
+                            if (tid != null) {
+                                val hit = sourcePortHitFor(tid, linkingWorld)
+                                if (hit != null) onConnectSt.value(hit.first, hit.second, tid)
+                            }
+                            linkingTo = null
+                        } },
+                        onTopDragCancel = remember(nodeId) { { linkingTo = null } },
+                    )
+                }
             }
-            NodeCard(
-                node = node,
-                characters = characters,
-                simpleSummary = simpleSummaries,
-                selected = node.id == selectedNodeId || node.id == activeDropTargetId || node.id == activeDropSourceId,
-                connectedPorts = portsBySource[node.id].orEmpty(),
-                modifier = placementModifier,
-                onTap = { selectedEdgeId = null; onSelectNode(nodeId) },
-                onDoubleTap = { selectedEdgeId = null; onSelectNode(nodeId); onOpenInspector(nodeId) },
-                onDragStart = {
-                    selectedEdgeId = null
-                    onSelectNode(nodeId)
-                    onMoveNodeStart(nodeId)
-                },
-                onDragTo = { worldX, worldY ->
-                    onMoveNode(nodeId, worldX, worldY)
-                },
-                onDragEnd = { onMoveNodeEnd(nodeId) },
-                onPortDragStart = { port ->
-                    selectedEdgeId = null
-                    linkingFrom = nodeId
-                    linkingPort = port
-                    linkingWorld = outputPortWorld(node, port)
-                },
-                onPortDragBy = { dx, dy ->
-                    // dx/dy 为 graphicsLayer 内局部像素（已含 1/scale 逆变换），除以 pxPerDp 转世界 dp
-                    linkingWorld += Offset(dx / pxPerDp, dy / pxPerDp)
-                },
-                onPortDragEnd = {
-                    val snap = snapTargetFor(nodeId, linkingWorld)
-                    if (snap != null) {
-                        onConnect(nodeId, linkingPort, snap.id)
-                    } else if (onConnectDroppedToBlank != null) {
-                        val origin = outputPortWorld(node, linkingPort)
-                        val dist = kotlin.math.hypot(
-                            (linkingWorld.x - origin.x).toDouble(),
-                            (linkingWorld.y - origin.y).toDouble(),
-                        )
-                        // 拖出超过 80dp 且未落在其它卡片上：在落点快速建卡并连线
-                        if (dist > 80.0) onConnectDroppedToBlank(nodeId, linkingPort, linkingWorld.x, linkingWorld.y)
-                    }
-                    linkingFrom = null
-                },
-                onPortDragCancel = { linkingFrom = null },
-                onPortLongPress = { port ->
-                    selectedEdgeId = null
-                    onDisconnectPort(nodeId, port)
-                },
-                onTopDragStart = {
-                    selectedEdgeId = null
-                    linkingFrom = null
-                    linkingTo = nodeId
-                    linkingWorld = inputPortWorld(node)
-                },
-                onTopDragBy = { dx, dy ->
-                    linkingWorld += Offset(dx / pxPerDp, dy / pxPerDp)
-                },
-                onTopDragEnd = {
-                    val tid = linkingTo
-                    if (tid != null) {
-                        val hit = sourcePortHitFor(tid, linkingWorld)
-                        if (hit != null) onConnect(hit.first, hit.second, tid)
-                    }
-                    linkingTo = null
-                },
-                onTopDragCancel = { linkingTo = null },
-            )
         }
 
         // 正在连线提示 + 一键取消（正向或反向连线共用）

@@ -23,6 +23,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -47,6 +48,9 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Info
@@ -187,8 +191,7 @@ fun VisualEditorScreen(
     var showExitConfirm by remember { mutableStateOf(false) }
     var newGraphLabel by remember { mutableStateOf<String?>(null) }
     var renameLabel by remember { mutableStateOf<String?>(null) }
-    var centerWorldX by remember { mutableDoubleStateOf(0.0) }
-    var centerWorldY by remember { mutableDoubleStateOf(0.0) }
+    val centerWorldRef = remember { DoubleArray(2) }
     var saving by remember { mutableStateOf(false) }
 
     // 项目索引（图片名/label 补全），IO 线程构建一次
@@ -278,8 +281,11 @@ fun VisualEditorScreen(
     }
     BackHandler(enabled = stageNodeId == null && !showOnboarding) { requestClose() }
 
-    val errors = ui.issues.filter { it.severity == "error" }
-    val warnings = ui.issues.filter { it.severity != "error" }
+    val issuesSnapshot = remember(ui.project, ui.knownScreens) {
+        com.renpy.mobile.core.visual.VisualValidator.validate(ui.project, knownScreens = ui.knownScreens)
+    }
+    val errors = remember(issuesSnapshot) { issuesSnapshot.filter { it.severity == "error" } }
+    val warnings = remember(issuesSnapshot) { issuesSnapshot.filter { it.severity != "error" } }
 
     fun openScriptPreview() {
         val exported = runCatching { RpyExporter.export(ui.project.copy(activeGraphId = ui.activeGraphId)) }
@@ -432,12 +438,6 @@ fun VisualEditorScreen(
                         )
                     }
                 }
-                Spacer(Modifier.width(4.dp))
-                IconButton(onClick = {
-                    if (simpleMode) showSimpleNewGraph = true else newGraphLabel = ""
-                }, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Filled.Add, contentDescription = "新建段落", tint = MaterialTheme.colorScheme.primary)
-                }
             }
             // 仅显示阻断导出的真实错误，可关闭
             val errorKey = errors.joinToString("|") { it.message }
@@ -496,7 +496,7 @@ fun VisualEditorScreen(
                             editorState.pushUndo()
                             inspectorNodeId = id
                         },
-                        onViewportCenterChanged = { x, y -> centerWorldX = x; centerWorldY = y },
+                        onViewportCenterChanged = { x, y -> centerWorldRef[0] = x; centerWorldRef[1] = y },
                         onMoveNodeEnd = { id -> if (snapGrid) editorState.snapNodeToGrid(id) },
                         onConnectDroppedToBlank = { fromId, port, wx, wy ->
                             pendingQuickLink = Triple(fromId, port, wx to wy)
@@ -550,7 +550,7 @@ fun VisualEditorScreen(
                         shadowElevation = 6.dp,
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(start = 14.dp, bottom = if (selected != null && inspectorNodeId == null) 70.dp else 16.dp)
+                            .padding(start = 14.dp, bottom = if (selected != null && inspectorNodeId == null) 88.dp else 16.dp)
                             .graphicsLayer { alpha = scaleBadgeAlpha }
                             .zIndex(7f),
                     ) {
@@ -563,66 +563,53 @@ fun VisualEditorScreen(
                     }
                 }
 
-                // 底部选中卡片操作条：编辑 / 舞台 / 删除（两种模式一致）
+                // 底部选中卡片操作条：居中悬浮胶囊，纯动作图标+短文案，不显示类型提示文字，两模式一致
                 if (selected != null && inspectorNodeId == null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Surface(
+                        shape = roundedShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 8.dp,
+                        tonalElevation = 0.dp,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(12.dp)
-                            .widthIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 108).dp)
-                            .horizontalScroll(rememberScrollState())
-                            .clip(roundedShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f))
-                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                            .align(Alignment.BottomCenter)
+                            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp)
+                            .zIndex(5f),
                     ) {
-                        Icon(
-                            imageVector = nodeIcon(selected.type),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (simpleMode) simpleBarLabel(selected.type) else nodeTypeLabel(selected.type),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        TextButton(
-                            onClick = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                        ) {
+                            ToolbarAction(icon = Icons.Filled.Edit, label = "编辑") {
                                 editorState.pushUndo()
                                 inspectorNodeId = selected.id
-                            },
-                            modifier = Modifier.heightIn(min = 40.dp),
-                        ) { Text("编辑") }
-                        TextButton(
-                            onClick = { noteDraft = selected.note; noteDialogOpen = true },
-                            modifier = Modifier.heightIn(min = 40.dp),
-                        ) { Text("备注") }
-                        if (selected.type in setOf(
-                                VisualNodeType.SCENE, VisualNodeType.SHOW, VisualNodeType.HIDE,
-                                VisualNodeType.DIALOGUE, VisualNodeType.NARRATION,
-                            )
-                        ) {
-                            TextButton(
-                                onClick = {
+                            }
+                            ToolbarAction(
+                                icon = Icons.Filled.Comment,
+                                label = "备注",
+                                active = selected.note.isNotBlank(),
+                            ) { noteDraft = selected.note; noteDialogOpen = true }
+                            if (selected.type in setOf(
+                                    VisualNodeType.SCENE, VisualNodeType.SHOW, VisualNodeType.HIDE,
+                                    VisualNodeType.DIALOGUE, VisualNodeType.NARRATION,
+                                )
+                            ) {
+                                ToolbarAction(icon = Icons.Filled.Image, label = "舞台") {
                                     editorState.pushUndo()
                                     stageNodeId = selected.id
-                                },
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) { Text("舞台") }
-                        }
-                        if (selected.type != VisualNodeType.START) {
-                            TextButton(
-                                onClick = { editorState.cloneNode(selected.id) },
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) { Text("克隆") }
-                        }
-                        if (selected.type != VisualNodeType.START) {
-                            TextButton(
-                                onClick = { editorState.deleteNode(selected.id) },
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                                }
+                            }
+                            if (selected.type != VisualNodeType.START) {
+                                ToolbarAction(icon = Icons.Filled.ContentCopy, label = "克隆") {
+                                    editorState.cloneNode(selected.id)
+                                }
+                                ToolbarAction(
+                                    icon = Icons.Filled.Delete,
+                                    label = "删除",
+                                    tint = MaterialTheme.colorScheme.error,
+                                ) { editorState.deleteNode(selected.id) }
+                            }
                         }
                     }
                 }
@@ -732,7 +719,7 @@ fun VisualEditorScreen(
                         .heightIn(max = 420.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    ui.issues.filter { it.severity == "error" }.forEach { issue ->
+                    errors.forEach { issue ->
                         Text("✕ " + issue.message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                         Spacer(Modifier.height(6.dp))
                     }
@@ -911,7 +898,7 @@ fun VisualEditorScreen(
                     showSimpleAddSheet = false
                 } else {
                     val offset = (graph?.nodes?.size ?: 0) % 4 * 32.0
-                    val id = editorState.addNode(type, centerWorldX + offset, centerWorldY + offset)
+                    val id = editorState.addNode(type, centerWorldRef[0] + offset, centerWorldRef[1] + offset)
                     if (music) editorState.updateNode(id) { it.copy(text = "play music \"\"") }
                 }
             },
@@ -1192,4 +1179,31 @@ private fun SimpleChineseNameDialog(
             TextButton(onClick = onDismiss) { Text(t("取消")) }
         },
     )
+}
+
+
+@Composable
+private fun ToolbarAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean = false,
+    tint: androidx.compose.ui.graphics.Color? = null,
+    onClick: () -> Unit,
+) {
+    val fg = tint ?: if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    Surface(
+        onClick = onClick,
+        shape = roundedShape(16.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            else androidx.compose.ui.graphics.Color.Transparent,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Icon(icon, contentDescription = label, tint = fg, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.height(2.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, color = fg, maxLines = 1)
+        }
+    }
 }
