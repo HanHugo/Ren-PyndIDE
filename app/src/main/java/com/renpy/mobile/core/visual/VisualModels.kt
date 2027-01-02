@@ -199,7 +199,11 @@ object VisualValidator {
                         }
                     VisualNodeType.MENU ->
                         if (node.menuChoices.isEmpty()) {
-                            issues += VisualIssue("error", "menu 节点至少需要一个选项", graph.id, node.id)
+                            issues += VisualIssue("error", "选项分支至少需要一个选项", graph.id, node.id)
+                        }
+                    VisualNodeType.SCENE, VisualNodeType.SHOW ->
+                        if (node.imageName.isBlank()) {
+                            issues += VisualIssue("error", "背景/立绘还没选择图片", graph.id, node.id)
                         }
                     VisualNodeType.DIALOGUE -> {
                         if (node.characterId.isNotEmpty() && project.characterById(node.characterId) == null) {

@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -116,7 +117,7 @@ fun EditorScreen(
     var showQuickTools by remember { mutableStateOf(false) }
     var editorExternalCommand by remember { mutableStateOf<EditorExternalCommand?>(null) }
     var pendingErrorJump by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var showVisualEditor by remember { mutableStateOf(false) }
+    var showVisualEditor by rememberSaveable { mutableStateOf(false) }
     var showCompileActions by remember { mutableStateOf(false) }
     var compiling by remember { mutableStateOf(false) }
     // 编译进度：(已编译数, 总数, 当前脚本, 阶段)

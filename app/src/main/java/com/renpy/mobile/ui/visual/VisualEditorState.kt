@@ -56,6 +56,11 @@ class VisualEditorState(initial: VisualProject) {
     private val redoStack = ArrayDeque<VisualProject>()
     private var idSeq = 0
 
+    /** 由界面层按工程真实图片资源填充，避免默认生成工程里不存在的 bg room / eileen。 */
+    var defaultSceneImage: String = ""
+    var defaultShowImage: String = ""
+    var defaultTargetLabel: String = "start"
+
     /** 本次会话从 game/ 导入、待首次保存成功后移出 game/ 的原脚本路径（相对 game/）。 */
     private val pendingImportedSources = mutableSetOf<String>()
 
@@ -161,6 +166,326 @@ class VisualEditorState(initial: VisualProject) {
         }
     }
 
+    // ── 简单模式高层操作（面向不写代码的用户） ─────────────────────────────
+
+    fun displayNameOf(graph: VisualGraph): String =
+        (graph.extra["displayName"] as? String)?.takeIf { it.isNotBlank() } ?: graph.label
+
+    /** 新建简单模式剧情段落：英文 label 自动生成合法值，中文显示名单独存放，改名永不破坏跳转。 */
+    fun addGraphWithDisplayName(displayName: String): String {
+        pushUndo()
+        val usedLabels = _state.value.project.graphs.map { it.label }.toSet()
+        var label = if ("start" !in usedLabels) "start" else {
+            var i = 1
+            while ("chapter$i" in usedLabels) i++
+            "chapter$i"
+        }
+        val graphId = uniqueId("graph")
+        val start = VisualNode(id = uniqueId("start"), type = VisualNodeType.START, x = 0.0, y = 0.0)
+        val end = VisualNode(id = uniqueId("end"), type = VisualNodeType.RETURN, x = 0.0, y = 180.0)
+        val extra = if (displayName.isBlank()) emptyMap() else mapOf("displayName" to displayName.trim())
+        val graph = VisualGraph(
+            id = graphId, label = label, nodes = listOf(start, end),
+            edges = listOf(VisualEdge(id = uniqueId("edge"), fromNodeId = start.id, toNodeId = end.id)),
+            extra = extra,
+        )
+        _state.update {
+            it.copy(
+                project = it.project.copy(graphs = it.project.graphs + graph, activeGraphId = graphId),
+                activeGraphId = graphId, selectedNodeId = null, dirty = true,
+            )
+        }
+        return graphId
+    }
+
+    /** 修改剧情段落的显示名（不改动 label 标识符，已有跳转不会失效）。 */
+    fun renameGraphDisplayName(graphId: String, displayName: String) {
+        pushUndo()
+        mutateGraph(graphId) { g ->
+            val ex = g.extra.toMutableMap()
+            if (displayName.isBlank()) ex.remove("displayName") else ex["displayName"] = displayName.trim()
+            g.copy(extra = ex)
+        }
+    }
+
+    /** 为不会写 define 的新手创建角色，自动分配合法且不冲突的变量名，返回角色 id。 */
+    fun addCharacterForSimple(displayName: String): String {
+        val clean = displayName.trim().ifEmpty { "新角色" }
+        val varName = nextCharacterVarName()
+        val ch = com.renpy.mobile.core.visual.VisualCharacter(
+            id = uniqueId("char"), varName = varName, name = clean, color = "#6750A4",
+        )
+        pushUndo()
+        _state.update { s ->
+            s.copy(project = s.project.copy(characters = s.project.characters + ch), dirty = true)
+        }
+        return ch.id
+    }
+
+    private fun nextCharacterVarName(): String {
+        val used = _state.value.project.characters.map { it.varName }.toSet()
+        val letters = ('a'..'z').map { it.toString() }
+        for (c in letters) if (c !in used) return c
+        var i = 1
+        while ("char$i" in used) i++
+        return "char$i"
+    }
+
+    /** 主链上除 START / 末尾 RETURN 外的步骤（遇到 JUMP 或环结束）。 */
+    fun simpleSteps(graph: VisualGraph): List<VisualNode> {
+        val result = mutableListOf<VisualNode>()
+        val seen = mutableSetOf<String>()
+        var cur = graph.startNode()?.let { graph.outgoing(it.id, VisualEdge.PORT_NEXT)?.toNodeId }
+        while (cur != null && cur !in seen) {
+            seen += cur
+            val node = graph.nodeById(cur) ?: break
+            if (node.type == VisualNodeType.RETURN) break
+            if (node.type != VisualNodeType.START) result += node
+            if (node.type == VisualNodeType.JUMP) break
+            cur = graph.outgoing(node.id, VisualEdge.PORT_NEXT)?.toNodeId
+        }
+        return result
+    }
+
+    /** 主链尾部 RETURN（沿 next 找遇到的第一个 RETURN，遇到 JUMP 则没有主链 RETURN）。 */
+    private fun mainChainReturnId(graph: VisualGraph): String? {
+        val seen = mutableSetOf<String>()
+        var cur = graph.startNode()?.let { graph.outgoing(it.id, VisualEdge.PORT_NEXT)?.toNodeId }
+        while (cur != null && cur !in seen) {
+            seen += cur
+            val n = graph.nodeById(cur) ?: return null
+            if (n.type == VisualNodeType.RETURN) return n.id
+            if (n.type == VisualNodeType.JUMP) return null
+            cur = graph.outgoing(n.id, VisualEdge.PORT_NEXT)?.toNodeId
+        }
+        return null
+    }
+
+    /**
+     * 用给定的主链顺序重建 `next` 边（选项分支等非 next 边一律保留），
+     * 保证删除/插入/移动中间任意一步后前后自动接上、末尾接回 RETURN。
+     */
+    private fun rebuildMainChain(graph: VisualGraph, orderedIds: List<VisualNode>): VisualGraph {
+        val startId = graph.startNode()?.id
+        val returnId = mainChainReturnId(graph)
+            ?: graph.nodes.firstOrNull { it.type == VisualNodeType.RETURN }?.id
+        val mainIds = buildSet {
+            if (startId != null) add(startId)
+            if (returnId != null) add(returnId)
+            orderedIds.forEach { add(it.id) }
+        }
+        val kept = graph.edges.filterNot { it.port == VisualEdge.PORT_NEXT && it.fromNodeId in mainIds }
+        val newEdges = mutableListOf<VisualEdge>()
+        var prevId = startId
+        for (node in orderedIds) {
+            val from = prevId ?: break
+            val fn = graph.nodeById(from)
+            if (fn == null || fn.type != VisualNodeType.JUMP && fn.type != VisualNodeType.RETURN) {
+                newEdges += VisualEdge(id = uniqueId("edge"), fromNodeId = from, toNodeId = node.id)
+            }
+            prevId = node.id
+        }
+        val last = prevId?.let { id -> graph.nodeById(id) }
+        if (returnId != null && last != null && last.type != VisualNodeType.JUMP && last.type != VisualNodeType.RETURN && last.id != returnId) {
+            newEdges += VisualEdge(id = uniqueId("edge"), fromNodeId = last.id, toNodeId = returnId)
+        } else if (last == null && returnId != null && startId != null) {
+            newEdges += VisualEdge(id = uniqueId("edge"), fromNodeId = startId, toNodeId = returnId)
+        }
+        // 只更新坐标与 next 边，绝不增删任何已有节点（分支节点/START/RETURN 全部原样保留）
+        val updated = graph.copy(nodes = graph.nodes, edges = kept + newEdges)
+        return relaxMainChainPositions(updated)
+    }
+
+    /** 主链节点若重叠则往下顺移（不挪动本来间距正常的卡片）。 */
+    private fun relaxMainChainPositions(graph: VisualGraph): VisualGraph {
+        val order = mutableListOf<VisualNode>()
+        val seen = mutableSetOf<String>()
+        var cur = graph.startNode()?.id
+        while (cur != null && cur !in seen) {
+            seen += cur
+            val n = graph.nodeById(cur) ?: break
+            order += n
+            if (n.type == VisualNodeType.JUMP || n.type == VisualNodeType.RETURN) break
+            cur = graph.outgoing(n.id, VisualEdge.PORT_NEXT)?.toNodeId
+        }
+        if (order.size < 2) return graph
+        val newY = mutableMapOf<String, Double>()
+        var prevY: Double? = null
+        for (n in order) {
+            val y = if (prevY == null) n.y else maxOf(n.y, prevY + 150.0)
+            newY[n.id] = y
+            prevY = y
+        }
+        return graph.copy(nodes = graph.nodes.map { n -> newY[n.id]?.let { n.copy(y = it) } ?: n })
+    }
+
+    /** 简单模式在 [afterNodeId] 之后插入步骤（null 表示插在最开头 START 之后），自动接好前后连线。 */
+    fun insertSimpleStep(type: VisualNodeType, afterNodeId: String?): String {
+        val graph = _state.value.activeGraph ?: return ""
+        pushUndo()
+        val steps = simpleSteps(graph)
+        val firstJumpIdx = steps.indexOfFirst { it.type == VisualNodeType.JUMP }.let { if (it < 0) steps.size else it }
+        val anchorPos = when {
+            afterNodeId == null || afterNodeId == graph.startNode()?.id -> -1
+            else -> steps.indexOfFirst { it.id == afterNodeId }
+        }
+        val insertAt = when {
+            type == VisualNodeType.JUMP -> firstJumpIdx
+            anchorPos < 0 -> 0
+            else -> (anchorPos + 1).coerceAtMost(firstJumpIdx)
+        }.coerceIn(0, steps.size)
+        val anchorNode = if (insertAt == 0) graph.startNode()
+            else steps.getOrNull(insertAt - 1) ?: graph.startNode()
+        val baseX = anchorNode?.x ?: 0.0
+        val baseY = anchorNode?.let { it.y + 160.0 } ?: 0.0
+        val node = defaultNode(type, baseX, baseY)
+        val friendly = when (type) {
+            VisualNodeType.DIALOGUE -> node.copy(
+                text = "",
+                characterId = _state.value.project.characters.firstOrNull()?.id ?: "",
+            )
+            VisualNodeType.NARRATION -> node.copy(text = "")
+            VisualNodeType.MENU -> node.copy(
+                menuPrompt = "", menuChoices = listOf(VisualMenuChoice("选项一"), VisualMenuChoice("选项二")),
+            )
+            VisualNodeType.JUMP -> node.copy(
+                targetLabel = defaultTargetLabel.takeIf { it.isNotBlank() && it != graph.label }
+                    ?: _state.value.project.graphs.firstOrNull { it.label != graph.label }?.label
+                    ?: graph.label,
+            )
+            else -> node
+        }
+        val newChain = steps.take(insertAt) + friendly + steps.drop(insertAt)
+        mutateGraph(graph.id) { g -> rebuildMainChain(g.copy(nodes = g.nodes + friendly), newChain) }
+        _state.update { it.copy(selectedNodeId = friendly.id) }
+        return friendly.id
+    }
+
+    /** 上移（direction=-1）或下移（direction=+1）主链步骤，并自动重排连线。 */
+    fun moveSimpleStep(nodeId: String, direction: Int) {
+        val graph = _state.value.activeGraph ?: return
+        val steps = simpleSteps(graph).toMutableList()
+        val idx = steps.indexOfFirst { it.id == nodeId }
+        val target = idx + direction
+        if (idx < 0 || target !in steps.indices) return
+        val firstJumpIdx = steps.indexOfFirst { it.type == VisualNodeType.JUMP }.let { if (it < 0) steps.size else it }
+        if ((idx < firstJumpIdx) != (target < firstJumpIdx)) return
+        // 不在末尾 JUMP 之后交换顺序（保持语义顺序自然）
+        val tmp = steps[idx]; steps[idx] = steps[target]; steps[target] = tmp
+        pushUndo()
+        mutateGraph(graph.id) { g -> rebuildMainChain(g, steps) }
+    }
+
+    /** 删除主链步骤并自动把前后接起来；顺带清掉该菜单遗留的孤立选项跳转辅助节点。 */
+    fun deleteSimpleStep(nodeId: String) {
+        val graph = _state.value.activeGraph ?: return
+        val node = graph.nodeById(nodeId) ?: return
+        if (node.type == VisualNodeType.START) return
+        pushUndo()
+        mutateGraph(graph.id) { g ->
+            val remaining = simpleSteps(g).filterNot { it.id == nodeId }
+            val base = g.copy(
+                nodes = g.nodes.filterNot { it.id == nodeId },
+                edges = g.edges.filterNot { it.fromNodeId == nodeId || it.toNodeId == nodeId },
+            )
+            val removed = rebuildMainChain(base, remaining)
+            val referencedIds = removed.edges.map { it.toNodeId }.toSet()
+            val orphanIds = removed.nodes.filter { n ->
+                n.type == VisualNodeType.JUMP && n.extra["simpleMenuTarget"] == true && n.id !in referencedIds
+            }.map { it.id }.toSet()
+            removed.copy(
+                nodes = removed.nodes.filterNot { it.id in orphanIds },
+                edges = removed.edges.filterNot { it.fromNodeId in orphanIds || it.toNodeId in orphanIds },
+            )
+        }
+        _state.update { if (it.selectedNodeId == nodeId) it.copy(selectedNodeId = null) else it }
+    }
+
+    /** 读取简单模式下菜单第 [choiceIndex] 个选项要跳转到的段落 label（null 表示继续本段后续剧情）。 */
+    fun menuChoiceTargetLabel(graph: VisualGraph, menuId: String, choiceIndex: Int): String? {
+        val edge = graph.outgoing(menuId, VisualEdge.choicePort(choiceIndex)) ?: return null
+        val target = graph.nodeById(edge.toNodeId) ?: return null
+        val mergeId = graph.outgoing(menuId, VisualEdge.PORT_NEXT)?.toNodeId
+        if (target.type == VisualNodeType.JUMP && target.targetLabel.isNotBlank()) return target.targetLabel
+        if (mergeId != null && target.id == mergeId) return null
+        return "" // 高级模式自定义分支
+    }
+
+    /** 设置菜单第 [choiceIndex] 个选项跳转到的目标段落（[targetLabel] 为 null 表示继续往下走）。 */
+    fun setMenuChoiceTarget(menuId: String, choiceIndex: Int, targetLabel: String?) {
+        val graph = _state.value.activeGraph ?: return
+        val menu = graph.nodeById(menuId) ?: return
+        if (menu.type != VisualNodeType.MENU || choiceIndex !in menu.menuChoices.indices) return
+        pushUndo()
+        mutateGraph(graph.id) { g ->
+            val port = VisualEdge.choicePort(choiceIndex)
+            val oldEdge = g.outgoing(menuId, port)
+            val oldNode = oldEdge?.toNodeId?.let { g.nodeById(it) }
+            val mergeId = g.outgoing(menuId, VisualEdge.PORT_NEXT)?.toNodeId
+            val baseEdges = g.edges.filterNot { it.fromNodeId == menuId && it.port == port }
+
+            val oldIsSimpleJump = oldNode != null &&
+                oldNode.type == VisualNodeType.JUMP && oldNode.extra["simpleMenuTarget"] == true
+
+            if (targetLabel.isNullOrBlank()) {
+                val cleanNodes = if (oldIsSimpleJump && oldNode.id != mergeId) {
+                    g.nodes.filterNot { it.id == oldNode.id }
+                } else g.nodes
+                val cleanEdges = if (oldIsSimpleJump && oldNode.id != mergeId) {
+                    baseEdges.filterNot { it.toNodeId == oldNode.id || it.fromNodeId == oldNode.id }
+                } else baseEdges
+                val linkEdge = mergeId?.let {
+                    VisualEdge(id = uniqueId("edge"), fromNodeId = menuId, toNodeId = it, port = port)
+                }
+                g.copy(nodes = cleanNodes, edges = cleanEdges + listOfNotNull(linkEdge))
+            } else {
+                // 若已指向普通 JUMP 节点则直接复用；否则建简单跳转节点
+                if (oldNode != null && oldNode.type == VisualNodeType.JUMP && !oldIsSimpleJump) {
+                    val upd = g.nodes.map { if (it.id == oldNode.id) it.copy(targetLabel = targetLabel) else it }
+                    g.copy(nodes = upd, edges = baseEdges + oldEdge!!.copy(toNodeId = oldNode.id))
+                } else if (oldIsSimpleJump) {
+                    val upd = g.nodes.map {
+                        if (it.id == oldNode!!.id) it.copy(targetLabel = targetLabel) else it
+                    }
+                    g.copy(nodes = upd, edges = baseEdges + oldEdge!!.copy(toNodeId = oldNode.id))
+                } else {
+                    val jumpNode = VisualNode(
+                        id = uniqueId("choice"), type = VisualNodeType.JUMP, targetLabel = targetLabel,
+                        x = menu.x + 320.0, y = menu.y + choiceIndex * 160.0,
+                        extra = mapOf("simpleMenuTarget" to true),
+                    )
+                    val edge = VisualEdge(id = uniqueId("edge"), fromNodeId = menuId, toNodeId = jumpNode.id, port = port)
+                    g.copy(nodes = g.nodes + jumpNode, edges = baseEdges + edge)
+                }
+            }
+        }
+    }
+
+    /** 简单模式给菜单加一个选项，默认「继续往下走」（自动连到汇合点）。 */
+    fun addSimpleMenuChoice(menuId: String) {
+        val graph = _state.value.activeGraph ?: return
+        val menu = graph.nodeById(menuId) ?: return
+        if (menu.type != VisualNodeType.MENU) return
+        pushUndo()
+        val newIndex = menu.menuChoices.size
+        val mergeId = graph.outgoing(menuId, VisualEdge.PORT_NEXT)?.toNodeId
+        mutateGraph(graph.id) { g ->
+            g.copy(
+                nodes = g.nodes.map { n ->
+                    if (n.id == menuId) n.copy(
+                        menuChoices = n.menuChoices + VisualMenuChoice("选项${newIndex + 1}"),
+                    ) else n
+                },
+                edges = if (mergeId != null) {
+                    g.edges + VisualEdge(
+                        id = uniqueId("edge"), fromNodeId = menuId, toNodeId = mergeId,
+                        port = VisualEdge.choicePort(newIndex),
+                    )
+                } else g.edges,
+            )
+        }
+    }
+
     // ── 节点操作 ──────────────────────────────────────────────────────────
 
     fun addNode(type: VisualNodeType, worldX: Double, worldY: Double): String {
@@ -230,13 +555,18 @@ class VisualEditorState(initial: VisualProject) {
             } else e
         }
         mutateGraph(graph.id) { g ->
+            val updatedNodes = g.nodes.map { n ->
+                if (n.id == nodeId) {
+                    n.copy(menuChoices = n.menuChoices.filterIndexed { i, _ -> i != choiceIndex })
+                } else n
+            }
+            val referenced = keptEdges.map { it.toNodeId }.toSet()
+            val orphans = updatedNodes.filter { n ->
+                n.type == VisualNodeType.JUMP && n.extra["simpleMenuTarget"] == true && n.id !in referenced
+            }.map { it.id }.toSet()
             g.copy(
-                nodes = g.nodes.map { n ->
-                    if (n.id == nodeId) {
-                        n.copy(menuChoices = n.menuChoices.filterIndexed { i, _ -> i != choiceIndex })
-                    } else n
-                },
-                edges = keptEdges,
+                nodes = updatedNodes.filterNot { it.id in orphans },
+                edges = keptEdges.filterNot { it.fromNodeId in orphans || it.toNodeId in orphans },
             )
         }
     }
@@ -462,10 +792,12 @@ class VisualEditorState(initial: VisualProject) {
             )
             VisualNodeType.CONDITION -> base.copy(expression = "True")
             VisualNodeType.ASSIGN -> base.copy(expression = "variable", valueExpression = "0")
-            VisualNodeType.SCENE -> base.copy(imageName = "bg room", transition = "dissolve")
-            VisualNodeType.SHOW -> base.copy(imageName = "eileen happy", atPosition = "center")
-            VisualNodeType.HIDE -> base.copy(imageName = "eileen")
-            VisualNodeType.JUMP, VisualNodeType.CALL -> base.copy(targetLabel = "start")
+            VisualNodeType.SCENE -> base.copy(imageName = defaultSceneImage, transition = "dissolve")
+            VisualNodeType.SHOW -> base.copy(imageName = defaultShowImage, atPosition = "center")
+            VisualNodeType.HIDE -> base.copy(imageName = defaultShowImage.substringBefore(" ").ifEmpty { defaultSceneImage.substringBefore(" ") })
+            VisualNodeType.JUMP, VisualNodeType.CALL -> base.copy(
+                targetLabel = defaultTargetLabel.ifEmpty { "start" },
+            )
             VisualNodeType.PAUSE -> base.copy(expression = "1.0")
             VisualNodeType.COMMENT -> base.copy(text = "注释")
             VisualNodeType.PYTHON -> base.copy(text = "\$ pass")

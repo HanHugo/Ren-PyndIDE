@@ -1,5 +1,9 @@
 package com.renpy.mobile.ui.visual
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -46,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -58,6 +63,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.renpy.mobile.core.visual.ProjectIndex
 import com.renpy.mobile.core.visual.VisualNodeType
@@ -83,6 +90,21 @@ fun VisualEditorScreen(
     onClose: () -> Unit,
     onToast: (String) -> Unit,
 ) {
+    val context = LocalContext.current
+    val activity = remember(context) { findVisualActivity(context) }
+    // 默认横屏：进入时切到可左右双向横屏，退出可视化编辑器时恢复用户原本方向
+    DisposableEffect(activity) {
+        if (activity == null) {
+            onDispose {}
+        } else {
+            val previous = activity.requestedOrientation
+            activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            onDispose { activity.requestedOrientation = previous }
+        }
+    }
+    val modePrefs = remember(context) { context.getSharedPreferences("visual_editor_ui", Context.MODE_PRIVATE) }
+    var simpleMode by remember { mutableStateOf(modePrefs.getString("mode", "simple") != "advanced") }
+
     val scope = rememberCoroutineScope()
     val editorState = remember(project.path) {
         VisualEditorState(
@@ -134,6 +156,28 @@ fun VisualEditorScreen(
         }
     }
     val labelNames = (indexedLabels + ui.project.graphs.map { it.label }).distinct().sorted()
+    var audioPaths by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(project.path) {
+        audioPaths = withContext(Dispatchers.IO) {
+            runCatching {
+                val gameDir = File(project.path, "game")
+                val exts = setOf("ogg", "mp3", "wav", "opus")
+                gameDir.walkTopDown().maxDepth(5).filter { f ->
+                    f.isFile && f.extension.lowercase() in exts
+                }.take(150).map { f ->
+                    f.relativeTo(gameDir).path.replace(File.separatorChar, '/')
+                }.sorted().toList()
+            }.getOrDefault(emptyList())
+        }
+    }
+    LaunchedEffect(imageNames, ui.project.graphs.map { it.label }, graph?.label) {
+        editorState.defaultSceneImage = imageNames.firstOrNull { it.startsWith("bg ") }
+            ?: imageNames.firstOrNull() ?: ""
+        editorState.defaultShowImage = imageNames.firstOrNull { !it.startsWith("bg ") }
+            ?: imageNames.firstOrNull() ?: ""
+        editorState.defaultTargetLabel = ui.project.graphs.firstOrNull { it.label != graph?.label }?.label
+            ?: ui.project.graphs.firstOrNull()?.label ?: "start"
+    }
 
     fun save(after: (() -> Unit)? = null) {
         if (saving) return
@@ -176,15 +220,18 @@ fun VisualEditorScreen(
                         Text(
                             text = t("可视化编辑器"),
                             style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
                         )
                         Text(
                             text = buildString {
                                 append(project.name)
-                                if (graph != null) append(" · label ").append(graph.label)
+                                if (graph != null) append(" · ").append(editorState.displayNameOf(graph))
                                 if (ui.dirty) append(" · ").append(t("未保存"))
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
@@ -194,14 +241,40 @@ fun VisualEditorScreen(
                     }
                 },
                 actions = {
+                    // 模式切换：简单模式（默认）/ 高级模式（节点画布）
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 6.dp),
+                    ) {
+                        FilterChip(
+                            selected = simpleMode,
+                            onClick = {
+                                simpleMode = true
+                                modePrefs.edit().putString("mode", "simple").apply()
+                            },
+                            label = { Text("简单", style = MaterialTheme.typography.labelMedium) },
+                            modifier = Modifier.heightIn(min = 34.dp).padding(end = 4.dp),
+                        )
+                        FilterChip(
+                            selected = !simpleMode,
+                            onClick = {
+                                simpleMode = false
+                                modePrefs.edit().putString("mode", "advanced").apply()
+                            },
+                            label = { Text("高级", style = MaterialTheme.typography.labelMedium) },
+                            modifier = Modifier.heightIn(min = 34.dp),
+                        )
+                    }
                     IconButton(onClick = { editorState.undo() }, enabled = ui.canUndo) {
                         Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = t("撤销"))
                     }
                     IconButton(onClick = { editorState.redo() }, enabled = ui.canRedo) {
                         Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = t("重做"))
                     }
-                    IconButton(onClick = { fitRequest++ }) {
-                        Icon(Icons.Filled.FitScreen, contentDescription = t("适配全图"))
+                    if (!simpleMode) {
+                        IconButton(onClick = { fitRequest++ }) {
+                            Icon(Icons.Filled.FitScreen, contentDescription = t("适配全图"))
+                        }
                     }
                     IconButton(onClick = { save() }, enabled = !saving) {
                         Icon(
@@ -217,8 +290,8 @@ fun VisualEditorScreen(
                 ),
             )
 
-            // 图切换条：每张图一个 label
-            Row(
+            // 图切换条：每张图一个 label（仅高级模式显示，简单模式左栏自带段落切换）
+            if (!simpleMode) Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -275,7 +348,7 @@ fun VisualEditorScreen(
                                 else -> MaterialTheme.colorScheme.surfaceContainerHigh
                             },
                         )
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
                 ) {
                     Icon(
                         imageVector = when {
@@ -296,23 +369,40 @@ fun VisualEditorScreen(
                         text = bannerText,
                         style = MaterialTheme.typography.labelMedium,
                         color = if (errors.isNotEmpty()) MaterialTheme.colorScheme.onErrorContainer
-                        else MaterialTheme.colorScheme.onTertiaryContainer,
+                        else if (warnings.isNotEmpty()) MaterialTheme.colorScheme.onTertiaryContainer
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { showIssues = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    TextButton(onClick = { showIssues = true }, modifier = Modifier.heightIn(min = 36.dp)) {
                         Text(t("详情"))
                     }
                 }
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                if (graph != null) {
+                if (simpleMode) {
+                    if (loading) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(t("正在导入脚本…"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    } else {
+                        SimpleModeEditor(
+                            ui = ui,
+                            editorState = editorState,
+                            imageNames = imageNames,
+                            audioPaths = audioPaths,
+                        )
+                    }
+                } else if (graph != null) {
                     NodeGraphCanvas(
                         graph = graph,
                         characters = ui.project.characters,
                         selectedNodeId = ui.selectedNodeId,
                         fitRequest = fitRequest,
                         onSelectNode = { editorState.selectNode(it) },
+                        onMoveNodeStart = { editorState.pushUndo() },
                         onMoveNode = { id, x, y -> editorState.moveNode(id, x, y) },
                         onConnect = { from, port, to ->
                             if (!editorState.connect(from, port, to)) {
@@ -335,9 +425,9 @@ fun VisualEditorScreen(
                     }
                 }
 
-                // 选中节点时底部操作条：编辑 / 删除（不遮挡画布中心）
+                // 选中节点时底部操作条：编辑 / 舞台 / 删除（不遮挡画布中心）
                 val selected = ui.selectedNode
-                if (selected != null && inspectorNodeId == null) {
+                if (!simpleMode && selected != null && inspectorNodeId == null) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -376,14 +466,22 @@ fun VisualEditorScreen(
                                     editorState.pushUndo()
                                     stageNodeId = selected.id
                                 },
-                                modifier = Modifier.heightIn(min = 48.dp),
+                                modifier = Modifier.heightIn(min = 40.dp),
                             ) { Text(t("舞台")) }
+                        }
+                        if (selected.type != VisualNodeType.START) {
+                            TextButton(
+                                onClick = { editorState.deleteNode(selected.id) },
+                                modifier = Modifier.heightIn(min = 40.dp),
+                            ) {
+                                Text("删除", color = MaterialTheme.colorScheme.error)
+                            }
                         }
                     }
                 }
 
-                // 添加节点
-                Box(modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
+                // 添加节点（仅高级模式）
+                if (!simpleMode) Box(modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
                     FloatingActionButton(onClick = { addMenuOpen = true }) {
                         Icon(Icons.Filled.Add, contentDescription = t("添加节点"))
                     }
@@ -594,3 +692,10 @@ private val ADDABLE_TYPES = listOf(
     VisualNodeType.COMMENT,
     VisualNodeType.PYTHON,
 )
+
+
+private tailrec fun findVisualActivity(context: Context): Activity? = when (context) {
+    is Activity -> context
+    is ContextWrapper -> findVisualActivity(context.baseContext)
+    else -> null
+}
